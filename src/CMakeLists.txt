@@ -93,13 +93,30 @@ copy_physx_dlls(game_srv)
 add_dependencies(game_srv sync_gamedata)
 mxm_debug_suffix(game_srv)
 
+set(GAME_SIMULATION_SOURCES
+	${CMAKE_CURRENT_SOURCE_DIR}/servers/game/physics.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/servers/game/world.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/servers/game/replication.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/servers/game/config.cpp)
+
+add_executable(physics_replay
+	${COMMON_SOURCES} ${MXM_SOURCES} ${GAME_SIMULATION_SOURCES}
+	${PROJECT_SOURCE_DIR}/tools/physics_replay/physics_replay.cpp
+	${EXTERNAL_DIR}/tinyxml2-8.0.0/tinyxml2.cpp
+	${EXTERNAL_DIR}/tracy-0.8/TracyClient.cpp)
+target_include_directories(physics_replay PRIVATE
+	${SERVER_COMMON_INCLUDES}
+	${CMAKE_CURRENT_SOURCE_DIR}/servers/game)
+target_link_libraries(physics_replay PRIVATE
+	${SERVER_COMMON_LINKS} ${SERVER_COMMON_LINKS_WIN} physx)
+target_compile_definitions(physics_replay PRIVATE ${SERVER_COMMON_DEFINES})
+mxm_debug_suffix(physics_replay)
+copy_physx_dlls(physics_replay)
+add_dependencies(physics_replay sync_gamedata)
+
 if(BUILD_TESTING)
 	add_executable(physics_tests
-		${COMMON_SOURCES} ${MXM_SOURCES}
-		${CMAKE_CURRENT_SOURCE_DIR}/servers/game/physics.cpp
-		${CMAKE_CURRENT_SOURCE_DIR}/servers/game/world.cpp
-		${CMAKE_CURRENT_SOURCE_DIR}/servers/game/replication.cpp
-		${CMAKE_CURRENT_SOURCE_DIR}/servers/game/config.cpp
+		${COMMON_SOURCES} ${MXM_SOURCES} ${GAME_SIMULATION_SOURCES}
 		${CMAKE_CURRENT_SOURCE_DIR}/tests/physics_tests.cpp
 		${EXTERNAL_DIR}/tinyxml2-8.0.0/tinyxml2.cpp
 		${EXTERNAL_DIR}/tracy-0.8/TracyClient.cpp)

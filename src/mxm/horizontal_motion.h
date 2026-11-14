@@ -24,17 +24,19 @@ struct HorizontalMotionVariant
 	u8 sampleCount = 0;
 	eastl::array<f32,MaxSamples> samples{};
 
-	f32 Sample(f32 elapsed) const
+	f32 Sample(f32 elapsed, f32 scale = 1.0f) const
 	{
 		ASSERT(duration > 0);
 		ASSERT(sampleCount >= 1);
-		if(elapsed <= 0) return samples.front();
-		if(elapsed >= duration) return samples[sampleCount - 1];
-		if(sampleCount == 1) return samples.front();
+		if(elapsed <= 0) return samples.front() * scale;
+		if(elapsed >= duration) return samples[sampleCount - 1] * scale;
+		if(sampleCount == 1) return samples.front() * scale;
 		const f32 sample = elapsed / duration * (f32)(sampleCount - 1);
 		const u32 index = (u32)sample;
-		if(index >= (u32)(sampleCount - 1)) return samples[sampleCount - 1];
-		return samples[index] + (samples[index + 1] - samples[index]) * (sample - (f32)index);
+		if(index >= (u32)(sampleCount - 1)) return samples[sampleCount - 1] * scale;
+		const f32 first = samples[index] * scale;
+		const f32 last = samples[index + 1] * scale;
+		return first + (last - first) * (sample - (f32)index);
 	}
 };
 

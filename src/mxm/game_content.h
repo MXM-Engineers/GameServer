@@ -197,6 +197,7 @@ struct GameXmlContent
 		CreatureIndex ID;
 		ClassType classType;
 		eastl::fixed_string<char,64,false> className;
+		SkillID shirkSkillID = SkillID::INVALID;
 		eastl::fixed_vector<SkillID,32,false> skillIDs;
 		eastl::fixed_vector<u8,32,false> skillUnlocked;
 		eastl::fixed_vector<SkinIndex,20,false> skinIDs;
@@ -329,6 +330,7 @@ struct GameXmlContent
 
 		ActionStateID ID;
 		f32 seqLength = 0.0f; // seconds
+		bool deferredFinalClip = true;
 		HorizontalMotion horizontalMotion;
 		eastl::fixed_vector<Clip,8,false> clips;
 		eastl::fixed_vector<Command,16,false> commands;

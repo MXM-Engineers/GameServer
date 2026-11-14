@@ -1566,7 +1566,7 @@ void Replication::SendMasterSkillSlots(ClientHandle clientHd, const Replication:
 		packet.Write<SkillID>(stageSkills[1]);
 		packet.Write<SkillID>(player.skills[skillOffset]);
 		packet.Write<SkillID>(player.skills[skillOffset + 1]);
-		packet.Write<SkillID>(master.skillIDs.back());
+		packet.Write<SkillID>(master.shirkSkillID);
 
 		SendPacket(clientHd, packet);
 	}

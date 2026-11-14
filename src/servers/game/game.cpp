@@ -74,8 +74,8 @@ void Game::Init(Server* server_, const In::MQ_CreateGame& gameInfo, const eastl:
 
 		const auto& spawnPoints = mapSpawnPoints[p.team];
 		const SpawnPoint& spawnPoint = spawnPoints[spawnPointIndex[p.team]++ % spawnPoints.size()];
-
-		World::Player& worldPlayer = world.CreatePlayer(desc, spawnPoint.pos, RotationHumanoid{0.f, 0.f, MxmYawToWorldYaw(spawnPoint.rot.z)});
+		const RotationHumanoid spawnRot{0.f, 0.f, MxmYawToWorldYaw(spawnPoint.rot.z)};
+		World::Player& worldPlayer = world.CreatePlayer(desc, spawnPoint.pos, spawnRot);
 
 		playerList.emplace_back(desc.clientHd, p.accountUID, desc.name, worldPlayer.index);
 		if(desc.clientHd != ClientHandle::INVALID) {
@@ -90,12 +90,14 @@ void Game::Init(Server* server_, const In::MQ_CreateGame& gameInfo, const eastl:
 		}
 
 		if(VelqorTrace::Enabled()) {
-			char f[768];
+			char f[1024];
 			size_t len = 0;
 			VelqorTrace::Catf(f, sizeof(f), len, "\"game_id\":%d,\"player_index\":%u,\"user_id\":%u,\"client_hd\":%u,\"master_uid\":%u,\"sub_uid\":%u,\"main_class\":%d,\"sub_class\":%d,\"team\":%u,\"is_bot\":%d",
 				(i32)replication.inGameID, worldPlayer.index, (u32)desc.userID, (u32)desc.clientHd,
 				(u32)worldPlayer.Main().UID, (u32)worldPlayer.Sub().UID, (i32)worldPlayer.mainClass, (i32)worldPlayer.subClass,
 				(u32)desc.team, desc.clientHd == ClientHandle::INVALID ? 1 : 0);
+			VelqorTrace::Catf(f, sizeof(f), len, ",\"spawn\":[%.9g,%.9g,%.9g],\"rot\":[%.9g,%.9g,%.9g]",
+				spawnPoint.pos.x, spawnPoint.pos.y, spawnPoint.pos.z, spawnRot.upperYaw, spawnRot.upperPitch, spawnRot.bodyYaw);
 			VelqorTrace::Emit("player_join", f);
 		}
 	}
@@ -327,53 +329,14 @@ void Game::Update(Time localTime_)
 
 bool Game::LoadMap()
 {
-	// TODO: Should probably part of world?
 	const GameXmlContent& content = GetGameXmlContent();
-	foreach_const(prop, content.mapPvpDeathMatch.collisionProps) {
-		world.physics.CreateCollisionAsset(prop->assetName.data(), prop->pos, prop->rot, prop->scale, PhysicsCollisionGroup::Prop);
-	}
-	// --------------------------------
-
+	world.LoadDeathMatchBase();
 	foreach(it, content.mapPvpDeathMatch.creatures) {
-		// don't spawn "spawn points"
 		if(it->IsSpawnPoint()) {
 			if(it->faction != Faction::INVALID) {
 				mapSpawnPoints[(i32)it->faction].push_back(SpawnPoint{ it->pos, it->rot });
 			}
-			continue;
 		}
-
-		// spawn npc
-		World::ActorNpc& actor = world.SpawnNpcActor(it->docID, it->localID);
-		actor.pos = it->pos;
-		actor.rot = it->rot;
-		actor.faction = it->faction;
-		actor.spawnAnim = it->spawnAnim;
-		actor.wanderDist = it->wanderDist;
-		actor.tagID = it->tagID;
-		actor.ownerID = it->ownerID;
-		actor.dirToNearPC = it->dirToNearPC;
-		actor.actionState = it->actionState;
-		actor.entityType = it->entityType;
-		actor.seed = (i32)RandUint();
-
-	}
-
-	foreach(it, content.mapPvpDeathMatch.dynamic) {
-		// spawn dynamic
-		auto& actor = world.SpawnDynamic(it->docID, it->localID);
-		actor.pos = it->pos;
-		actor.rot = it->rot;
-		actor.faction = it->faction;
-		actor.spawnAnim = it->spawnAnim;
-		actor.wanderDist = it->wanderDist;
-		actor.tagID = it->tagID;
-		actor.ownerID = it->ownerID;
-		actor.dirToNearPC = it->dirToNearPC;
-		actor.action = it->actionState;
-		actor.entityType = it->entityType;
-		actor.seed = (i32)RandUint();
-
 	}
 
 	// spawn walls dynamically
@@ -407,12 +370,26 @@ bool Game::LoadMap()
 
 	LOG("LoadMap> chosen wall configuration = '%s'", wallConfName);
 
+	i32 wallIds[12];
+	u32 wallCount = 0;
 	foreach(it, content.mapPvpDeathMatch.areas) {
 		if(wallConf.find(it->ID) != wallConf.end()) {
 			auto& actor = world.SpawnDynamic(CI_WALL, it->ID);
 			actor.pos = it->pos;
 			actor.rot = it->rot;
+			ASSERT(wallCount < 12);
+			wallIds[wallCount++] = it->ID;
 		}
+	}
+	if(VelqorTrace::Enabled()) {
+		char f[640];
+		size_t len = 0;
+		VelqorTrace::Catf(f, sizeof(f), len, "\"game_id\":%d,\"walls\":[", (i32)replication.inGameID);
+		for(u32 i = 0; i < wallCount; ++i) {
+			VelqorTrace::Catf(f, sizeof(f), len, "%s%d", i ? "," : "", wallIds[i]);
+		}
+		VelqorTrace::Catf(f, sizeof(f), len, "]");
+		VelqorTrace::Emit("replay_scene", f);
 	}
 	return true;
 }

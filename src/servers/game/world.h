@@ -24,7 +24,7 @@ struct ColliderSize
 struct PlayerInputCastSkill
 {
 	SkillID skillID = SkillID::INVALID;
-	vec3 pos;
+	vec3 pos = vec3(0);
 	eastl::fixed_vector<ActorUID,10,false> targetList;
 	f32 clientTime = 0.f;
 };
@@ -65,7 +65,7 @@ struct World
 
 		struct Input
 		{
-			vec3 moveTo;
+			vec3 moveTo = vec3(0);
 			vec2 moveDir = vec2(0);
 			f32 speed;
 			f32 clientTime = 0.f;
@@ -112,7 +112,7 @@ struct World
 		eastl::array<ActorMasterHandle, PLAYER_CHARACTER_COUNT> characters;
 		u8 mainCharaID = 0;
 
-		Input input;
+		Input input{};
 		PhysicsDynamicBody* body = nullptr;
 
 		struct {
@@ -253,10 +253,14 @@ struct World
 		f32 moveDuration = 0;
 		const HorizontalMotionVariant* horizontalVariant = nullptr;
 		f32 moveSampled = 0.0f;
+		f32 moveSampleScale = 1.0f;
+		f32 moveSampleLimit = 0.0f;
+		i32 moveIgnoreClip = -1;
 		vec2 moveHorizDir = vec2(0);
 		f32 completeAt = 0.0f;
 		bool graphDone = false;
 		bool graphActive = false;
+		bool targetPositionGraph = false;
 		bool ownsWalking = false;
 		i32 stateTimerRemainingMs = -1;
 		u32 stateTimerUpdate = 0;
@@ -296,6 +300,7 @@ struct World
 		u32 notifications = 0;
 		u32 commandNotifications = 0;
 		f64 keepUntil = 0.0;
+		i32 variantIndex = -1;
 		const HorizontalMotionVariant* selectedVariant = nullptr;
 	};
 
@@ -394,7 +399,7 @@ struct World
 	void Update(Time localTime_, f64 serverTime);
 	void Replicate();
 	void BeginPlayerTimeline(ClientHandle clientHd, ActorUID actorUID, f64 serverTime);
-	bool QueuePlayerInput(Player& player, ActorUID actorUID, InputKind kind, const Player::Input& input, f64 receivedTime, bool timestamped);
+	bool QueuePlayerInput(Player& player, ActorUID actorUID, InputKind kind, const Player::Input& input, f64 receivedTime, bool timestamped, i32 variantIndex = -1);
 	bool EmitInputNotification(Player& player, u32 sequence, u32 notification, i32 commandIndex = -1);
 	u32 SimulationUpdate() const { return simulationPlayer ? simulationUpdate : updateIndex; }
 	f32 SimulationStepDuration() const { return simulationPlayer ? simulationStepDuration : physics.StepDuration(); }
@@ -406,6 +411,7 @@ struct World
 	Player& CreatePlayer(const PlayerDescription& desc, const vec3& pos, const RotationHumanoid& rot);
 	ActorNpc& SpawnNpcActor(CreatureIndex docID, i32 localID);
 	ActorDynamic& SpawnDynamic(CreatureIndex docID, i32 localID);
+	bool LoadDeathMatchBase();
 
 	Player& GetPlayer(u32 playerIndex);
 	ActorMaster* FindMasterActor(ActorUID actorUID) const;

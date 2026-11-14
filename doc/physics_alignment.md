@@ -569,6 +569,26 @@ Evidence: `build/velqor/matching/native_held_return_evidence.json`, the named fi
 
 
 
+## Authored WARP final-clip completion
+
+Checkpoint `c2b2fb9` commits the held-input and frame-time timer correction. Standing WARP's remaining one-update ownership gap comes from completion order, not its authored animation duration.
+
+The read-only capture `20261010_sol_standing_clip_observe` records native animation entry, update and completion polls. Animation 13030 runs at speed 1 with one loop and duration 0.433333278 seconds. Frame 1369 reaches 0.433326721 and remains incomplete; frame 1370 reaches 0.449993134, then both completion polls succeed in that same frame. Unit filtering returns at frame 1370, 26 frames after first-playing WARP at frame 1344. The XML duration differs from the loaded KF endpoint by one float ULP, but both cross on the same update; no duration adjustment is justified.
+
+Native `Group` mode is authored, not inferred from clip count. Factory `0x01bd3fdb`/`0x01bd3341` maps TimeEvent-family nodes to constructor `0x01b63816`; vtable `0x02a4e540` uses type getter `0x01b63fbe` for family `0x0371c104`. Predicate `0x006b3c46` checks the native type ancestry. Auto mode at `0x01c06acc` selects parallel updates when a direct child belongs to that family. Sequence update `0x01c06a0d` checks the previous child result before updating it; parallel completion through `0x01bcd185` can observe completion after the child's update. A single-clip sequence still requires its next update.
+
+`scripts/extract_warp_completion.py` preserves that distinction for every ActionBase WARP action in `gamedata/WarpCompletion.xml`. Assassin, ShadowHunter and both Efreet actions complete on their final clip's crossing update; Priest retains deferred sequence completion. The loader requires a matching profile and final animation for every WARP action. Other action completion and inter-clip transitions remain unchanged. Regenerate with:
+
+```text
+python scripts/extract_warp_completion.py "D:/Projets/MxM/MxM_12147 extracted/Data"
+```
+
+The physical regression `StandingWarpFinalClipFilter` fails before the correction and passes afterward. It queries a real unit-group obstacle immediately before and at Assassin's completion boundary, and verifies Priest retains its filter on the final clip's crossing update before releasing it on the subsequent sequence update. All 39 Release physics cases pass.
+
+Final standing capture `20261010_sol_clip_phase_standing` measures 433.2687 ms of native ownership versus 433.3168 ms from server WARP command to completion. It passes all required controls, executes three skills, starts five jumps and completes without corrections or surviving owned processes. Configurations restore byte-for-byte. Full raw-QPC physics still diverges at 25 units; removing this action-phase error is not full trajectory parity.
+
+Temporary clip observers were removed exactly and the original Release observation bridge rebuilt before that capture. The original client hash is unchanged; an unrelated LEA binary copied by the broad build was restored from its preserved byte-identical backup. Evidence: `build/velqor/matching/native_clip_completion_evidence.json`.
+
 ## Suggested next verification targets
 
 Compare client and server trajectories for starts/stops, diagonal travel, wall sliding, corners, steps and slopes near the configured limits, ordinary jumps and ceilings, actor collision categories, and skill motion. Repeat under different client frame rates and network delays. Measure position, grounding, collision flags, and action transitions rather than judging only final endpoints or appearance.

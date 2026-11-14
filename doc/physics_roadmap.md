@@ -187,6 +187,16 @@ Exact final metrics, relay tail accounting, restoration checks and native addres
 
 
 
+## Standing WARP completion continuation
+
+Starting from committed checkpoint `c2b2fb9`, read-only native clip observations prove standing Assassin WARP releases its unit filter on the final clip's crossing update. The server incorrectly imposed sequence completion on this authored parallel state. Native animation duration is correct to the same update; no timing fit or shorter clip was added.
+
+Generated `WarpCompletion.xml` preserves the native final-clip completion phase for all five ActionBase WARP actions. Priest remains a sequence; Assassin, ShadowHunter and both Efreet actions complete after their final clip update. Inter-clip transitions and other action completion remain unchanged. A failing-before/passing-after real collision-query regression covers parallel and sequential ownership boundaries; all 39 Release physics cases pass.
+
+The original-client standing smoke now measures 433.2687 ms native versus 433.3168 ms server ownership. All required controls, three skills and five jumps complete without corrections, configurations restore and no owned runtime survives. Temporary clip observers were removed before final capture. Full raw-QPC parity still fails the original 25-unit gate; ordinary walking/contact-history and broader state/remote evidence remain open.
+
+Native addresses, reproducible extraction and capture details are recorded in `physics_alignment.md` and `build/velqor/matching/native_clip_completion_evidence.json`.
+
 ## Recommended broader sequence
 
 1. Resolve the remaining same-request collision-flag/narrowphase differences and extend live comparisons to remote delayed-graph presentation, other skills, and collision boundaries.

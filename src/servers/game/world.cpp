@@ -8,6 +8,73 @@
 
 static EA::Thread::AtomicUint32 g_velqorUpdateSeq = 0;
 
+static void CatExactF32(char* buffer, size_t capacity, size_t& length, f32 value)
+{
+	if(value == value && value >= -3.402823466e38f && value <= 3.402823466e38f) VelqorTrace::Catf(buffer, capacity, length, "%.9g", value);
+	else VelqorTrace::Catf(buffer, capacity, length, "null");
+}
+
+static void CatExactF64(char* buffer, size_t capacity, size_t& length, f64 value)
+{
+	if(value == value) VelqorTrace::Catf(buffer, capacity, length, "%.17g", value);
+	else VelqorTrace::Catf(buffer, capacity, length, "null");
+}
+
+static const char* InputKindName(World::InputKind kind)
+{
+	switch(kind) {
+	case World::InputKind::Movement: return "Movement";
+	case World::InputKind::Rotation: return "Rotation";
+	case World::InputKind::Action: return "Action";
+	case World::InputKind::Jump: return "Jump";
+	case World::InputKind::Tag: return "Tag";
+	case World::InputKind::Cast: return "Cast";
+	default: return "Unknown";
+	}
+}
+
+static void CatInputData(char* buffer, size_t capacity, size_t& length, const World::Player::Input& input)
+{
+	VelqorTrace::Catf(buffer, capacity, length, ",\"dx\":");
+	CatExactF32(buffer, capacity, length, input.moveDir.x);
+	VelqorTrace::Catf(buffer, capacity, length, ",\"dy\":");
+	CatExactF32(buffer, capacity, length, input.moveDir.y);
+	VelqorTrace::Catf(buffer, capacity, length, ",\"speed\":");
+	CatExactF32(buffer, capacity, length, input.speed);
+	VelqorTrace::Catf(buffer, capacity, length, ",\"mx\":");
+	CatExactF32(buffer, capacity, length, input.moveTo.x);
+	VelqorTrace::Catf(buffer, capacity, length, ",\"my\":");
+	CatExactF32(buffer, capacity, length, input.moveTo.y);
+	VelqorTrace::Catf(buffer, capacity, length, ",\"mz\":");
+	CatExactF32(buffer, capacity, length, input.moveTo.z);
+	VelqorTrace::Catf(buffer, capacity, length, ",\"upper_yaw\":");
+	CatExactF32(buffer, capacity, length, input.rot.upperYaw);
+	VelqorTrace::Catf(buffer, capacity, length, ",\"upper_pitch\":");
+	CatExactF32(buffer, capacity, length, input.rot.upperPitch);
+	VelqorTrace::Catf(buffer, capacity, length, ",\"body_yaw\":");
+	CatExactF32(buffer, capacity, length, input.rot.bodyYaw);
+	VelqorTrace::Catf(buffer, capacity, length, ",\"action\":%d,\"action_param1\":%d,\"action_param2\":%d",
+		(i32)input.action, input.actionParam1, input.actionParam2);
+	VelqorTrace::Catf(buffer, capacity, length, ",\"jump\":%u,\"jump_dx\":", (u32)input.jump);
+	CatExactF32(buffer, capacity, length, input.jumpMoveDir.x);
+	VelqorTrace::Catf(buffer, capacity, length, ",\"jump_dy\":");
+	CatExactF32(buffer, capacity, length, input.jumpMoveDir.y);
+	VelqorTrace::Catf(buffer, capacity, length, ",\"jump_yaw\":");
+	CatExactF32(buffer, capacity, length, input.jumpRotate);
+	VelqorTrace::Catf(buffer, capacity, length, ",\"tag\":%u,\"skill_id\":%d,\"cast_x\":", (u32)input.tag, (i32)input.cast.skillID);
+	CatExactF32(buffer, capacity, length, input.cast.pos.x);
+	VelqorTrace::Catf(buffer, capacity, length, ",\"cast_y\":");
+	CatExactF32(buffer, capacity, length, input.cast.pos.y);
+	VelqorTrace::Catf(buffer, capacity, length, ",\"cast_z\":");
+	CatExactF32(buffer, capacity, length, input.cast.pos.z);
+	uint32_t targets[10];
+	const u32 targetCount = (u32)input.cast.targetList.size();
+	for(u32 i = 0; i < targetCount; ++i) targets[i] = (uint32_t)input.cast.targetList[i];
+	VelqorTrace::Catf(buffer, capacity, length, ",\"targets\":");
+	VelqorTrace::CatUids(buffer, capacity, length, targets, targetCount);
+}
+
+
 static JumpDirection GetJumpDirection(const vec2& direction, f32 facing)
 {
 	if(direction.x == 0.0f && direction.y == 0.0f) return JumpDirection::Stand;
@@ -126,8 +193,9 @@ static void ApplyHorizontalGraph(World& world, World::SkillProgram& prog, World:
 	const f32 graphT = prog.graphElapsed;
 	const f32 t = eastl::min(graphT, prog.moveDuration);
 	const f32 endSample = variant.samples[variant.sampleCount - 1];
-	const f32 rawSample = variant.Sample(t);
-	const f32 sampled = endSample < 0.f ? eastl::max(rawSample, endSample) : eastl::min(rawSample, endSample);
+	const f32 rawSample = variant.Sample(t, prog.moveSampleScale);
+	const f32 sampled = prog.targetPositionGraph ? eastl::min(rawSample, prog.moveSampleLimit) :
+		(endSample < 0.f ? eastl::max(rawSample, endSample) : eastl::min(rawSample, endSample));
 	const f32 delta = sampled - prog.moveSampled;
 	prog.moveSampled = sampled;
 	player.body->horizontalGraphDisplacement += prog.moveHorizDir * delta;
@@ -143,8 +211,8 @@ static void EmitSkillExec(World& world, World::SkillProgram& prog, World::Player
 	f32 duration = 0.0f;
 	if(applyGraph && prog.horizontalVariant) {
 		start = player.body->GetWorldPos();
-		const f32 authoredEnd = prog.horizontalVariant->Sample(prog.moveDuration);
-		end = start + vec3(prog.moveHorizDir * authoredEnd, 0);
+		end = prog.targetPositionGraph ? vec3(prog.castPos.x, prog.castPos.y, start.z) :
+			start + vec3(prog.moveHorizDir * prog.horizontalVariant->Sample(prog.moveDuration), 0);
 		prog.moveStartPos = start;
 		prog.moveEndPos = end;
 		duration = prog.moveDuration;
@@ -159,8 +227,15 @@ static void EmitSkillExec(World& world, World::SkillProgram& prog, World::Player
 	rpExec.moveDuration = duration;
 	rpExec.startPos = start;
 	rpExec.endPos = end;
-	rpExec.moveDir = vec2(cosf(prog.castAngle), sinf(prog.castAngle));
-	rpExec.rot = { prog.castAngle, 0, prog.castAngle };
+	f32 angle = prog.castAngle;
+	if(prog.targetPositionGraph) {
+		rpExec.moveDir = prog.moveHorizDir;
+		if(rpExec.moveDir != vec2(0)) angle = atan2f(rpExec.moveDir.y, rpExec.moveDir.x);
+	}
+	else {
+		rpExec.moveDir = vec2(cosf(angle), sinf(angle));
+	}
+	rpExec.rot = { angle, 0, angle };
 	rpExec.speed = player.movement.moveSpeed;
 	if(VelqorTrace::Enabled()) {
 		char f[1280];
@@ -232,7 +307,7 @@ void World::BeginPlayerTimeline(ClientHandle clientHd, ActorUID actorUID, f64 se
 }
 
 bool World::QueuePlayerInput(Player& player, ActorUID actorUID, InputKind kind, const Player::Input& input,
-	f64 receivedTime, bool timestamped)
+	f64 receivedTime, bool timestamped, i32 variantIndex)
 {
 	if(!std::isfinite(receivedTime)) return false;
 	u8 masterSlot = PLAYER_CHARACTER_COUNT;
@@ -312,6 +387,7 @@ bool World::QueuePlayerInput(Player& player, ActorUID actorUID, InputKind kind, 
 	event.masterSlot = masterSlot;
 	event.clockGeneration = timeline.clockGeneration[masterSlot];
 	event.keepUntil = serverTime + historySeconds;
+	event.variantIndex = variantIndex;
 	if(castAction) {
 		const f64 clipTransitionTime = f64(castAction->clips.size() * 2) * UPDATE_RATE;
 		event.keepUntil += castAction->seqLength + clipTransitionTime;
@@ -343,6 +419,22 @@ bool World::QueuePlayerInput(Player& player, ActorUID actorUID, InputKind kind, 
 	});
 	if(serverTime <= timeline.lastStepTime) {
 		timeline.replayFrom = timeline.replayFrom < 0.0 ? serverTime : eastl::min(timeline.replayFrom, serverTime);
+	}
+	if(VelqorTrace::Enabled()) {
+		char fields[2048];
+		size_t length = 0;
+		VelqorTrace::Catf(fields, sizeof(fields), length,
+			"\"game_id\":%d,\"player_index\":%u,\"actor_uid\":%u,\"kind\":\"%s\",\"timestamped\":%d,\"master_slot\":%u",
+			(i32)replication->inGameID, player.index, (u32)actorUID, InputKindName(kind), timestamped ? 1 : 0, (u32)masterSlot);
+		VelqorTrace::Catf(fields, sizeof(fields), length, ",\"received_t\":");
+		CatExactF64(fields, sizeof(fields), length, receivedTime);
+		VelqorTrace::Catf(fields, sizeof(fields), length, ",\"server_t\":");
+		CatExactF64(fields, sizeof(fields), length, serverTime);
+		VelqorTrace::Catf(fields, sizeof(fields), length, ",\"client_t\":");
+		CatExactF32(fields, sizeof(fields), length, input.clientTime);
+		CatInputData(fields, sizeof(fields), length, input);
+		if(variantIndex >= 0) VelqorTrace::Catf(fields, sizeof(fields), length, ",\"variant_index\":%d", variantIndex);
+		VelqorTrace::Emit("input_queued", fields);
 	}
 	return true;
 }
@@ -727,6 +819,26 @@ void World::Update(Time localTime_, f64 serverTime)
 	const bool velqorTrace = VelqorTrace::Enabled();
 	if(velqorTrace) g_velqorUpdateSeq.Increment();
 
+	if(velqorTrace) {
+		char fields[2048];
+		size_t length = 0;
+		VelqorTrace::Catf(fields, sizeof(fields), length, "\"game_id\":%d,\"update_seq\":%u,\"local_time_ns\":%llu,\"server_t\":",
+			(i32)replication->inGameID, g_velqorUpdateSeq.GetValue(), (unsigned long long)(u64)localTime);
+		CatExactF64(fields, sizeof(fields), length, serverTime);
+		VelqorTrace::Catf(fields, sizeof(fields), length, ",\"rng_state\":%u", RandState());
+		VelqorTrace::Emit("replay_frame", fields);
+		foreach_const(it, players) {
+			const Player& p = *it;
+			if(p.clientHd != ClientHandle::INVALID) continue;
+			length = 0;
+			VelqorTrace::Catf(fields, sizeof(fields), length, "\"game_id\":%d,\"player_index\":%u,\"update_seq\":%u,\"local_time_ns\":%llu,\"server_t\":",
+				(i32)replication->inGameID, p.index, g_velqorUpdateSeq.GetValue(), (unsigned long long)(u64)localTime);
+			CatExactF64(fields, sizeof(fields), length, serverTime);
+			CatInputData(fields, sizeof(fields), length, p.input);
+			VelqorTrace::Emit("replay_bot_input", fields);
+		}
+	}
+
 	for(auto& actor: actorDynamicList) {
 		if(!actor.collisionProfile) continue;
 		const auto& profile = *actor.collisionProfile;
@@ -735,6 +847,14 @@ void World::Update(Time localTime_, f64 serverTime)
 				PhysicsCollisionGroup(profile.group), &actor.collisionActors);
 		}
 		if(actor.collisionAction != actor.action) {
+			if(velqorTrace) {
+				char fields[256];
+				size_t length = 0;
+				VelqorTrace::Catf(fields, sizeof(fields), length,
+					"\"game_id\":%d,\"update_seq\":%u,\"local_id\":%d,\"action\":%d",
+					(i32)replication->inGameID, g_velqorUpdateSeq.GetValue(), actor.localID, (i32)actor.action);
+				VelqorTrace::Emit("replay_dynamic", fields);
+			}
 			actor.collisionAction = actor.action;
 			actor.collisionActionStart = updateIndex;
 			actor.collisionActionDone = false;
@@ -1067,6 +1187,45 @@ World::ActorDynamic& World::SpawnDynamic(CreatureIndex docID, i32 localID)
 	return actor;
 }
 
+bool World::LoadDeathMatchBase()
+{
+	const GameXmlContent& content = GetGameXmlContent();
+	foreach_const(prop, content.mapPvpDeathMatch.collisionProps) {
+		physics.CreateCollisionAsset(prop->assetName.data(), prop->pos, prop->rot, prop->scale, PhysicsCollisionGroup::Prop);
+	}
+	foreach(it, content.mapPvpDeathMatch.creatures) {
+		if(it->IsSpawnPoint()) continue;
+		ActorNpc& actor = SpawnNpcActor(it->docID, it->localID);
+		actor.pos = it->pos;
+		actor.rot = it->rot;
+		actor.faction = it->faction;
+		actor.spawnAnim = it->spawnAnim;
+		actor.wanderDist = it->wanderDist;
+		actor.tagID = it->tagID;
+		actor.ownerID = it->ownerID;
+		actor.dirToNearPC = it->dirToNearPC;
+		actor.actionState = it->actionState;
+		actor.entityType = it->entityType;
+		actor.seed = (i32)RandUint();
+	}
+	foreach(it, content.mapPvpDeathMatch.dynamic) {
+		auto& actor = SpawnDynamic(it->docID, it->localID);
+		actor.pos = it->pos;
+		actor.rot = it->rot;
+		actor.faction = it->faction;
+		actor.spawnAnim = it->spawnAnim;
+		actor.wanderDist = it->wanderDist;
+		actor.tagID = it->tagID;
+		actor.ownerID = it->ownerID;
+		actor.dirToNearPC = it->dirToNearPC;
+		actor.action = it->actionState;
+		actor.entityType = it->entityType;
+		actor.seed = (i32)RandUint();
+	}
+	return true;
+}
+
+
 World::Player& World::GetPlayer(u32 playerIndex)
 {
 	return players[playerIndex];
@@ -1204,6 +1363,9 @@ void World::PlayerCastSkill(Player& player, SkillID skillID, const vec3& castPos
 		if(cmd->type == ActionCommand::Type::MOVE && cmd->move.preset == ActionCommand::MovePreset::WARP) {
 			prog.ownsWalking = true;
 		}
+		if(cmd->type == ActionCommand::Type::MOVE && cmd->move.preset == ActionCommand::MovePreset::TARGET_POS) {
+			prog.targetPositionGraph = true;
+		}
 	}
 	if(prog.ownsWalking) {
 		ASSERT(!hasGraph);
@@ -1213,19 +1375,34 @@ void World::PlayerCastSkill(Player& player, SkillID skillID, const vec3& castPos
 	if(hasGraph) {
 		const auto& motion = action.horizontalMotion;
 		const HorizontalMoveType want = JumpDirToMoveType(GetJumpDirection(SkillMoveInputDir(player), player.input.rot.bodyYaw));
-		const HorizontalMotionVariant* variant = simulationEvent && simulationEvent->selectedVariant ?
-			simulationEvent->selectedVariant : SelectHorizontalVariant(motion, want);
+		const HorizontalMotionVariant* variant = nullptr;
+		if(simulationEvent && simulationEvent->selectedVariant) variant = simulationEvent->selectedVariant;
+		else if(simulationEvent && simulationEvent->variantIndex >= 0) {
+			ASSERT(simulationEvent->variantIndex < (i32)motion.variantCount);
+			variant = &motion.variants[(u8)simulationEvent->variantIndex];
+		}
+		else variant = SelectHorizontalVariant(motion, want);
 		if(simulationEvent) simulationEvent->selectedVariant = variant;
 		ASSERT(variant);
 		ASSERT(variant->duration > 0);
 		const f32 authoredEnd = variant->Sample(variant->duration);
-		const f32 yaw = player.input.rot.bodyYaw - glm::radians(variant->horizonRotate);
-		const vec2 slide = vec2(cosf(yaw), sinf(yaw));
 		prog.horizontalVariant = variant;
 		prog.moveDuration = variant->duration;
-		prog.moveHorizDir = slide;
 		prog.moveSampled = 0.0f;
-		prog.moveEndPos = prog.moveStartPos + vec3(slide * authoredEnd, 0);
+		if(prog.targetPositionGraph) {
+			ASSERT(fabsf(authoredEnd) >= 0.0001f);
+			const vec2 delta = vec2(prog.castPos - prog.moveStartPos);
+			const f32 distance = glm::length(delta);
+			prog.moveHorizDir = distance > 0.000001f ? delta * (1.0f / distance) : vec2(0);
+			prog.moveSampleScale = distance >= 0.0001f ? distance / authoredEnd : 1.0f;
+			prog.moveSampleLimit = distance;
+			prog.moveEndPos = vec3(prog.castPos.x, prog.castPos.y, prog.moveStartPos.z);
+		}
+		else {
+			const f32 yaw = player.input.rot.bodyYaw - glm::radians(variant->horizonRotate);
+			prog.moveHorizDir = vec2(cosf(yaw), sinf(yaw));
+			prog.moveEndPos = prog.moveStartPos + vec3(prog.moveHorizDir * authoredEnd, 0);
+		}
 	}
 
 	if(emitCast && VelqorTrace::Enabled()) {
@@ -1336,6 +1513,10 @@ void World::ExecuteSkillProgram(SkillProgram& prog)
 			else {
 				prog.clipElapsed += clipDt;
 				if(!(prog.clipStartedMask & (1u << prog.clipIndex))) {
+					if(prog.moveIgnoreClip >= 0 && prog.moveIgnoreClip != prog.clipIndex) {
+						ClearIgnoreUnitCollisionNow(player);
+						prog.moveIgnoreClip = -1;
+					}
 					prog.clipStartedMask |= u8(1u << prog.clipIndex);
 					prog.clipStartedAt[prog.clipIndex] = elapsed;
 				}
@@ -1372,14 +1553,29 @@ void World::ExecuteSkillProgram(SkillProgram& prog)
 					eastl::min(prog.stateTimerRemainingMs, remainingMs);
 			} break;
 			case ActionCommand::Type::MOVE: {
+				if(prog.moveIgnoreClip >= 0) {
+					ClearIgnoreUnitCollisionNow(player);
+					prog.moveIgnoreClip = -1;
+				}
+				if(cmd.move.ignoreCollision) {
+					player.graphIgnoreClearAfterStep = false;
+					ApplyIgnoreUnitCollision(player, true);
+					prog.moveIgnoreClip = prog.clipIndex;
+				}
 				if(cmd.move.preset == ActionCommand::MovePreset::WARP) {
 					const vec2 dir(cosf(player.input.rot.bodyYaw), sinf(player.input.rot.bodyYaw));
-					if(cmd.move.ignoreCollision) {
-						player.graphIgnoreClearAfterStep = false;
-						ApplyIgnoreUnitCollision(player, true);
-					}
 					physics.InstallMoveDest(body, body->GetWorldPos() + vec3(dir * cmd.move.distance, 0), true);
 					player.movement.forcedMove = true;
+				}
+				else if(cmd.move.preset == ActionCommand::MovePreset::TARGET_POS) {
+					const vec2 delta = vec2(prog.castPos - body->GetWorldPos());
+					const f32 distance = glm::length(delta);
+					if(distance > 0.000001f) {
+						const f32 yaw = atan2f(delta.y, delta.x);
+						player.input.rot.bodyYaw = yaw;
+						player.input.rot.upperYaw = yaw;
+						player.movement.rot = player.input.rot;
+					}
 				}
 			} break;
 			case ActionCommand::Type::GRAPH_MOVE_HORZ: {
@@ -1425,6 +1621,13 @@ void World::ExecuteSkillProgram(SkillProgram& prog)
 		const i32 elapsedMs = i32(SimulationStepDuration() * 1000.f);
 		prog.stateTimerRemainingMs = eastl::max(prog.stateTimerRemainingMs - elapsedMs, 0);
 	}
+	if(!action.deferredFinalClip && prog.clipIndex + 1 == action.clips.size() &&
+		(prog.clipStartedMask & (1u << prog.clipIndex))) {
+		const auto& clip = action.clips[prog.clipIndex];
+		if(prog.clipElapsed >= clip.duration * f32(clip.loopCount)) {
+			++prog.clipIndex;
+		}
+	}
 
 
 	const bool graphPending = prog.horizontalVariant && !prog.graphDone;
@@ -1433,7 +1636,7 @@ void World::ExecuteSkillProgram(SkillProgram& prog)
 		const bool destinationOwned = body->destActive;
 		physics.CancelMoveDest(body);
 		player.movement.walkingBlocked = false;
-		if(destinationOwned) ClearIgnoreUnitCollisionNow(player);
+		if(destinationOwned || prog.moveIgnoreClip >= 0) ClearIgnoreUnitCollisionNow(player);
 		caster->actionState = ActionStateID::INVALID;
 		if(velqorTrace && EmitInputNotification(player, prog.inputSequence, 16)) {
 			char f[896];

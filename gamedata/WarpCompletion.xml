@@ -1,0 +1,8 @@
+<?xml version='1.0' encoding='utf-8'?>
+<WarpCompletion>
+  <Profile class="CLASS_TYPE_ASSASSIN" action="SHIRK_BEHAVIORSTATE" source="Graphic/Creature/Pc/Assassin/Assassin.xml" finalAnimation="13030" deferredFinalClip="false" />
+  <Profile class="CLASS_TYPE_EFREET" action="EXTRAMOTION_3_BEHAVIORSTATE" source="Graphic/Creature/Pc/EFREET/EFREET.xml" finalAnimation="18110" deferredFinalClip="false" />
+  <Profile class="CLASS_TYPE_EFREET" action="EXTRAMOTION_4_BEHAVIORSTATE" source="Graphic/Creature/Pc/EFREET/EFREET.xml" finalAnimation="18110" deferredFinalClip="false" />
+  <Profile class="CLASS_TYPE_PRIEST" action="SHIRK_BEHAVIORSTATE" source="Graphic/Creature/Pc/Priest/Priest.xml" finalAnimation="16020" deferredFinalClip="true" />
+  <Profile class="CLASS_TYPE_SHADOWHUNTER" action="SHIRK_BEHAVIORSTATE" source="Graphic/Creature/Pc/Shadowhunter/ShadowHunter.xml" finalAnimation="17010" deferredFinalClip="false" />
+</WarpCompletion>

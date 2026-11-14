@@ -39,12 +39,19 @@ bool GameXmlContent::LoadMasterDefinitions()
 			i32 skillID;
 			pSkillElt->QueryAttribute("_Index", &skillID);
 			master.skillIDs.push_back((SkillID)skillID);
+			const char* skillSlot = pSkillElt->Attribute("_SkillSlot");
+			ASSERT(skillSlot);
+			if(strcmp(skillSlot, "SKILL_SLOT_SHIRK") == 0) {
+				ASSERT(master.shirkSkillID == SkillID::INVALID);
+				master.shirkSkillID = (SkillID)skillID;
+			}
 			const char* unlock = pSkillElt->Attribute("_UnLock");
 			u8 unlocked = 1;
 			if(unlock && (unlock[0] == 'F' || unlock[0] == 'f')) unlocked = 0;
 			master.skillUnlocked.push_back(unlocked);
 			pSkillElt = pSkillElt->NextSiblingElement();
 		} while(pSkillElt);
+		ASSERT(master.shirkSkillID != SkillID::INVALID);
 
 		XMLElement* pEquip = pNodeMaster->FirstChildElement("EquipComData");
 		if(pEquip) {
@@ -1956,6 +1963,47 @@ bool GameXmlContent::LoadAnimationData()
 				--j;
 			}
 			action->commands[j] = key;
+		}
+	}
+
+	XMLDocument warpCompletion;
+	if(!LoadXMLFile(L"/WarpCompletion.xml", warpCompletion)) return false;
+	const XMLElement* warpRoot = warpCompletion.FirstChildElement("WarpCompletion");
+	ASSERT(warpRoot);
+	eastl::fixed_vector<Action*, 8, false> configuredWarps;
+	for(const XMLElement* profile = warpRoot->FirstChildElement(); profile; profile = profile->NextSiblingElement()) {
+		const char* className = profile->Attribute("class");
+		const char* actionName = profile->Attribute("action");
+		i32 animation = 0;
+		bool deferred = true;
+		ASSERT(strcmp(profile->Name(), "Profile") == 0 && className && actionName);
+		ASSERT(EA::StdC::Strncmp(className, "CLASS_TYPE_", 11) == 0);
+		ASSERT(profile->QueryIntAttribute("finalAnimation", &animation) == XML_SUCCESS);
+		ASSERT(profile->QueryBoolAttribute("deferredFinalClip", &deferred) == XML_SUCCESS);
+		auto found = actionListMap.find(ClassTypeFromString(className + 11));
+		ASSERT(found != actionListMap.end());
+		Action* matched = nullptr;
+		foreach(action, found->second) {
+			if(action->ID == ActionStateFromString(actionName)) {
+				ASSERT(!matched);
+				matched = action;
+			}
+		}
+		ASSERT(matched && !matched->clips.empty() && matched->clips.back().animationID == animation);
+		bool hasWarp = false;
+		for(const auto& command: matched->commands) {
+			hasWarp |= command.type == ActionCommand::Type::MOVE && command.move.preset == ActionCommand::MovePreset::WARP;
+		}
+		ASSERT(hasWarp && configuredWarps.size() < configuredWarps.capacity());
+		for(const auto* existing: configuredWarps) ASSERT(existing != matched);
+		configuredWarps.push_back(matched);
+		matched->deferredFinalClip = deferred;
+	}
+	for(auto& action: actionList) {
+		for(const auto& command: action.commands) {
+			if(command.type != ActionCommand::Type::MOVE || command.move.preset != ActionCommand::MovePreset::WARP) continue;
+			ASSERT(eastl::find(configuredWarps.begin(), configuredWarps.end(), &action) != configuredWarps.end());
+			break;
 		}
 	}
 

@@ -718,6 +718,114 @@ bool DelayedGraphLifecycle() { return GraphLifecycle(SkillID(180060040)); }
 bool FirstClipGraphLifecycle() { return GraphLifecycle(SkillID(180060002)); }
 bool OmittedIndexGraphLifecycle() { return GraphLifecycle(SkillID(180090002), ClassType(9)); }
 
+bool TargetPositionGraph()
+{
+	const vec3 targets[] = { vec3(0, 100, 1000), vec3(1100, 0, 0), vec3(-300, -400, 0), vec3(0) };
+	for(const vec3& target: targets) {
+		WorldScene scene;
+		auto& player = scene.Player(ClientHandle::INVALID, ClassType(5));
+		player.input.rot.bodyYaw = glm::radians(30.f);
+		player.input.rot.upperYaw = glm::radians(90.f);
+		player.input.cast.skillID = SkillID(180050040);
+		player.input.cast.pos = target;
+		scene.Step(17);
+		const auto& executions = scene.replica->frameCur->skillExecList;
+		REQUIRE(executions.size() == 1);
+		REQUIRE(Near(executions.front().startPos, vec3(0), 0.005f));
+		REQUIRE(Near(executions.front().endPos, vec3(target.x, target.y, 0), 0.005f));
+		REQUIRE(executions.front().moveDuration > 0.3f);
+		for(u32 tick = 2; tick <= 180; ++tick) scene.Step(f64(tick) * 17.0);
+		REQUIRE(Near(player.body->GetWorldPos(), vec3(target.x, target.y, 0), 0.005f));
+	}
+	return true;
+}
+
+bool TargetPositionGraphCollision()
+{
+	for(auto group: { PhysicsCollisionGroup::Static, PhysicsCollisionGroup(13) }) {
+		WorldScene scene;
+		NxActor* obstacle = Box(scene.world.physics, NxVec3(250, 50, 500), NxVec3(0, 250, 500), group);
+		auto& player = scene.Player(ClientHandle::INVALID, ClassType(5));
+		player.input.cast.skillID = SkillID(180050040);
+		player.input.cast.pos = vec3(0, 500, 0);
+		for(u32 tick = 1; tick <= 180; ++tick) scene.Step(f64(tick) * 17.0);
+		const vec3 stopped = player.body->GetWorldPos();
+		if(group == PhysicsCollisionGroup::Static) {
+			REQUIRE(Near(stopped.x, 0, 0.005f) && stopped.y > 80.f && stopped.y < 100.f);
+		}
+		else {
+			REQUIRE(Near(stopped, vec3(0, 500, 0), 0.005f));
+			const vec3 blocked = scene.world.physics.FindMovePos(player.body, vec3(0, -200, 0), Dt);
+			REQUIRE(blocked.y > 400.f && blocked.y < 420.f);
+		}
+		scene.world.physics.scene->releaseActor(*obstacle);
+		for(u32 tick = 181; tick <= 200; ++tick) scene.Step(f64(tick) * 17.0);
+		REQUIRE(Near(player.body->GetWorldPos(), stopped, 0.005f));
+	}
+	return true;
+}
+
+bool TargetPositionGraphHeldEntry()
+{
+	WorldScene scene;
+	auto& player = scene.Player(ClientHandle::INVALID, ClassType(5));
+	player.input.moveDir = vec2(1, 0);
+	player.input.speed = 600.f;
+	player.input.cast.skillID = SkillID(180050040);
+	player.input.cast.pos = vec3(0, 100, 0);
+	scene.Step(17);
+	const vec3 entry = player.body->GetWorldPos();
+	REQUIRE(Near(entry, vec3(10, 0, 0), 0.005f));
+	bool active = false;
+	bool resumed = false;
+	vec3 graphEnd(0);
+	for(u32 tick = 2; tick <= 120; ++tick) {
+		scene.Step(f64(tick) * 17.0);
+		if(player.movement.forcedMove) {
+			active = true;
+			graphEnd = player.body->GetWorldPos();
+			REQUIRE(Near(graphEnd.x, entry.x, 0.005f));
+		}
+		else if(active) {
+			REQUIRE(player.body->GetWorldPos().x > graphEnd.x + 9.f);
+			resumed = true;
+			break;
+		}
+	}
+	REQUIRE(active && resumed);
+	REQUIRE(Near(graphEnd, vec3(entry.x, 100, 0), 0.005f));
+	return true;
+}
+
+bool TargetPositionMoveFilterBoundary()
+{
+	WorldScene scene;
+	Box(scene.world.physics, NxVec3(250, 50, 500), NxVec3(0, 250, 500), PhysicsCollisionGroup(13));
+	auto& player = scene.Player(ClientHandle::INVALID, ClassType(5));
+	player.input.cast.skillID = SkillID(180050040);
+	player.input.cast.pos = vec3(0, 500, 0);
+	bool passedDuringGraph = false;
+	bool blockedDuringRecovery = false;
+	for(u32 tick = 1; tick <= 120; ++tick) {
+		scene.Step(f64(tick) * 17.0);
+		if(scene.world.skillProgramList.empty()) continue;
+		const auto& program = scene.world.skillProgramList.front();
+		if(program.graphDone && program.clipIndex == 0) {
+			const vec3 open = scene.world.physics.FindMovePos(player.body, vec3(0, -200, 0), Dt);
+			REQUIRE(Near(open, vec3(0, 300, 0), 0.005f));
+			passedDuringGraph = true;
+		}
+		if(program.clipIndex == 1 && (program.clipStartedMask & 2)) {
+			const vec3 blocked = scene.world.physics.FindMovePos(player.body, vec3(0, -200, 0), Dt);
+			REQUIRE(blocked.y > 400.f && blocked.y < 420.f);
+			blockedDuringRecovery = true;
+			break;
+		}
+	}
+	REQUIRE(passedDuringGraph && blockedDuringRecovery);
+	return true;
+}
+
 bool WarpDirectionAndLifecycle()
 {
 	const struct { vec2 direction; f32 yaw; vec3 destination; } cases[] = {
@@ -852,6 +960,32 @@ bool WarpStandingIgnoresStaleBehavior()
 	for(u32 tick = 26; tick <= 40; ++tick) scene.Step(tick * 17);
 	const vec3 blocked = scene.world.physics.FindMovePos(player.body, vec3(0, 200, 0), Dt);
 	REQUIRE(Near(blocked.x, 450.f, 0.005f) && blocked.y > 80.f && blocked.y < 100.f);
+	return true;
+}
+
+bool StandingWarpFinalClipFilter()
+{
+	const struct { ClassType type; SkillID skill; f32 distance; u32 firstWarp; u32 completed; } cases[] = {
+		{ ClassType::ASSASSIN, SkillID(180030002), 450.f, 1, 27 },
+		{ ClassType::PRIEST, SkillID(180390002), 1000.f, 33, 118 },
+	};
+	for(const auto& test: cases) {
+		WorldScene scene;
+		Box(scene.world.physics, NxVec3(250, 50, 500), NxVec3(test.distance, 250, 500), PhysicsCollisionGroup(13));
+		auto& player = scene.Player(ClientHandle::INVALID, test.type);
+		scene.Step(17);
+		const f64 castTimeMs = 27017.0;
+		player.input.cast.skillID = test.skill;
+		scene.Step(castTimeMs);
+		for(u32 update = 1; update < test.completed; ++update) {
+			scene.Step(castTimeMs + f64(update) * UPDATE_RATE * 1000.0);
+			if(update == test.firstWarp) REQUIRE(Near(player.body->GetWorldPos(), vec3(test.distance, 0, 0), 0.005f));
+		}
+		REQUIRE(Near(scene.world.physics.FindMovePos(player.body, vec3(0, 200, 0), Dt), vec3(test.distance, 200, 0), 0.005f));
+		scene.Step(castTimeMs + f64(test.completed) * UPDATE_RATE * 1000.0);
+		const vec3 blocked = scene.world.physics.FindMovePos(player.body, vec3(0, 200, 0), Dt);
+		REQUIRE(Near(blocked.x, test.distance, 0.005f) && blocked.y > 80.f && blocked.y < 100.f);
+	}
 	return true;
 }
 
@@ -1385,10 +1519,15 @@ int main()
 		{"clip-completed reverse graph activation and terminal clamp", DelayedGraphLifecycle},
 		{"first-clip graph activation and walking ownership", FirstClipGraphLifecycle},
 		{"omitted animation index first-playing graph ownership", OmittedIndexGraphLifecycle},
+		{"target-position graph follows the planar packet chord, including zero range", TargetPositionGraph},
+		{"target-position graph clips walls, filters units and does not catch up", TargetPositionGraphCollision},
+		{"target-position graph keeps the packet chord across held entry walking", TargetPositionGraphHeldEntry},
+		{"MOVE unit filtering ends at the next animation group, not the next command", TargetPositionMoveFilterBoundary},
 		{"authored WARP clears held direction and resumes walking after completion", WarpDirectionAndLifecycle},
 		{"held WARP returns without a new packet and publishes once through replay", WarpHeldInputReturn},
 		{"integer-millisecond state timer is consumed on the following input update", WarpIntegerTimerBoundary},
 		{"standing WARP retains unit filtering despite a stale behavior snapshot", WarpStandingIgnoresStaleBehavior},
+		{"standing WARP releases its unit filter at final-clip completion", StandingWarpFinalClipFilter},
 		{"blocked WARP motor ownership, cancellation and restored destination", WarpBlockedDestinationRestore},
 		{"forced WARP resolves successive climbable steps", WarpSegmentedTraversal},
 		{"late input replay through an active WARP destination", WarpDestinationInputReplay},

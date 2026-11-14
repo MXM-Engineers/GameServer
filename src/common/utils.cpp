@@ -76,6 +76,17 @@ u8* FileOpenAndReadAll(const wchar* filename, i32* pOutSize)
 
 static u32 g_XorShiftState = (u32)time(0);
 
+u32 RandState()
+{
+	return g_XorShiftState;
+}
+
+void SetRandState(u32 state)
+{
+	ASSERT(state != 0);
+	g_XorShiftState = state;
+}
+
 u32 RandUint()
 {
 	/* Algorithm "xor" from p. 4 of Marsaglia, "Xorshift RNGs" */

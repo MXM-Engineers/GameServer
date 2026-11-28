@@ -185,6 +185,18 @@ struct Coordinator
 	eastl::array<bool, MAX_CLIENTS> clientLoadingProfile;
 	eastl::array<AccountLogin, MAX_CLIENTS> clientLogin;
 
+	// A client the hub sent back to itself (tutorial skip) reconnects while its old connection is
+	// still open: the old one is closed and the new one authenticates once it is gone.
+	struct PendingReturn
+	{
+		ClientHandle clientHd;
+		AccountUID accountUID;
+		WideString nickname;
+		u32 instantKey;
+		Time since;
+	};
+	eastl::fixed_vector<PendingReturn,16> pendingReturns;
+
 	GrowableBuffer recvDataBuff;
 
 	EA::Thread::Thread thread;
@@ -205,6 +217,8 @@ private:
 	void HandlePacket_CQ_FirstHello(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize);
 	void HandlePacket_CQ_Authenticate(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize);
 
+	void Authenticate(ClientHandle clientHd, const wchar* nick, i32 nickLen, u32 instantKey);
+	void RetryPendingReturns();
 	bool ResolveLogin(const wchar* name, i32 nameLen, u32 instantKey, LoginSession* outSession, ErrorType* outError);
 	void RefuseClient(ClientHandle clientHd, ErrorType error);
 	void EnterHub(ClientHandle clientHd);

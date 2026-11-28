@@ -24,6 +24,7 @@ static bool ParseIdList(const char* line, const char (&key)[N], eastl::fixed_vec
 bool CConfigHub::ParseLine(const char* line)
 {
 	if(EA::StdC::Sscanf(line, "ListenPort=%d", &ListenPort) == 1) return true;
+	if(EA::StdC::Sscanf(line, "PublicIP=%d.%d.%d.%d", &PublicIP[0], &PublicIP[1], &PublicIP[2], &PublicIP[3]) == 4) return true;
 	if(EA::StdC::Sscanf(line, "DevMode=%d", &DevMode) == 1) return true;
 	if(EA::StdC::Sscanf(line, "DevQuickConnect=%d", &DevQuickConnect) == 1) return true;
 	if(EA::StdC::Sscanf(line, "TraceNetwork=%d", &TraceNetwork) == 1) return true;
@@ -32,6 +33,8 @@ bool CConfigHub::ParseLine(const char* line)
 	if(EA::StdC::Sscanf(line, "GameDatabasePath=%255s", GameDatabasePath) == 1) return true;
 	if(EA::StdC::Sscanf(line, "RequireLoginSession=%d", &RequireLoginSession) == 1) return true;
 	if(EA::StdC::Sscanf(line, "DevSeedProfile=%d", &DevSeedProfile) == 1) return true;
+	if(EA::StdC::Sscanf(line, "NewAccountTutorialState=%d", &NewAccountTutorialState) == 1) return true;
+	if(EA::StdC::Sscanf(line, "FixedDataTutorialEntry=%d", &FixedDataTutorialEntry) == 1) return true;
 	if(ParseIdList(line, "ServiceRuleDefaultUnlockClass=", serviceRuleDefaultUnlockClass)) return true;
 	if(EA::StdC::Sscanf(line, "ServiceRuleDefaultMoney=%d", &ServiceRuleDefaultMoney) == 1) return true;
 	if(EA::StdC::Sscanf(line, "ServiceRuleDefaultMoneyBM=%d", &ServiceRuleDefaultMoneyBM) == 1) return true;
@@ -106,6 +109,7 @@ bool CConfigHub::SaveConfigFile()
 {
 	eastl::fixed_string<char,4096,false> out;
 	out.append_sprintf("ListenPort=%d\n", ListenPort);
+	out.append_sprintf("PublicIP=%d.%d.%d.%d\n", PublicIP[0], PublicIP[1], PublicIP[2], PublicIP[3]);
 	out.append_sprintf("DevMode=%d\n", DevMode);
 	out.append_sprintf("DevQuickConnect=%d\n", DevQuickConnect);
 	out.append_sprintf("TraceNetwork=%d\n", TraceNetwork);
@@ -114,6 +118,8 @@ bool CConfigHub::SaveConfigFile()
 	out.append_sprintf("GameDatabasePath=%s\n", GameDatabasePath);
 	out.append_sprintf("RequireLoginSession=%d\n", RequireLoginSession);
 	out.append_sprintf("DevSeedProfile=%d\n", DevSeedProfile);
+	out.append_sprintf("NewAccountTutorialState=%d\n", NewAccountTutorialState);
+	out.append_sprintf("FixedDataTutorialEntry=%d\n", FixedDataTutorialEntry);
 	AppendIdList(out, "ServiceRuleDefaultUnlockClass", serviceRuleDefaultUnlockClass);
 	out.append_sprintf("ServiceRuleDefaultMoney=%d\n", ServiceRuleDefaultMoney);
 	out.append_sprintf("ServiceRuleDefaultMoneyBM=%d\n", ServiceRuleDefaultMoneyBM);
@@ -147,6 +153,7 @@ void CConfigHub::Print() const
 {
 	LOG("Config = {");
 	LOG("	ListenPort=%d", ListenPort);
+	LOG("	PublicIP=%d.%d.%d.%d", PublicIP[0], PublicIP[1], PublicIP[2], PublicIP[3]);
 	LOG("	DevMode=%d", DevMode);
 	LOG("	DevQuickConnect=%d", DevQuickConnect);
 	LOG("	TraceNetwork=%d", TraceNetwork);
@@ -155,6 +162,8 @@ void CConfigHub::Print() const
 	LOG("	GameDatabasePath=%s", GameDatabasePath);
 	LOG("	RequireLoginSession=%d", RequireLoginSession);
 	LOG("	DevSeedProfile=%d", DevSeedProfile);
+	LOG("	NewAccountTutorialState=%d", NewAccountTutorialState);
+	LOG("	FixedDataTutorialEntry=%d", FixedDataTutorialEntry);
 	LogIdList("ServiceRuleDefaultUnlockClass", serviceRuleDefaultUnlockClass);
 	LOG("	ServiceRuleDefaultMoney=%d", ServiceRuleDefaultMoney);
 	LOG("	ServiceRuleDefaultMoneyBM=%d", ServiceRuleDefaultMoneyBM);

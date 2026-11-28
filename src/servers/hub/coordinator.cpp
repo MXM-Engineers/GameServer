@@ -528,6 +528,13 @@ bool Coordinator::BuildProfileSeed(ProfileSeed* out)
 	*out = ProfileSeed();
 	out->dev = Config().DevSeedProfile != 0;
 
+	if(Config().NewAccountTutorialState < TUTORIAL_STATE_TOWN || Config().NewAccountTutorialState > TUTORIAL_STATE_TITAN_PENDING) {
+		LOG("ERROR: NewAccountTutorialState=%d must be -1 (town), 0 (PvE tutorial pending) or 1 (Titan tutorial pending)", Config().NewAccountTutorialState);
+		return false;
+	}
+	out->tutorialState = Config().NewAccountTutorialState;
+	LOG("Coordinator :: new profiles start with tutorial state %d", out->tutorialState);
+
 	if(out->dev) {
 		foreach_const(it, content.masters) {
 			out->masters.push_back(it->classType);
@@ -728,6 +735,7 @@ void Coordinator::Update(f64 delta)
 		clientLogin[clientID] = AccountLogin();
 	}
 
+	RetryPendingReturns();
 	HandleLoadedProfiles();
 
 	// handle received data
@@ -823,6 +831,13 @@ void Coordinator::HandlePacket_CQ_Authenticate(ClientHandle clientHd, const NetH
 		return;
 	}
 
+	Authenticate(clientHd, nick, nickLen, instantKey);
+}
+
+void Coordinator::Authenticate(ClientHandle clientHd, const wchar* nick, i32 nickLen, u32 instantKey)
+{
+	const i32 clientID = plidMap.Get(clientHd);
+
 	LoginSession session;
 	ErrorType error = ErrorType::AUTH_NOT_LOGIN;
 	const bool hasSession = ResolveLogin(nick, nickLen, instantKey, &session, &error);
@@ -837,8 +852,25 @@ void Coordinator::HandlePacket_CQ_Authenticate(ClientHandle clientHd, const NetH
 		if(Config().DevMode && Config().DevQuickConnect) accountUID = AccountUID(0x1337);
 	}
 
-	if(accChdMap.find(accountUID) != accChdMap.end()) {
-		RefuseClient(clientHd, ErrorType::AUTH_WRONG_CONNECTION);
+	auto connected = accChdMap.find(accountUID);
+	if(connected != accChdMap.end()) {
+		const ClientHandle oldClientHd = connected->second;
+		if(!hasSession || !IsAccountSentToGame(session.nickname) || oldClientHd == clientHd) {
+			RefuseClient(clientHd, ErrorType::AUTH_WRONG_CONNECTION);
+			return;
+		}
+
+		// sent back to this hub while the old connection is still open: close it, authenticate after
+		LOG("[client%x] account %u reconnects to the hub, closing its old connection client%x", (u32)clientHd, (u32)accountUID, (u32)oldClientHd);
+		if(instancePool.IsClientInsideAnInstance(oldClientHd)) instancePool.QueuePopPlayers(&oldClientHd, 1);
+		server->DisconnectClient(oldClientHd);
+		PendingReturn pending;
+		pending.clientHd = clientHd;
+		pending.accountUID = accountUID;
+		pending.nickname.assign(nick, nickLen);
+		pending.instantKey = instantKey;
+		pending.since = TimeRelNow();
+		pendingReturns.push_back(pending);
 		return;
 	}
 
@@ -943,6 +975,33 @@ bool Coordinator::ResolveLogin(const wchar* name, i32 nameLen, u32 instantKey, L
 
 	*outSession = session;
 	return true;
+}
+
+void Coordinator::RetryPendingReturns()
+{
+	const f64 PENDING_RETURN_TIMEOUT_SEC = 10.0;
+	const Time now = TimeRelNow();
+
+	eastl::fixed_vector<PendingReturn,16> ready;
+	for(auto it = pendingReturns.begin(); it != pendingReturns.end();) {
+		if(plidMap.TryGet(it->clientHd) == -1) {
+			LOG("[client%x] left before its old connection closed", (u32)it->clientHd);
+			it = pendingReturns.erase(it);
+		}
+		else if(accChdMap.find(it->accountUID) == accChdMap.end()) {
+			ready.push_back(*it);
+			it = pendingReturns.erase(it);
+		}
+		else if(TimeDiffSec(TimeDiff(it->since, now)) > PENDING_RETURN_TIMEOUT_SEC) {
+			RefuseClient(it->clientHd, ErrorType::AUTH_WRONG_CONNECTION);
+			it = pendingReturns.erase(it);
+		}
+		else ++it;
+	}
+
+	foreach_const(it, ready) {
+		Authenticate(it->clientHd, it->nickname.data(), (i32)it->nickname.size(), it->instantKey);
+	}
 }
 
 void Coordinator::RefuseClient(ClientHandle clientHd, ErrorType error)

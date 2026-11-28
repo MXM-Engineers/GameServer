@@ -229,6 +229,9 @@ struct HubReplication
 	void SendChatWhisperConfirmToClient(ClientHandle senderClientHd, const wchar* destNick, const wchar* msg, ErrorType retval);
 	void SendChatWhisperToClient(ClientHandle destClientHd, const wchar* destNick, const wchar* msg);
 
+	void SendDoConnectChannel(ClientHandle clientHd, const wchar* nickname, const i32 ip[4], u16 port);
+	void SendSoloMasterPickStart(ClientHandle clientHd, UserID userID);
+	void SendAccountInfo(ClientHandle clientHd, const Account& account);
 	void SendAccountDataLobby(ClientHandle clientHd, const Account& account);
 	void SendCommunityStatusMessageResult(ClientHandle clientHd, ErrorType result);
 	void SendCommunityStatusMessage(ClientHandle clientHd, const wchar* nickname, const wchar* msg, i32 msgLen);

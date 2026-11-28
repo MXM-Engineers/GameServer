@@ -588,6 +588,31 @@ static void TestLastLogout()
 	backend.Close();
 }
 
+static void TestTutorialState()
+{
+	SqliteGameStore backend;
+	CHECK(backend.Open(":memory:"));
+	PlayerProfile profile;
+	CHECK(LoadIn(backend, AccountUID(28), RetailSeed(), &profile));
+	CHECK(profile.tutorialState == TUTORIAL_STATE_TOWN);
+
+	ProfileSeed pending = RetailSeed();
+	pending.tutorialState = TUTORIAL_STATE_PVE_PENDING;
+	CHECK(LoadIn(backend, AccountUID(29), pending, &profile));
+	CHECK(profile.tutorialState == TUTORIAL_STATE_PVE_PENDING);
+	CHECK(LoadIn(backend, AccountUID(28), pending, &profile));
+	CHECK(profile.tutorialState == TUTORIAL_STATE_TOWN);
+
+	CHECK(backend.Begin());
+	CHECK(backend.SetTutorialState(AccountUID(29), TUTORIAL_STATE_TOWN));
+	CHECK(!backend.SetTutorialState(AccountUID(30), TUTORIAL_STATE_TOWN));
+	CHECK(backend.Commit());
+	CHECK(LoadIn(backend, AccountUID(29), pending, &profile));
+	CHECK(profile.tutorialState == TUTORIAL_STATE_TOWN);
+
+	backend.Close();
+}
+
 static i64 CountLedger(SqliteGameStore& backend, AccountUID accountUID)
 {
 	Statement select(backend.db, "SELECT COUNT(*) FROM asset_ledger WHERE account_uid=?1");
@@ -1074,6 +1099,7 @@ int main(int argc, char** argv)
 	TestSettingsRefused();
 	TestStatusMessageRule();
 	TestLastLogout();
+	TestTutorialState();
 	TestWalletSeed();
 	TestGrantAndSpend();
 	TestLedgerInSameTransaction();

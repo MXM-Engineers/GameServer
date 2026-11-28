@@ -558,6 +558,55 @@ void HubReplication::SendInventoryExpandResult(ClientHandle clientHd, ErrorType 
 	SendPacket(clientHd, packet);
 }
 
+void HubReplication::SendDoConnectChannel(ClientHandle clientHd, const wchar* nickname, const i32 ip[4], u16 port)
+{
+	PacketWriter<Sv::SN_DoConnectChannelServer,256> packet;
+	packet.Write<u16>(1);
+	const u8 addr[4] = { (u8)ip[0], (u8)ip[1], (u8)ip[2], (u8)ip[3] };
+	packet.Write<u8[4]>(addr);
+	packet.Write<u16>(port);
+	const wchar* serverName = L"XMX_SERVER";
+	packet.Write<u16>(10);
+	packet.WriteRaw(serverName, 10 * sizeof(wchar));
+	packet.WriteStringObj(nickname, (i32)EA::StdC::Strlen(nickname));
+	packet.Write<i32>(536);
+	packet.Write<i32>(1);
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendSoloMasterPickStart(ClientHandle clientHd, UserID userID)
+{
+	PacketWriter<Sv::SN_SortieMasterPickPhaseStepStart> packet;
+	packet.Write<i32>(0); // timeSec
+	packet.Write<u16>(1); // alliesTeamUserIds_count
+	packet.Write(userID);
+	packet.Write<u16>(0); // enemiesTeamUserIds_count
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendAccountInfo(ClientHandle clientHd, const Account& account)
+{
+	PacketWriter<Sv::SN_AccountInfo> packet;
+
+	packet.WriteStringObj(account.nickname.data()); // nick
+	packet.Write<i32>(account.profile.lines[0]); // inventoryLineCountTab0
+	packet.Write<i32>(account.profile.lines[1]); // inventoryLineCountTab1
+	packet.Write<i32>(account.profile.lines[2]); // inventoryLineCountTab2
+#if 0
+	packet.Write<i32>(320080005);
+	packet.Write<i32>(320080005);
+#else
+	packet.Write<i32>(-1);
+	packet.Write<i32>(-1);
+#endif
+	packet.Write<i32>(account.profile.lines[CONTAINER_WAREHOUSE]); // warehouseLineCount
+	packet.Write<i32>(account.profile.tutorialState); // tutorialState
+	packet.Write<i32>(3600); // masterGearDurability
+	packet.Write<u8>(0); // badgeType
+
+	SendPacket(clientHd, packet);
+}
+
 void HubReplication::SendAccountDataLobby(ClientHandle clientHd, const Account& account)
 {
 	// SN_RegionServicePolicy
@@ -792,28 +841,7 @@ void HubReplication::SendAccountDataLobby(ClientHandle clientHd, const Account& 
 		SendPacket(clientHd, packet);
 	}
 
-	// SN_AccountInfo
-	{
-		PacketWriter<Sv::SN_AccountInfo> packet;
-
-		packet.WriteStringObj(account.nickname.data()); // nick
-		packet.Write<i32>(account.profile.lines[0]); // inventoryLineCountTab0
-		packet.Write<i32>(account.profile.lines[1]); // inventoryLineCountTab1
-		packet.Write<i32>(account.profile.lines[2]); // inventoryLineCountTab2
-#if 0
-		packet.Write<i32>(320080005);
-		packet.Write<i32>(320080005);
-#else
-		packet.Write<i32>(-1);
-		packet.Write<i32>(-1);
-#endif
-		packet.Write<i32>(account.profile.lines[CONTAINER_WAREHOUSE]); // warehouseLineCount
-		packet.Write<i32>(account.profile.tutorialState); // tutorialState
-		packet.Write<i32>(3600); // masterGearDurability
-		packet.Write<u8>(0); // badgeType
-
-		SendPacket(clientHd, packet);
-	}
+	SendAccountInfo(clientHd, account);
 
 	// SN_AccountExtraInfo
 	{

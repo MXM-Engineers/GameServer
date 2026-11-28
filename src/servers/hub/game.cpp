@@ -677,6 +677,32 @@ void HubGame::OnPlayerJukeboxQueueSong(ClientHandle clientHd, SongID songID)
 	replication.SendItemNotices(clientHd, notices.data(), (i32)notices.size());
 }
 
+void HubGame::SkipTutorialToTown(ClientHandle clientHd)
+{
+	const i32 userID = plidMap->Get(clientHd);
+	Account* account = playerAccountData[userID];
+	ASSERT(account);
+
+	LOG("[client%x] HubGame :: the tutorial stage is not served, account %u goes to town (tutorial state %d -> %d)", (u32)clientHd, (u32)account->UID, account->profile.tutorialState, (i32)TUTORIAL_STATE_TOWN);
+	account->profile.tutorialState = TUTORIAL_STATE_TOWN;
+
+	if(account->profileStored) {
+		const AccountUID accountUID = account->UID;
+		GetGameStore().QueueWrite("SetTutorialState", [accountUID](GameStoreBackend& b) {
+			return b.SetTutorialState(accountUID, TUTORIAL_STATE_TOWN);
+		});
+	}
+
+	if(playerActorUID[userID] != ActorUID::INVALID) {
+		world.DestroyPlayerActor(playerActorUID[userID]);
+		playerActorUID[userID] = ActorUID::INVALID;
+	}
+
+	replication.SendSoloMasterPickStart(clientHd, UserID(userID + 1));
+	MarkAccountSentToGame(account->nickname);
+	replication.SendDoConnectChannel(clientHd, account->nickname.data(), Config().PublicIP, (u16)Config().ListenPort);
+}
+
 void HubGame::OnPlayerReadyToLoad(ClientHandle clientHd)
 {
 	replication.SendLoadLobby(clientHd, (MapIndex)Config().LobbyMap);
@@ -687,6 +713,11 @@ void HubGame::OnCreateParty(ClientHandle clientHd, EntrySystemID entry, StageTyp
 	const i32 userID = plidMap->Get(clientHd);
 	if(!GetGameXmlContent().HasEntrySystem((i32)entry)) {
 		WARN("[client%x] WARNING: unknown entrySysID (%d)", clientHd, (i32)entry);
+		return;
+	}
+
+	if((i32)entry == Config().FixedDataTutorialEntry && playerAccountData[userID]->profile.tutorialState == TUTORIAL_STATE_PVE_PENDING) {
+		SkipTutorialToTown(clientHd);
 		return;
 	}
 

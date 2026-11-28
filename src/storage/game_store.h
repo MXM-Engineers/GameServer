@@ -29,7 +29,9 @@ enum {
 	PROFILE_SETTINGS_SLOTS = 4,
 	PROFILE_SETTINGS_MAX_SIZE = 6144,
 	STATUS_MESSAGE_MAX_LEN = 64,
-	TUTORIAL_STATE_TOWN = -1
+	TUTORIAL_STATE_TOWN = -1,
+	TUTORIAL_STATE_PVE_PENDING = 0,
+	TUTORIAL_STATE_TITAN_PENDING = 1
 };
 
 const i64 STATUS_MESSAGE_INTERVAL_SEC = 60;
@@ -199,6 +201,7 @@ struct ProfileSeed
 
 	bool dev = false;
 	ClassType leaderClass = ClassType::NONE;
+	i32 tutorialState = TUTORIAL_STATE_TOWN;
 	eastl::vector<ClassType> masters;
 	eastl::vector<Skin> skins;
 
@@ -235,6 +238,7 @@ struct GameStoreBackend
 	virtual bool SaveSettings(AccountUID accountUID, i32 settingType, const u8* data, i32 size, i64 now) = 0;
 	virtual bool SetStatusMessage(AccountUID accountUID, const wchar* msg, i32 len, i64 at) = 0;
 	virtual bool SetLastLogout(AccountUID accountUID, i64 at) = 0;
+	virtual bool SetTutorialState(AccountUID accountUID, i32 tutorialState) = 0;
 
 	virtual bool GrantCurrency(AccountUID accountUID, Currency currency, i64 amount, const LedgerNote& note) = 0;
 	virtual bool SpendCurrency(AccountUID accountUID, Currency currency, i64 amount, const LedgerNote& note) = 0;

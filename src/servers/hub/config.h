@@ -4,6 +4,7 @@
 struct CConfigHub
 {
 	i32 ListenPort = 11900;
+	i32 PublicIP[4] = { 127, 0, 0, 1 };
 	i32 DevMode = false;
 	i32 DevQuickConnect = false;
 	i32 TraceNetwork = false;
@@ -12,6 +13,8 @@ struct CConfigHub
 	char GameDatabasePath[256] = "game.db";
 	i32 RequireLoginSession = true;
 	i32 DevSeedProfile = false;
+	i32 NewAccountTutorialState = -1;
+	i32 FixedDataTutorialEntry = 210036002;
 	eastl::fixed_vector<i32,16> serviceRuleDefaultUnlockClass = { 35, 3 };
 	i32 ServiceRuleDefaultMoney = 1000;
 	i32 ServiceRuleDefaultMoneyBM = 30;

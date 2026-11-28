@@ -162,9 +162,10 @@ bool SqliteGameStore::LoadProfile(AccountUID accountUID, i64 now, const ProfileS
 	out->accountUID = accountUID;
 
 	{
-		Statement insert(db, "INSERT INTO players(account_uid, created_at) VALUES(?1, ?2) ON CONFLICT(account_uid) DO NOTHING");
+		Statement insert(db, "INSERT INTO players(account_uid, created_at, tutorial_state) VALUES(?1, ?2, ?3) ON CONFLICT(account_uid) DO NOTHING");
 		insert.BindInt(1, (u32)accountUID);
 		insert.BindInt(2, now);
+		insert.BindInt(3, seed.tutorialState);
 		if(insert.Step() != StepResult::DONE) return false;
 		out->firstEntry = db.Changes() == 1;
 	}
@@ -344,6 +345,17 @@ bool SqliteGameStore::SetLastLogout(AccountUID accountUID, i64 at)
 	Statement update(db, "UPDATE players SET last_logout_at=?2 WHERE account_uid=?1");
 	update.BindInt(1, (u32)accountUID);
 	update.BindInt(2, at);
+	return update.Step() == StepResult::DONE && db.Changes() == 1;
+}
+
+bool SqliteGameStore::SetTutorialState(AccountUID accountUID, i32 tutorialState)
+{
+	ASSERT(accountUID != AccountUID::INVALID);
+	ASSERT(tutorialState >= TUTORIAL_STATE_TOWN && tutorialState <= TUTORIAL_STATE_TITAN_PENDING);
+
+	Statement update(db, "UPDATE players SET tutorial_state=?2 WHERE account_uid=?1");
+	update.BindInt(1, (u32)accountUID);
+	update.BindInt(2, tutorialState);
 	return update.Step() == StepResult::DONE && db.Changes() == 1;
 }
 

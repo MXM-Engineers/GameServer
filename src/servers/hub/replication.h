@@ -224,10 +224,10 @@ struct HubReplication
 	void SendPlayerSetLeaderMaster(ClientHandle clientHd, ActorUID masterActorUID, ClassType classType, SkinIndex skinIndex);
 	void SendSetLeaderRefused(ClientHandle clientHd, ErrorType error, ClassType currentClass, SkinIndex currentSkin);
 
-	void SendChatMessageToAll(const wchar* senderName, i32 chatType, const wchar* msg, i32 msgLen);
+	void SendChatMessageToAll(const wchar* senderName, u8 senderStaffType, i32 chatType, const wchar* msg, i32 msgLen);
 	void SendChatMessageToClient(ClientHandle toClientID, const wchar* senderName, i32 chatType, const wchar* msg, i32 msgLen = -1);
 	void SendChatWhisperConfirmToClient(ClientHandle senderClientHd, const wchar* destNick, const wchar* msg, ErrorType retval);
-	void SendChatWhisperToClient(ClientHandle destClientHd, const wchar* destNick, const wchar* msg);
+	void SendChatWhisperToClient(ClientHandle destClientHd, const wchar* senderName, u8 senderStaffType, const wchar* msg);
 
 	void SendDoConnectChannel(ClientHandle clientHd, const wchar* nickname, const i32 ip[4], u16 port);
 	void SendSoloMasterPickStart(ClientHandle clientHd, UserID userID);

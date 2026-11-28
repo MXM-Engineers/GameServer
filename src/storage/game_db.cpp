@@ -85,7 +85,9 @@ static const char* const g_GameMigrations[] = {
 	"CREATE TABLE counters("
 	"	name VARCHAR(32) PRIMARY KEY,"
 	"	value BIGINT NOT NULL"
-	");"
+	");",
+
+	"ALTER TABLE players ADD COLUMN staff_type INTEGER NOT NULL DEFAULT 0 CHECK(staff_type BETWEEN 0 AND 2);"
 };
 
 bool SqliteGameStore::Open(const char* path)
@@ -180,7 +182,7 @@ bool SqliteGameStore::LoadProfile(AccountUID accountUID, i64 now, const ProfileS
 	if(!SeedMasters(accountUID, now, seed)) return false;
 
 	{
-		Statement select(db, "SELECT created_at, last_login_at, leader_class, leader_skin, tutorial_state, status_message, status_message_at, last_logout_at FROM players WHERE account_uid=?1");
+		Statement select(db, "SELECT created_at, last_login_at, leader_class, leader_skin, tutorial_state, status_message, status_message_at, last_logout_at, staff_type FROM players WHERE account_uid=?1");
 		select.BindInt(1, (u32)accountUID);
 		if(select.Step() != StepResult::ROW) return false;
 		out->createdAt = select.ColumnInt(0);
@@ -193,6 +195,7 @@ bool SqliteGameStore::LoadProfile(AccountUID accountUID, i64 now, const ProfileS
 		if(msg && msgLen > 0) out->statusMessage.assign(msg, msgLen);
 		out->statusMessageAt = select.ColumnInt(6);
 		out->lastLogoutAt = select.ColumnIsNull(7) ? 0 : select.ColumnInt(7);
+		out->staffType = (i32)select.ColumnInt(8);
 	}
 
 	if(!LoadMasters(accountUID, out)) return false;

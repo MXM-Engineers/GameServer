@@ -613,6 +613,29 @@ static void TestTutorialState()
 	backend.Close();
 }
 
+static void TestStaffType()
+{
+	SqliteGameStore backend;
+	CHECK(backend.Open(":memory:"));
+	PlayerProfile profile;
+	CHECK(LoadIn(backend, AccountUID(31), RetailSeed(), &profile));
+	CHECK(profile.staffType == STAFF_TYPE_NONE);
+
+	{
+		Statement update(backend.db, "UPDATE players SET staff_type=2 WHERE account_uid=31");
+		CHECK(update.Step() == StepResult::DONE);
+	}
+	CHECK(LoadIn(backend, AccountUID(31), RetailSeed(), &profile));
+	CHECK(profile.staffType == STAFF_TYPE_NC);
+
+	{
+		Statement update(backend.db, "UPDATE players SET staff_type=3 WHERE account_uid=31");
+		CHECK(update.Step() != StepResult::DONE);
+	}
+
+	backend.Close();
+}
+
 static i64 CountLedger(SqliteGameStore& backend, AccountUID accountUID)
 {
 	Statement select(backend.db, "SELECT COUNT(*) FROM asset_ledger WHERE account_uid=?1");
@@ -1100,6 +1123,7 @@ int main(int argc, char** argv)
 	TestStatusMessageRule();
 	TestLastLogout();
 	TestTutorialState();
+	TestStaffType();
 	TestWalletSeed();
 	TestGrantAndSpend();
 	TestLedgerInSameTransaction();

@@ -34,6 +34,14 @@ enum {
 	TUTORIAL_STATE_TITAN_PENDING = 1
 };
 
+// players.staff_type, the client's chat staff type: [GM] or [NC] before the sender's name.
+// Set by hand in game.db; nothing in the game changes it.
+enum {
+	STAFF_TYPE_NONE = 0,
+	STAFF_TYPE_GM = 1,
+	STAFF_TYPE_NC = 2
+};
+
 const i64 STATUS_MESSAGE_INTERVAL_SEC = 60;
 
 enum class SettingsSaveCheck: u8
@@ -153,6 +161,7 @@ struct PlayerProfile
 	eastl::vector<ProfileSkin> skins;
 	eastl::array<ProfileSettings,PROFILE_SETTINGS_SLOTS> settings;
 	i32 tutorialState = TUTORIAL_STATE_TOWN;
+	i32 staffType = STAFF_TYPE_NONE;
 	WideString statusMessage;
 	i64 statusMessageAt = 0;
 	i64 lastLogoutAt = 0;

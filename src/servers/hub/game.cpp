@@ -209,13 +209,14 @@ void HubGame::OnPlayerChatMessage(ClientHandle clientHd, i32 chatType, const wch
 	}
 
 	// TODO: chat types
-	// TODO: senderStaffType
 	// TODO: Actual chat system
 
 	const i32 userID = plidMap->Get(clientHd);
 	ASSERT(playerAccountData[userID]);
-	replication.SendChatMessageToAll(playerAccountData[userID]->nickname.data(), chatType, msg, msgLen);
+	const Account& sender = *playerAccountData[userID];
+	replication.SendChatMessageToAll(sender.nickname.data(), (u8)sender.profile.staffType, chatType, msg, msgLen);
 }
+
 
 void HubGame::OnPlayerChatWhisper(ClientHandle clientHd, const wchar* destNick, const wchar* msg)
 {
@@ -239,7 +240,7 @@ void HubGame::OnPlayerChatWhisper(ClientHandle clientHd, const wchar* destNick, 
 	}
 
 	replication.SendChatWhisperConfirmToClient(clientHd, destNick, msg, ErrorType::SUCCESS);
-	replication.SendChatWhisperToClient(playerMap[destClientID]->clientHd, playerAccountData[userID]->nickname.data(), msg);
+	replication.SendChatWhisperToClient(playerMap[destClientID]->clientHd, playerAccountData[userID]->nickname.data(), (u8)playerAccountData[userID]->profile.staffType, msg);
 }
 
 void HubGame::OnPlayerEnterCity(ClientHandle clientHd)

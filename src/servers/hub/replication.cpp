@@ -308,7 +308,7 @@ void HubReplication::SendSetLeaderRefused(ClientHandle clientHd, ErrorType error
 	SendPacket(clientHd, leader);
 }
 
-void HubReplication::SendChatMessageToAll(const wchar* senderName, i32 chatType, const wchar* msg, i32 msgLen)
+void HubReplication::SendChatMessageToAll(const wchar* senderName, u8 senderStaffType, i32 chatType, const wchar* msg, i32 msgLen)
 {
 	// TODO: restrict message length
 
@@ -316,7 +316,7 @@ void HubReplication::SendChatMessageToAll(const wchar* senderName, i32 chatType,
 
 	packet.Write<i32>(chatType); // chatType
 	packet.WriteStringObj(senderName);
-	packet.Write<u8>(0); // senderStaffType
+	packet.Write<u8>(senderStaffType); // 0 normal, 1 [GM], 2 [NC]
 	packet.WriteStringObj(msg, msgLen);
 
 	for(int clientID= 0; clientID < MAX_CLIENTS; clientID++) {
@@ -354,12 +354,12 @@ void HubReplication::SendChatWhisperConfirmToClient(ClientHandle senderClientHd,
 	SendPacket(senderClientHd, packet);
 }
 
-void HubReplication::SendChatWhisperToClient(ClientHandle destClientHd, const wchar* senderName, const wchar* msg)
+void HubReplication::SendChatWhisperToClient(ClientHandle destClientHd, const wchar* senderName, u8 senderStaffType, const wchar* msg)
 {
 	PacketWriter<Sv::SN_WhisperReceived> packet;
 
 	packet.WriteStringObj(senderName); // senderNick
-	packet.Write<u8>(0); // staffType
+	packet.Write<u8>(senderStaffType); // 0 normal, 1 [GM], 2 [NC]
 	packet.WriteStringObj(msg); // msg
 
 	SendPacket(destClientHd, packet);

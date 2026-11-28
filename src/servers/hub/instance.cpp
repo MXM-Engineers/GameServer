@@ -145,6 +145,7 @@ void RoomInstance::Init(Server* server_, const NewUser* userlist, const i32 user
 	for(const NewUser* nu = userlist; nu != userlist+userCount; ++nu) {
 		userList.emplace_back(nu->clientHd, nu->accountUID, nu->name, UserID(nu->userID+1), nu->isBot, Team(nu->team));
 		User* user = &userList.back();
+		user->staffType = nu->staffType;
 
 		// has account when client is connected
 		ASSERT(nu->clientHd == ClientHandle::INVALID || nu->accountUID != AccountUID::INVALID);
@@ -408,6 +409,7 @@ void RoomInstance::Update(Time localTime_)
 				rp.masterGearNo[1] = u->masters[1].masterGearNo;
 				rp.characterType[0] = u->masters[0].characterType;
 				rp.characterType[1] = u->masters[1].characterType;
+				rp.staffType = u->staffType;
 				rpList.push_back(rp);
 			}
 

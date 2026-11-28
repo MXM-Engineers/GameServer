@@ -202,6 +202,22 @@ inline bool ValidatePacket<Cl::CN_ChannelChatMessage>(const void* packetData, i3
 	return buff.CanRead(len * sizeof(wchar));
 }
 
+// CN_CommunityChat: u32 cmdType, then two wide strings (command text, account name)
+template<>
+inline bool ValidatePacket<Cl::CN_CommunityChat>(const void* packetData, i32 packetSize)
+{
+	ConstBuffer buff(packetData, packetSize);
+	if(!buff.CanRead(sizeof(u32))) return false;
+	buff.ReadRaw(sizeof(u32));
+	for(int i = 0; i < 2; i++) {
+		if(!buff.CanRead(sizeof(u16))) return false;
+		const u16 len = buff.Read<u16>();
+		if(!buff.CanRead(len * sizeof(wchar))) return false;
+		buff.ReadRaw(len * sizeof(wchar));
+	}
+	return true;
+}
+
 template<>
 inline bool ValidatePacket<Cl::CQ_WhisperSend>(const void* packetData, i32 packetSize)
 {

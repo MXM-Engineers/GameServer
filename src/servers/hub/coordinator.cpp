@@ -696,6 +696,7 @@ void Coordinator::Update(f64 delta)
 					ru.team = pl.team;
 					ru.userID = i;
 					ru.isBot = false;
+					if(clientHd != ClientHandle::INVALID) ru.staffType = (u8)clientLogin[plidMap.Get(clientHd)].profile.staffType;
 					roomClientList.push_back(ru);
 				}
 			}

@@ -61,6 +61,7 @@ struct RoomInstance
 		u8 team;
 		u8 userID;
 		u8 isBot;
+		u8 staffType = 0;
 	};
 
 	struct User
@@ -82,6 +83,8 @@ struct RoomInstance
 		const UserID userID;
 		const u8 isBot;
 		const Team team;
+
+		u8 staffType = 0;
 
 		// picking phase related stuff
 		eastl::array<Master,2> masters;

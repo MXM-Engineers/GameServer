@@ -5,6 +5,7 @@
 #include "config.h"
 #include <EAStdC/EAString.h>
 #include <common/utils.h>
+#include <common/gm_command.h>
 #include <time.h>
 #include <EASTL/sort.h>
 
@@ -241,6 +242,44 @@ void HubGame::OnPlayerChatWhisper(ClientHandle clientHd, const wchar* destNick, 
 
 	replication.SendChatWhisperConfirmToClient(clientHd, destNick, msg, ErrorType::SUCCESS);
 	replication.SendChatWhisperToClient(playerMap[destClientID]->clientHd, playerAccountData[userID]->nickname.data(), (u8)playerAccountData[userID]->profile.staffType, msg);
+}
+
+void HubGame::OnPlayerGmCommand(ClientHandle clientHd, const wchar* text, i32 len)
+{
+	const i32 userID = plidMap->Get(clientHd);
+	ASSERT(playerAccountData[userID]);
+	const Account& account = *playerAccountData[userID];
+
+	GmCommand cmd;
+	const bool parsed = ParseGmCommand(text, len, &cmd);
+	if(parsed && cmd.name == L"recpacket") return; // sent by ordinary clients in record mode, not a GM action
+
+	if(account.profile.staffType == STAFF_TYPE_NONE) {
+		LOG("[client%x] GM :: %ls is not staff, refused '%ls'", (u32)clientHd, account.nickname.data(), text);
+		SendDbgMsg(clientHd, L"GM commands need a GM or NC account.");
+		return;
+	}
+	LOG("[client%x] GM :: %ls (staff %d) runs '%ls'", (u32)clientHd, account.nickname.data(), account.profile.staffType, text);
+
+	if(!parsed) {
+		SendDbgMsg(clientHd, L"Usage: #<command> <number>... Type #help for the list.");
+		return;
+	}
+	if(cmd.name == L"help") {
+		SendDbgMsg(clientHd, GmCommandHelpText());
+	}
+	else if(cmd.name == L"status" || cmd.name == L"removestatus" || cmd.name == L"ai.exclude" || cmd.name == L"setstageskill") {
+		SendDbgMsg(clientHd, LFMT(L"#%ls only works in a match.", cmd.name.data()));
+	}
+	else if(cmd.name == L"missiongo" || cmd.name == L"missionend") {
+		SendDbgMsg(clientHd, LFMT(L"#%ls: PvE missions are not served yet.", cmd.name.data()));
+	}
+	else if(cmd.name == L"uselua") {
+		SendDbgMsg(clientHd, L"#uselua: this server has no Lua scripting.");
+	}
+	else {
+		SendDbgMsg(clientHd, LFMT(L"Unknown GM command #%ls. Type #help for the list.", cmd.name.data()));
+	}
 }
 
 void HubGame::OnPlayerEnterCity(ClientHandle clientHd)

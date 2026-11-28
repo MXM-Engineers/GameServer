@@ -58,6 +58,7 @@ void GamePacketHandler::OnNewPacket(ClientHandle clientHd, const NetHeader& head
 		CASE(CQ_SetLeaderCharacter);
 		CASE(CN_GamePlayerSyncActionStateOnly);
 		CASE(CQ_WhisperSend);
+		CASE(CN_CommunityChat);
 		CASE(CQ_RTT_Time);
 		CASE(CQ_LoadingProgressData);
 		CASE(CQ_LoadingComplete);
@@ -227,6 +228,27 @@ void GamePacketHandler::HandlePacket_CN_GamePlayerSyncActionStateOnly(ClientHand
 	sync.rotate = MxmYawToWorldYaw(sync.rotate);
 	sync.upperRotate = MxmYawToWorldYaw(sync.upperRotate);
 	game->OnPlayerSyncActionState(clientHd, actorUID, sync.state, sync.param1, sync.param2, sync.rotate, sync.upperRotate);
+}
+
+void GamePacketHandler::HandlePacket_CN_CommunityChat(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CN_CommunityChat>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CN_CommunityChat (size=%d)", clientHd, packetSize);
+		return;
+	}
+	ConstBuffer buff(packetData, packetSize);
+	const u32 cmdType = buff.Read<u32>();
+	const u16 textLen = buff.Read<u16>();
+	const wchar* text = (wchar*)buff.ReadRaw(textLen * sizeof(wchar));
+	eastl::fixed_string<wchar,256,true> textBuff;
+	textBuff.assign(text, textLen);
+	NT_LOG("[client%x] Client :: CN_CommunityChat :: { cmdType=%u text='%ls' }", clientHd, cmdType, textBuff.data());
+
+	if(cmdType != 4) {
+		WARN("[client%x] WARNING: CN_CommunityChat with unknown cmdType %u ignored", clientHd, cmdType);
+		return;
+	}
+	game->OnPlayerGmCommand(clientHd, textBuff.data(), (i32)textBuff.size());
 }
 
 void GamePacketHandler::HandlePacket_CQ_WhisperSend(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)

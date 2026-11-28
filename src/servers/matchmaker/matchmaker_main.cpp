@@ -99,6 +99,7 @@ struct Matchmaker
 			PlayerStatus status = PlayerStatus::Unknown;
 			Team team;
 			u8 isBot = false;
+			u8 staffType = 0;
 
 			eastl::array<Master,2> masters;
 
@@ -417,6 +418,7 @@ struct Matchmaker
 					p.masters[1].masterGearNo = pp.masterGearNo[1];
 					p.masters[0].characterType = pp.characterType[0];
 					p.masters[1].characterType = pp.characterType[1];
+					p.staffType = pp.staffType;
 				}
 
 				RoomCreateGame(room);
@@ -686,6 +688,7 @@ struct Matchmaker
 				player.masterGearNo[1] = p->masters[1].masterGearNo;
 				player.characterType[0] = p->masters[0].characterType;
 				player.characterType[1] = p->masters[1].characterType;
+				player.staffType = p->staffType;
 				packet.players[packet.playerCount++] = player;
 			}
 		}

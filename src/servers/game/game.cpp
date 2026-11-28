@@ -3,6 +3,7 @@
 #include <EAStdC/EAString.h>
 #include <EAStdC/EAScanf.h>
 #include <common/utils.h>
+#include <common/gm_command.h>
 
 #include <mxm/game_content.h>
 #include "config.h"
@@ -86,6 +87,7 @@ void Game::Init(Server* server_, const In::MQ_CreateGame& gameInfo, const eastl:
 		World::Player& worldPlayer = world.CreatePlayer(desc, spawnPoint.pos, RotationHumanoid{0.f, 0.f, MxmYawToWorldYaw(spawnPoint.rot.z)});
 
 		playerList.emplace_back(desc.clientHd, p.accountUID, desc.name, worldPlayer.index);
+		playerList.back().staffType = p.staffType;
 		if(desc.clientHd != ClientHandle::INVALID) {
 			playerMap.emplace(desc.clientHd, --playerList.end());
 
@@ -590,6 +592,78 @@ void Game::OnPlayerChatWhisper(ClientHandle clientHd, const wchar* destNick, con
 	replication.SendChatWhisperConfirmToClient(clientHd, destNick, msg, ErrorType::SUCCESS);
 	Player& p = *playerMap.at(clientHd);
 	replication.SendChatWhisperToClient(destPlayer->clientHd, p.name.data(), msg);
+}
+
+void Game::OnPlayerGmCommand(ClientHandle clientHd, const wchar* text, i32 len)
+{
+	auto found = playerMap.find(clientHd);
+	if(found == playerMap.end()) return;
+	const Player& p = *found->second;
+
+	GmCommand cmd;
+	const bool parsed = ParseGmCommand(text, len, &cmd);
+	if(parsed && cmd.name == L"recpacket") return; // sent by ordinary clients in record mode, not a GM action
+
+	if(p.staffType == 0) {
+		LOG("[client%x] GM :: %ls is not staff, refused '%ls'", (u32)clientHd, p.name.data(), text);
+		SendDbgMsg(clientHd, L"GM commands need a GM or NC account.");
+		return;
+	}
+	LOG("[client%x] GM :: %ls (staff %d) runs '%ls'", (u32)clientHd, p.name.data(), (i32)p.staffType, text);
+
+	if(!parsed) {
+		SendDbgMsg(clientHd, L"Usage: #<command> <number>... Type #help for the list.");
+		return;
+	}
+
+	// actor 0 means the sender's current master
+	const auto targetOf = [&](i64 arg) {
+		return arg == 0 ? world.GetPlayer(p.playerIndex).Main().UID : ActorUID((u32)arg);
+	};
+
+	if(cmd.name == L"help") {
+		SendDbgMsg(clientHd, GmCommandHelpText());
+	}
+	else if(cmd.name == L"status" || cmd.name == L"removestatus") {
+		if(cmd.args.size() != 2) {
+			SendDbgMsg(clientHd, LFMT(L"Usage: #%ls <actor> <statusId>", cmd.name.data()));
+			return;
+		}
+		const ActorUID target = targetOf(cmd.args[0]);
+		const i32 statusID = (i32)cmd.args[1];
+		const bool add = cmd.name == L"status";
+		const World::GmResult r = add ? world.GmApplyStatus(p.playerIndex, target, statusID) : world.GmRemoveStatus(target, statusID);
+		switch(r) {
+			case World::GmResult::OK: SendDbgMsg(clientHd, LFMT(L"Status %d %ls actor %u.", statusID, add ? L"applied to" : L"removed from", (u32)target)); break;
+			case World::GmResult::NO_ACTOR: SendDbgMsg(clientHd, LFMT(L"No player master with actor id %u.", (u32)target)); break;
+			case World::GmResult::NO_STATUS: SendDbgMsg(clientHd, LFMT(add ? L"Status %d is not in the game data." : L"Actor has no active status %d.", statusID)); break;
+			case World::GmResult::REFUSED: SendDbgMsg(clientHd, LFMT(L"Status %d did not take (target dead, untargetable or resisted).", statusID)); break;
+		}
+	}
+	else if(cmd.name == L"ai.exclude") {
+		if(cmd.args.size() != 2 || (cmd.args[1] != 0 && cmd.args[1] != 1)) {
+			SendDbgMsg(clientHd, L"Usage: #ai.exclude <actor> 0|1");
+			return;
+		}
+		const ActorUID target = targetOf(cmd.args[0]);
+		if(world.GmSetAiExcluded(target, cmd.args[1] == 1) != World::GmResult::OK) {
+			SendDbgMsg(clientHd, LFMT(L"No player master with actor id %u.", (u32)target));
+			return;
+		}
+		SendDbgMsg(clientHd, LFMT(cmd.args[1] == 1 ? L"Bots now ignore actor %u." : L"Bots see actor %u again.", (u32)target));
+	}
+	else if(cmd.name == L"setstageskill") {
+		SendDbgMsg(clientHd, L"#setstageskill is not supported yet.");
+	}
+	else if(cmd.name == L"missiongo" || cmd.name == L"missionend") {
+		SendDbgMsg(clientHd, LFMT(L"#%ls: PvE missions are not served yet.", cmd.name.data()));
+	}
+	else if(cmd.name == L"uselua") {
+		SendDbgMsg(clientHd, L"#uselua: this server has no Lua scripting.");
+	}
+	else {
+		SendDbgMsg(clientHd, LFMT(L"Unknown GM command #%ls. Type #help for the list.", cmd.name.data()));
+	}
 }
 
 void Game::OnPlayerSetLeaderCharacter(ClientHandle clientHd, LocalActorID characterID, SkinIndex skinIndex)

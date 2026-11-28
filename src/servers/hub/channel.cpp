@@ -55,6 +55,7 @@ void HubPacketHandler::OnNewPacket(ClientHandle clientHd, const NetHeader& heade
 		HANDLE_CASE(CN_GamePlayerSyncActionStateOnly);
 		HANDLE_CASE(CQ_JukeboxQueueSong);
 		HANDLE_CASE(CQ_WhisperSend);
+		HANDLE_CASE(CN_CommunityChat);
 		HANDLE_CASE(CQ_SaveSettings);
 		HANDLE_CASE(CQ_CommunityStatusMessage);
 		HANDLE_CASE(CQ_ItemDelete);
@@ -459,6 +460,27 @@ void HubPacketHandler::HandlePacket_CQ_JukeboxQueueSong(ClientHandle clientHd, c
 	NT_LOG("[client%x] Client :: CQ_JukeboxQueueSong :: { songID=%d }", clientHd, (i32)queue.songID);
 
 	game->OnPlayerJukeboxQueueSong(clientHd, queue.songID);
+}
+
+void HubPacketHandler::HandlePacket_CN_CommunityChat(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CN_CommunityChat>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CN_CommunityChat (size=%d)", clientHd, packetSize);
+		return;
+	}
+	ConstBuffer buff(packetData, packetSize);
+	const u32 cmdType = buff.Read<u32>();
+	const u16 textLen = buff.Read<u16>();
+	const wchar* text = (wchar*)buff.ReadRaw(textLen * sizeof(wchar));
+	eastl::fixed_string<wchar,256,true> textBuff;
+	textBuff.assign(text, textLen);
+	NT_LOG("[client%x] Client :: CN_CommunityChat :: { cmdType=%u text='%ls' }", clientHd, cmdType, textBuff.data());
+
+	if(cmdType != 4) {
+		WARN("[client%x] WARNING: CN_CommunityChat with unknown cmdType %u ignored", clientHd, cmdType);
+		return;
+	}
+	game->OnPlayerGmCommand(clientHd, textBuff.data(), (i32)textBuff.size());
 }
 
 void HubPacketHandler::HandlePacket_CQ_WhisperSend(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)

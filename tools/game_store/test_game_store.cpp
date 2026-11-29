@@ -1,6 +1,8 @@
 #include <common/base.h>
 #include <storage/game_store.h>
 #include <storage/game_db.h>
+#include <mxm/item_content.h>
+#include <servers/hub/shop.h>
 #include <EASTL/vector.h>
 #include <stdio.h>
 #include <string.h>
@@ -932,6 +934,53 @@ static void TestItemAddRemoveMove()
 	backend.Close();
 }
 
+static void TestItemSwapAndMerge()
+{
+	SqliteGameStore backend;
+	CHECK(backend.Open(":memory:"));
+	const AccountUID uid = AccountUID(46);
+
+	PlayerProfile profile;
+	CHECK(LoadIn(backend, uid, RetailSeed(), &profile));
+
+	const ProfileItem a = MakeItem(backend.itemUIDs.Next(), InvenType::INVENTORY, 300, 137120001, 40);
+	const ProfileItem b = MakeItem(backend.itemUIDs.Next(), InvenType::INVENTORY, 301, 137120001, 90);
+	const ProfileItem other = MakeItem(backend.itemUIDs.Next(), InvenType::INVENTORY, 302, 138000391, 7);
+	const ProfileItem foreign = MakeItem(backend.itemUIDs.Next(), InvenType::INVENTORY, 300, 137120001, 1);
+	profile.AddItem(a);
+	profile.AddItem(b);
+	profile.AddItem(other);
+	CHECK(InJob(backend, [&]() { return backend.AddItem(uid, a, Note(AssetChangeReason::BUILDER_COMMAND)) && backend.AddItem(uid, b, Note(AssetChangeReason::BUILDER_COMMAND)) && backend.AddItem(uid, other, Note(AssetChangeReason::BUILDER_COMMAND)); }));
+	PlayerProfile foreignProfile;
+	CHECK(LoadIn(backend, AccountUID(47), RetailSeed(), &foreignProfile));
+	CHECK(InJob(backend, [&]() { return backend.AddItem(AccountUID(47), foreign, Note(AssetChangeReason::BUILDER_COMMAND)); }));
+
+	profile.SwapItems(a.uid, other.uid);
+	CHECK(profile.FindItem(a.uid)->slot == 302 && profile.FindItem(other.uid)->slot == 300);
+	CHECK(InJob(backend, [&]() { return backend.SwapItems(uid, a.uid, other.uid, Note(AssetChangeReason::UNKNOWN)); }));
+	CHECK(!InJob(backend, [&]() { return backend.SwapItems(uid, a.uid, a.uid, Note(AssetChangeReason::UNKNOWN)); }));
+	CHECK(!InJob(backend, [&]() { return backend.SwapItems(uid, a.uid, foreign.uid, Note(AssetChangeReason::UNKNOWN)); }));
+
+	CHECK(!InJob(backend, [&]() { return backend.MergeItems(uid, other.uid, b.uid, 1, Note(AssetChangeReason::UNKNOWN)); }));
+	CHECK(!InJob(backend, [&]() { return backend.MergeItems(uid, a.uid, b.uid, 41, Note(AssetChangeReason::UNKNOWN)); }));
+	CHECK(InJob(backend, [&]() { return backend.MergeItems(uid, a.uid, b.uid, 9, Note(AssetChangeReason::UNKNOWN)); }));
+	profile.RemoveItem(a.uid, 9);
+	profile.GrowItem(b.uid, 9);
+	CHECK(InJob(backend, [&]() { return backend.MergeItems(uid, a.uid, b.uid, 31, Note(AssetChangeReason::UNKNOWN)); }));
+	profile.RemoveItem(a.uid, 31);
+	profile.GrowItem(b.uid, 31);
+	CHECK(!profile.FindItem(a.uid));
+
+	PlayerProfile reloaded;
+	CHECK(LoadIn(backend, uid, RetailSeed(), &reloaded));
+	CHECK(!reloaded.FindItem(a.uid));
+	CHECK(reloaded.FindItem(b.uid) && reloaded.FindItem(b.uid)->count == 130);
+	CHECK(reloaded.FindItem(other.uid) && reloaded.FindItem(other.uid)->slot == 300);
+	CHECK(reloaded.items.size() == profile.items.size());
+
+	backend.Close();
+}
+
 static void TestItemSplitInOneJob()
 {
 	SqliteGameStore backend;
@@ -1101,6 +1150,346 @@ static void TestItemUIDsUniqueAcrossRestart()
 	RemoveDatabase(path);
 }
 
+static const i32 GEAR_SHOP = 170000001;
+static const u32 NORMAL_ATT_GEAR = 132199191;
+static const u32 UNIQUE_ATT_GEAR = 132199391;
+static const u32 JUKEBOX_COIN = 137120001;
+
+static ItemCatalogue g_Catalogue;
+
+static bool LoadCatalogue()
+{
+	return g_Catalogue.Load(L"gamedata");
+}
+
+static PlayerProfile ShopProfile(i64 gold)
+{
+	PlayerProfile profile;
+	profile.accountUID = AccountUID(60);
+	profile.gold = gold;
+	return profile;
+}
+
+static void TestShopCatalogue()
+{
+	CHECK(g_Catalogue.items.size() == 754);
+	CHECK(g_Catalogue.propertyGroups.size() == 238);
+
+	const ShopInfo* shop = g_Catalogue.FindShop(GEAR_SHOP);
+	CHECK(shop && shop->items.size() == 18);
+	if(shop && shop->items.size() == 18) {
+		CHECK(shop->items[0] == (ItemDocIndex)NORMAL_ATT_GEAR);
+		CHECK(shop->items[17] == (ItemDocIndex)132399394);
+		CHECK(shop->Position((ItemDocIndex)UNIQUE_ATT_GEAR) == 9);
+	}
+	CHECK(g_Catalogue.NpcShop(100036891) == GEAR_SHOP);
+	CHECK(g_Catalogue.NpcShop(100036954) == GEAR_SHOP);
+	CHECK(g_Catalogue.NpcShop(100036894) == 0);
+
+	const ItemInfo* gear = g_Catalogue.FindItem((ItemDocIndex)NORMAL_ATT_GEAR);
+	CHECK(gear && gear->kind == ItemKind::GEAR && gear->inventoryTab == 0 && gear->maxStack == 1);
+	CHECK(gear && gear->buyWithGold && gear->buyValue == 250 && gear->sellValue == 50 && gear->sellableToShop);
+	CHECK(gear && gear->optionGroup == 721003101);
+
+	const ItemPropertyGroup* group = g_Catalogue.FindPropertyGroup(721003101);
+	CHECK(group && group->property.type == ItemPropertyType::STAT_TYPE);
+	CHECK(group && group->property.typeDetail == StatTypeFromName("STAT_TYPE_ATTACK") && group->property.typeDetail == 6);
+	CHECK(group && group->property.valueType == ItemValueType::MUL && group->property.value == 0.8f);
+
+	const ItemInfo* coin = g_Catalogue.FindItem((ItemDocIndex)JUKEBOX_COIN);
+	CHECK(coin && coin->kind == ItemKind::ETC && coin->inventoryTab == 1 && coin->maxStack == 99);
+	CHECK(coin && !coin->buyWithGold && !coin->sellableToShop);
+}
+
+static void TestShopBuyRefusals()
+{
+	ItemUIDAllocator uids;
+	uids.Reset(500);
+	ShopBuyPlan plan;
+
+	PlayerProfile poor = ShopProfile(750);
+	CHECK(PlanShopBuy(g_Catalogue, poor, GEAR_SHOP, (ItemDocIndex)UNIQUE_ATT_GEAR, 1, uids, &plan) == ErrorType::ITEM_BUY_NOT_ENOUGH_MONEY);
+	CHECK(PlanShopBuy(g_Catalogue, poor, GEAR_SHOP, (ItemDocIndex)NORMAL_ATT_GEAR, 4, uids, &plan) == ErrorType::ITEM_BUY_NOT_ENOUGH_MONEY);
+	CHECK(PlanShopBuy(g_Catalogue, poor, GEAR_SHOP, (ItemDocIndex)132199998, 1, uids, &plan) == ErrorType::ITEM_BUY_INVALID_ITEM);
+	CHECK(PlanShopBuy(g_Catalogue, poor, 0, (ItemDocIndex)NORMAL_ATT_GEAR, 1, uids, &plan) == ErrorType::ITEM_BUY_INVALID_ITEM);
+	CHECK(PlanShopBuy(g_Catalogue, poor, 170000022, (ItemDocIndex)NORMAL_ATT_GEAR, 1, uids, &plan) == ErrorType::ITEM_BUY_INVALID_ITEM);
+	CHECK(PlanShopBuy(g_Catalogue, poor, 170000022, (ItemDocIndex)137110005, 1, uids, &plan) == ErrorType::ITEM_BUY_CANNOT_BUY);
+	CHECK(PlanShopBuy(g_Catalogue, poor, GEAR_SHOP, (ItemDocIndex)NORMAL_ATT_GEAR, 0, uids, &plan) == ErrorType::ITEM_BUY_CANNOT_BUY);
+	CHECK(PlanShopBuy(g_Catalogue, poor, GEAR_SHOP, (ItemDocIndex)NORMAL_ATT_GEAR, SHOP_BUY_MAX_COUNT + 1, uids, &plan) == ErrorType::ITEM_BUY_CANNOT_BUY);
+	CHECK(uids.LastSeq() == 500);
+
+	PlayerProfile full = ShopProfile(100000);
+	for(i32 i = 0; i < 23; i++) {
+		full.AddItem(MakeItem(uids.Next(), InvenType::INVENTORY, InventorySlot(0, i), NORMAL_ATT_GEAR, 1));
+	}
+	const u32 seqBefore = uids.LastSeq();
+	CHECK(PlanShopBuy(g_Catalogue, full, GEAR_SHOP, (ItemDocIndex)NORMAL_ATT_GEAR, 2, uids, &plan) == ErrorType::ITEM_BUY_INVEN_FULL);
+	CHECK(uids.LastSeq() == seqBefore);
+	CHECK(PlanShopBuy(g_Catalogue, full, GEAR_SHOP, (ItemDocIndex)NORMAL_ATT_GEAR, 1, uids, &plan) == ErrorType::SUCCESS);
+	CHECK(plan.items.size() == 1 && plan.items[0].slot == InventorySlot(0, 23));
+	ApplyShopBuy(&full, plan);
+	CHECK(full.gold == 100000 - 250);
+	CHECK(PlanShopBuy(g_Catalogue, full, GEAR_SHOP, (ItemDocIndex)NORMAL_ATT_GEAR, 1, uids, &plan) == ErrorType::ITEM_BUY_INVEN_FULL);
+	full.lines[0] = 5;
+	CHECK(PlanShopBuy(g_Catalogue, full, GEAR_SHOP, (ItemDocIndex)NORMAL_ATT_GEAR, 6, uids, &plan) == ErrorType::SUCCESS);
+	CHECK(plan.items.size() == 6 && plan.price == 1500 && plan.items[5].slot == InventorySlot(0, 29));
+}
+
+static void TestItemGrantTopsUpStacks()
+{
+	const ItemInfo* info = g_Catalogue.FindItem((ItemDocIndex)137120001);
+	CHECK(info && info->maxStack == 99 && info->inventoryTab >= 0);
+	if(!info || info->inventoryTab < 0) return;
+	const i32 tab = info->inventoryTab;
+
+	SqliteGameStore backend;
+	CHECK(backend.Open(":memory:"));
+	const AccountUID uid = AccountUID(61);
+	PlayerProfile profile;
+	CHECK(LoadIn(backend, uid, RetailSeed(), &profile));
+
+	const ProfileItem full = MakeItem(backend.itemUIDs.Next(), InvenType::INVENTORY, InventorySlot(tab, 0), 137120001, 99);
+	const ProfileItem low = MakeItem(backend.itemUIDs.Next(), InvenType::INVENTORY, InventorySlot(tab, 2), 137120001, 90);
+	const ProfileItem stored = MakeItem(backend.itemUIDs.Next(), InvenType::WAREHOUSE, 0, 137120001, 5);
+	profile.AddItem(full);
+	profile.AddItem(low);
+	profile.AddItem(stored);
+	CHECK(InJob(backend, [&]() { return backend.AddItem(uid, full, Note(AssetChangeReason::BUILDER_COMMAND)) && backend.AddItem(uid, low, Note(AssetChangeReason::BUILDER_COMMAND)) && backend.AddItem(uid, stored, Note(AssetChangeReason::BUILDER_COMMAND)); }));
+
+	eastl::vector<ProfileItem> added;
+	eastl::vector<ItemStackGrow> grown;
+	CHECK(PlanItemGrant(g_Catalogue, profile, (ItemDocIndex)137120001, 5, backend.itemUIDs, &added, &grown) == ErrorType::SUCCESS);
+	CHECK(added.empty() && grown.size() == 1 && grown[0].uid == low.uid && grown[0].count == 5);
+
+	CHECK(PlanItemGrant(g_Catalogue, profile, (ItemDocIndex)137120001, 15, backend.itemUIDs, &added, &grown) == ErrorType::SUCCESS);
+	CHECK(grown.size() == 1 && grown[0].uid == low.uid && grown[0].count == 9);
+	CHECK(added.size() == 1 && added[0].count == 6 && added[0].slot == InventorySlot(tab, 1));
+	ApplyItemGrant(&profile, added, grown);
+	CHECK(InJob(backend, [&]() { return WriteItemGrant(backend, uid, added, grown, AssetChangeReason::TRADE, 3000); }));
+
+	eastl::vector<ProfileItem> notices;
+	ItemGrantNotices(profile, added, grown, &notices);
+	CHECK(notices.size() == 2 && notices[0].uid == low.uid && notices[0].count == 99 && notices[1].count == 6);
+
+	PlayerProfile reloaded;
+	CHECK(LoadIn(backend, uid, RetailSeed(), &reloaded));
+	CHECK(reloaded.FindItem(low.uid) && reloaded.FindItem(low.uid)->count == 99);
+	CHECK(reloaded.FindItem(full.uid) && reloaded.FindItem(full.uid)->count == 99);
+	CHECK(reloaded.FindItem(stored.uid) && reloaded.FindItem(stored.uid)->count == 5);
+	CHECK(added.size() == 1 && reloaded.FindItem(added[0].uid) && reloaded.FindItem(added[0].uid)->count == 6);
+
+	PlayerProfile packed = ShopProfile(0);
+	for(i32 i = 0; i < packed.lines[tab] * ContainerSlotsPerLine(tab); i++) {
+		packed.AddItem(MakeItem(backend.itemUIDs.Next(), InvenType::INVENTORY, InventorySlot(tab, i), 137120001, i == 3 ? 97 : 99));
+	}
+	CHECK(PlanItemGrant(g_Catalogue, packed, (ItemDocIndex)137120001, 2, backend.itemUIDs, &added, &grown) == ErrorType::SUCCESS);
+	CHECK(added.empty() && grown.size() == 1 && grown[0].count == 2);
+	CHECK(PlanItemGrant(g_Catalogue, packed, (ItemDocIndex)137120001, 3, backend.itemUIDs, &added, &grown) == ErrorType::ITEM_BUY_INVEN_FULL);
+	CHECK(grown.empty() && added.empty());
+
+	backend.Close();
+}
+
+static void TestShopSellRefusals()
+{
+	ItemUIDAllocator uids;
+	uids.Reset(700);
+	ShopSellPlan plan;
+
+	PlayerProfile profile = ShopProfile(0);
+	const ItemUID gear = uids.Next();
+	const ItemUID coin = uids.Next();
+	const ItemUID stored = uids.Next();
+	const ItemUID unknown = uids.Next();
+	profile.AddItem(MakeItem(gear, InvenType::INVENTORY, InventorySlot(0, 0), NORMAL_ATT_GEAR, 1));
+	profile.AddItem(MakeItem(coin, InvenType::INVENTORY, InventorySlot(1, 0), JUKEBOX_COIN, 5));
+	profile.AddItem(MakeItem(stored, InvenType::WAREHOUSE, 0, NORMAL_ATT_GEAR, 1));
+	profile.AddItem(MakeItem(unknown, InvenType::INVENTORY, InventorySlot(1, 1), 999, 1));
+
+	ShopSellRequest requests[2];
+	requests[0] = ShopSellRequest{ coin, 1 };
+	CHECK(PlanShopSell(g_Catalogue, profile, requests, 1, &plan) == ErrorType::ITEM_SELL_CANNOT_SELL);
+	requests[0] = ShopSellRequest{ unknown, 1 };
+	CHECK(PlanShopSell(g_Catalogue, profile, requests, 1, &plan) == ErrorType::ITEM_SELL_INVALID_ITEM);
+	requests[0] = ShopSellRequest{ stored, 1 };
+	CHECK(PlanShopSell(g_Catalogue, profile, requests, 1, &plan) == ErrorType::ITEM_SELL_DONOT_HAVE);
+	requests[0] = ShopSellRequest{ (ItemUID)(ITEM_UID_TAG | 9999), 1 };
+	CHECK(PlanShopSell(g_Catalogue, profile, requests, 1, &plan) == ErrorType::ITEM_SELL_DONOT_HAVE);
+	requests[0] = ShopSellRequest{ gear, 2 };
+	CHECK(PlanShopSell(g_Catalogue, profile, requests, 1, &plan) == ErrorType::ITEM_SELL_DONOT_HAVE);
+	requests[0] = ShopSellRequest{ gear, 0 };
+	CHECK(PlanShopSell(g_Catalogue, profile, requests, 1, &plan) == ErrorType::ITEM_SELL_DONOT_HAVE);
+	requests[0] = ShopSellRequest{ gear, 1 };
+	requests[1] = ShopSellRequest{ gear, 1 };
+	CHECK(PlanShopSell(g_Catalogue, profile, requests, 2, &plan) == ErrorType::ITEM_SELL_DONOT_HAVE);
+	requests[1] = ShopSellRequest{ coin, 1 };
+	CHECK(PlanShopSell(g_Catalogue, profile, requests, 2, &plan) == ErrorType::ITEM_SELL_CANNOT_SELL);
+	CHECK(PlanShopSell(g_Catalogue, profile, requests, 0, &plan) == ErrorType::ITEM_SELL_DONOT_HAVE);
+	CHECK(profile.items.size() == 4 && profile.gold == 0);
+
+	CHECK(PlanShopSell(g_Catalogue, profile, requests, 1, &plan) == ErrorType::SUCCESS);
+	CHECK(plan.amount == 50 && plan.lines.size() == 1);
+	ApplyShopSell(&profile, plan);
+	CHECK(profile.gold == 50 && !profile.FindItem(gear));
+}
+
+static bool LoadVia(GameStore& store, u32 tag, AccountUID accountUID, PlayerProfile* out)
+{
+	store.QueueLoadProfile(tag, accountUID);
+	ProfileLoaded loaded;
+	if(!WaitLoaded(store, &loaded)) return false;
+	*out = loaded.profile;
+	return true;
+}
+
+static void TestShopBuyAndSellPersist()
+{
+	const char* path = "test_game_store_shop.db";
+	RemoveDatabase(path);
+	const AccountUID uid = AccountUID(61);
+	ItemUID bought = ItemUID::INVALID;
+
+	{
+		SqliteGameStore backend;
+		GameStore store;
+		GameStoreOptions options = TestOptions();
+		options.seed = RetailSeed();
+		CHECK(store.Start(&backend, path, options));
+
+		PlayerProfile profile;
+		CHECK(LoadVia(store, 1, uid, &profile));
+		CHECK(profile.gold == 1000 && profile.items.size() == 2);
+
+		i64 ledgerBefore = -1;
+		store.QueueWrite("Count", [&](GameStoreBackend&) { ledgerBefore = CountLedger(backend, uid); return true; });
+
+		ShopBuyPlan buy;
+		CHECK(PlanShopBuy(g_Catalogue, profile, GEAR_SHOP, (ItemDocIndex)NORMAL_ATT_GEAR, 1, store.ItemUIDs(), &buy) == ErrorType::SUCCESS);
+		CHECK(buy.price == 250 && buy.items.size() == 1);
+		if(buy.items.size() != 1) return;
+		bought = buy.items[0].uid;
+		CHECK(buy.items[0].slot == InventorySlot(0, 2) && buy.items[0].propertyGroup == 721003101);
+		CHECK(buy.items[0].properties.size() == 1 && buy.items[0].properties[0].fixed == 1 && buy.items[0].properties[0].value == 0.8f);
+		ApplyShopBuy(&profile, buy);
+		CHECK(profile.gold == 750);
+		store.QueueWrite("ShopBuy", [uid, buy](GameStoreBackend& b) { return WriteShopBuy(b, uid, buy, 3000); });
+
+		i64 ledgerAfterBuy = -1;
+		LedgerRow lastBuy = {};
+		store.QueueWrite("Count", [&](GameStoreBackend&) { ledgerAfterBuy = CountLedger(backend, uid); return LastLedger(backend, uid, &lastBuy); });
+
+		ShopBuyPlan tooDear;
+		CHECK(PlanShopBuy(g_Catalogue, profile, GEAR_SHOP, (ItemDocIndex)UNIQUE_ATT_GEAR, 1, store.ItemUIDs(), &tooDear) == ErrorType::ITEM_BUY_NOT_ENOUGH_MONEY);
+
+		PlayerProfile reloaded;
+		CHECK(LoadVia(store, 2, uid, &reloaded));
+		CHECK(ledgerAfterBuy == ledgerBefore + 2);
+		CHECK(lastBuy.asset == (i64)LedgerAsset::ITEM && lastBuy.reason == (i64)AssetChangeReason::SHOP_BUY_ITEM && lastBuy.docIndex == NORMAL_ATT_GEAR && lastBuy.itemUID == (i64)(u32)bought);
+		CHECK(reloaded.gold == 750 && reloaded.items.size() == 3);
+		const ProfileItem* row = reloaded.FindItem(bought);
+		CHECK(row && row->docIndex == (ItemDocIndex)NORMAL_ATT_GEAR && row->propertyGroup == 721003101 && row->properties.size() == 1);
+		if(row && row->properties.size() == 1) {
+			CHECK(row->properties[0].type == (u8)ItemPropertyType::STAT_TYPE && row->properties[0].typeDetail == 6);
+			CHECK(row->properties[0].valueType == (u8)ItemValueType::MUL && row->properties[0].value == 0.8f && row->properties[0].fixed == 1);
+		}
+
+		ShopSellRequest request{ bought, 1 };
+		ShopSellPlan sell;
+		CHECK(PlanShopSell(g_Catalogue, reloaded, &request, 1, &sell) == ErrorType::SUCCESS);
+		CHECK(sell.amount == 50);
+		ApplyShopSell(&reloaded, sell);
+		CHECK(reloaded.gold == 800 && !reloaded.FindItem(bought));
+		store.QueueWrite("ShopSell", [uid, sell](GameStoreBackend& b) { return WriteShopSell(b, uid, sell, 3100); });
+
+		LedgerRow lastSell = {};
+		store.QueueWrite("Last", [&](GameStoreBackend&) { return LastLedger(backend, uid, &lastSell); });
+		store.Shutdown();
+		CHECK(store.FailedJobCount() == 0);
+		CHECK(lastSell.asset == (i64)LedgerAsset::GOLD && lastSell.delta == 50 && lastSell.balance == 800 && lastSell.reason == (i64)AssetChangeReason::SHOP_SELL_ITEM);
+	}
+
+	{
+		SqliteGameStore backend;
+		CHECK(backend.Open(path));
+		PlayerProfile profile;
+		CHECK(LoadIn(backend, uid, RetailSeed(), &profile));
+		CHECK(profile.gold == 800);
+		CHECK(profile.items.size() == 2 && !profile.FindItem(bought));
+		backend.Close();
+	}
+
+	RemoveDatabase(path);
+}
+
+static void TestShopBuyRollsBackWhenItemInsertFails()
+{
+	SqliteGameStore backend;
+	GameStore store;
+	GameStoreOptions options = TestOptions();
+	options.seed = RetailSeed();
+	CHECK(store.Start(&backend, ":memory:", options));
+	const AccountUID uid = AccountUID(62);
+
+	PlayerProfile profile;
+	CHECK(LoadVia(store, 1, uid, &profile));
+
+	ShopBuyPlan buy;
+	CHECK(PlanShopBuy(g_Catalogue, profile, GEAR_SHOP, (ItemDocIndex)NORMAL_ATT_GEAR, 2, store.ItemUIDs(), &buy) == ErrorType::SUCCESS);
+	CHECK(buy.items.size() == 2);
+	if(buy.items.size() != 2) return;
+
+	const ProfileItem squatter = MakeItem(store.AllocateItemUID(), InvenType::INVENTORY, buy.items[1].slot, UNIQUE_ATT_GEAR, 1);
+	store.QueueWrite("Squat", [uid, squatter](GameStoreBackend& b) { return b.AddItem(uid, squatter, Note(AssetChangeReason::MAIL_ATTACHMENT)); });
+
+	i64 ledgerBefore = -1;
+	store.QueueWrite("Count", [&](GameStoreBackend&) { ledgerBefore = CountLedger(backend, uid); return true; });
+	store.QueueWrite("ShopBuy", [uid, buy](GameStoreBackend& b) { return WriteShopBuy(b, uid, buy, 3000); });
+	i64 ledgerAfter = -1;
+	store.QueueWrite("Count", [&](GameStoreBackend&) { ledgerAfter = CountLedger(backend, uid); return true; });
+
+	PlayerProfile reloaded;
+	CHECK(LoadVia(store, 2, uid, &reloaded));
+	CHECK(store.FailedJobCount() == 1);
+	CHECK(ledgerBefore >= 0 && ledgerAfter == ledgerBefore);
+	CHECK(reloaded.gold == 1000);
+	CHECK(reloaded.items.size() == 3);
+	CHECK(!reloaded.FindItem(buy.items[0].uid) && !reloaded.FindItem(buy.items[1].uid));
+	CHECK(reloaded.FindItem(squatter.uid));
+
+	store.Shutdown();
+}
+
+static void TestShopSellRollsBackWhenGrantFails()
+{
+	SqliteGameStore backend;
+	GameStore store;
+	GameStoreOptions options = TestOptions();
+	options.seed = RetailSeed();
+	CHECK(store.Start(&backend, ":memory:", options));
+	const AccountUID uid = AccountUID(63);
+
+	PlayerProfile profile;
+	CHECK(LoadVia(store, 1, uid, &profile));
+	CHECK(profile.items.size() == 2);
+	if(profile.items.size() != 2) return;
+
+	ShopSellRequest request{ profile.items[0].uid, 1 };
+	ShopSellPlan sell;
+	CHECK(PlanShopSell(g_Catalogue, profile, &request, 1, &sell) == ErrorType::SUCCESS);
+	CHECK(sell.amount == 100);
+
+	store.QueueWrite("Rich", [uid](GameStoreBackend& b) { return b.GrantCurrency(uid, Currency::GOLD, CURRENCY_MAX - 1000 - 50, Note(AssetChangeReason::BUILDER_COMMAND)); });
+	store.QueueWrite("ShopSell", [uid, sell](GameStoreBackend& b) { return WriteShopSell(b, uid, sell, 3000); });
+
+	PlayerProfile reloaded;
+	CHECK(LoadVia(store, 2, uid, &reloaded));
+	CHECK(store.FailedJobCount() == 1);
+	CHECK(reloaded.gold == CURRENCY_MAX - 50);
+	CHECK(reloaded.items.size() == 2 && reloaded.FindItem(request.uid));
+
+	store.Shutdown();
+}
+
 int main(int argc, char** argv)
 {
 	PlatformInit();
@@ -1128,9 +1517,22 @@ int main(int argc, char** argv)
 	TestGrantAndSpend();
 	TestLedgerInSameTransaction();
 	TestItemAddRemoveMove();
+	TestItemSwapAndMerge();
 	TestItemSplitInOneJob();
 	TestInventoryExpandJob();
 	TestItemUIDsUniqueAcrossRestart();
+
+	if(!LoadCatalogue()) {
+		LOG("FAILED: item catalogue did not load from gamedata (run from build/)");
+		return 1;
+	}
+	TestShopCatalogue();
+	TestShopBuyRefusals();
+	TestShopSellRefusals();
+	TestItemGrantTopsUpStacks();
+	TestShopBuyAndSellPersist();
+	TestShopBuyRollsBackWhenItemInsertFails();
+	TestShopSellRollsBackWhenGrantFails();
 
 	if(failures > 0) {
 		LOG("test_game_store: %d check(s) failed", failures);

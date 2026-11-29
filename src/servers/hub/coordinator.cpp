@@ -595,6 +595,18 @@ bool Coordinator::BuildWalletSeed(ProfileSeed* out)
 			return false;
 		}
 	}
+	foreach_const(it, cfg.servicePriceWarehouseUnlockCCoin) {
+		if(*it <= 0) {
+			LOG("ERROR: ServicePriceWarehouseUnlockCCoin has a price %d, prices must be positive", *it);
+			return false;
+		}
+	}
+	foreach_const(it, cfg.servicePriceInvenUnlockCCoin) {
+		if(*it <= 0) {
+			LOG("ERROR: ServicePriceInvenUnlockCCoin has a price %d, prices must be positive", *it);
+			return false;
+		}
+	}
 	if(cfg.FixedDataJukeboxCoinIndex <= 0) {
 		LOG("ERROR: FixedDataJukeboxCoinIndex=%d is not an item index", cfg.FixedDataJukeboxCoinIndex);
 		return false;

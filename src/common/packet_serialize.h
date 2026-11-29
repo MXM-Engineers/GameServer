@@ -3576,5 +3576,209 @@ inline const char* PacketSerialize<Sv::SA_CheckDupNickname>(const void* packetDa
 	return str.data();
 }
 
+template<>
+inline const char* PacketSerialize<Cl::CN_RequestShopItemList>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CN_RequestShopItemList(%d, %d) :: {", Cl::CN_RequestShopItemList::NET_ID, packetSize);
+	SER("	creatureDocIndex=%u", buff.Read<u32>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_ItemChange>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_ItemChange(%d, %d) :: {", Cl::CQ_ItemChange::NET_ID, packetSize);
+	SER("	itemUID=0x%08x", buff.Read<u32>());
+	SER("	dstSlot=%u", buff.Read<u32>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_ItemMerge>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_ItemMerge(%d, %d) :: {", Cl::CQ_ItemMerge::NET_ID, packetSize);
+	SER("	srcUID=0x%08x", buff.Read<u32>());
+	SER("	dstUID=0x%08x", buff.Read<u32>());
+	SER("	remainder=%u", buff.Read<u32>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_WarehouseExpand>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_WarehouseExpand(%d, %d) :: {", Cl::CQ_WarehouseExpand::NET_ID, packetSize);
+	SER("	one=%u", buff.Read<u32>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_ItemChange>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_ItemChange(%d, %d) :: {", Sv::SA_ItemChange::NET_ID, packetSize);
+	SER("	nEquipKey=0x%08x", buff.Read<u32>());
+	SER("	nESlot=%u", buff.Read<u32>());
+	SER("	nErrorType=%u", buff.Read<u32>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_ItemMerge>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_ItemMerge(%d, %d) :: {", Sv::SA_ItemMerge::NET_ID, packetSize);
+	SER("	nEquipKey=0x%08x", buff.Read<u32>());
+	SER("	nCount=%u", buff.Read<u32>());
+	SER("	nEquipKey2=0x%08x", buff.Read<u32>());
+	SER("	nCount2=%u", buff.Read<u32>());
+	SER("	nErrorType=%u", buff.Read<u32>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_WarehouseExpand>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_WarehouseExpand(%d, %d) :: {", Sv::SA_WarehouseExpand::NET_ID, packetSize);
+	SER("	result=%u", buff.Read<u32>());
+	SER("	lineCount=%u", buff.Read<u32>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_ItemTrade>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_ItemTrade(%d, %d) :: {", Cl::CQ_ItemTrade::NET_ID, packetSize);
+	SER("	traderActorID=%u", buff.Read<u32>());
+	SER("	tradeItemID=%u", buff.Read<u32>());
+	SER("	count=%u", buff.Read<u8>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_BuyShopItem>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_BuyShopItem(%d, %d) :: {", Cl::CQ_BuyShopItem::NET_ID, packetSize);
+	SER("	localActorID=%u", buff.Read<u32>());
+	SER("	itemDocIndex=%u", buff.Read<u32>());
+	SER("	count=%u", buff.Read<u32>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_SellShopItem>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_SellShopItem(%d, %d) :: {", Cl::CQ_SellShopItem::NET_ID, packetSize);
+	SER("	localActorID=%u", buff.Read<u32>());
+	const u16 count = buff.Read<u16>();
+	SER("	sellItems(%d)=[", count);
+	for(int i = 0; i < count && i < 64; i++) {
+		const u32 uid = buff.Read<u32>();
+		const u32 n = buff.Read<u32>();
+		SER("		{ itemUID=0x%08x count=%u }", uid, n);
+	}
+	if(count > 64) SER("		...");
+	SER("	]");
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SN_ShopItemList>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SN_ShopItemList(%d, %d) :: {", Sv::SN_ShopItemList::NET_ID, packetSize);
+	const u16 count = buff.Read<u16>();
+	SER("	m_ShopItem(%d)=[", count);
+	for(int i = 0; i < count; i++) {
+		const u32 key = buff.Read<u32>();
+		const u32 idx = buff.Read<u32>();
+		const u32 n = buff.Read<u32>();
+		const u32 price = buff.Read<u32>();
+		const u32 upgrade = buff.Read<u32>();
+		SER("		{ m_ItemKey=%u m_IDX=%u m_Count=%u m_Price=%u UpgradeIndex=%u }", key, idx, n, price, upgrade);
+	}
+	SER("	]");
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_BuyShopItem>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_BuyShopItem(%d, %d) :: {", Sv::SA_BuyShopItem::NET_ID, packetSize);
+	SER("	Result=%u", buff.Read<u32>());
+	SER("	m_IDX=%u", buff.Read<u32>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_SellShopItem>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_SellShopItem(%d, %d) :: {", Sv::SA_SellShopItem::NET_ID, packetSize);
+	SER("	Result=%u", buff.Read<u32>());
+	const u16 count = buff.Read<u16>();
+	SER("	sellItemDocIndexes(%d)=[", count);
+	for(int i = 0; i < count; i++) {
+		SER("		%u", buff.Read<u32>());
+	}
+	SER("	]");
+	SER("	sellAmount=%lld", buff.Read<i64>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_ItemTrade>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_ItemTrade(%d, %d) :: {", Sv::SA_ItemTrade::NET_ID, packetSize);
+	SER("	result=%u", buff.Read<u32>());
+	SER("	goldAmount=%lld", buff.Read<i64>());
+	const u16 count = buff.Read<u16>();
+	SER("	tradedItemList(%d)=[", count);
+	for(int i = 0; i < count; i++) {
+		const u32 uid = buff.Read<u32>();
+		const u32 doc = buff.Read<u32>();
+		SER("		(itemId=%u itemDocIndex=%u itemCount=%u)", uid, doc, buff.Read<u32>());
+	}
+	SER("	]");
+	SER("}");
+	return str.data();
+}
+
 #undef SER_BEGIN
 #undef SER

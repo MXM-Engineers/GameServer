@@ -680,6 +680,101 @@ bool SqliteGameStore::MoveItem(AccountUID accountUID, ItemUID uid, InvenType inv
 	return WriteLedger(accountUID, LedgerAsset::ITEM, 0, stack, docIndex, uid, note);
 }
 
+bool SqliteGameStore::SwapItems(AccountUID accountUID, ItemUID uidA, ItemUID uidB, const LedgerNote& note)
+{
+	ASSERT(accountUID != AccountUID::INVALID);
+	if(uidA == uidB) return false;
+
+	i64 type[2], slot[2], count[2];
+	ItemDocIndex doc[2];
+	const ItemUID uids[2] = { uidA, uidB };
+	for(i32 i = 0; i < 2; i++) {
+		Statement select(db, "SELECT inven_type, slot, count, doc_index FROM items WHERE item_uid=?1 AND account_uid=?2");
+		select.BindInt(1, (u32)uids[i]);
+		select.BindInt(2, (u32)accountUID);
+		if(select.Step() != StepResult::ROW) return false;
+		type[i] = select.ColumnInt(0);
+		slot[i] = select.ColumnInt(1);
+		count[i] = select.ColumnInt(2);
+		doc[i] = (ItemDocIndex)(u32)select.ColumnInt(3);
+	}
+
+	for(i32 i = 0; i < 2; i++) {
+		Statement update(db, "UPDATE items SET inven_type=?3, slot=?4 WHERE item_uid=?1 AND account_uid=?2");
+		update.BindInt(1, (u32)uids[i]);
+		update.BindInt(2, (u32)accountUID);
+		update.BindInt(3, type[1 - i]);
+		update.BindInt(4, slot[1 - i]);
+		if(update.Step() != StepResult::DONE || db.Changes() != 1) return false;
+	}
+
+	return WriteLedger(accountUID, LedgerAsset::ITEM, 0, count[0], doc[0], uidA, note) &&
+		WriteLedger(accountUID, LedgerAsset::ITEM, 0, count[1], doc[1], uidB, note);
+}
+
+bool SqliteGameStore::MergeItems(AccountUID accountUID, ItemUID srcUID, ItemUID dstUID, i32 count, const LedgerNote& note)
+{
+	ASSERT(accountUID != AccountUID::INVALID);
+	if(srcUID == dstUID || count <= 0) return false;
+
+	i64 dstCount = 0;
+	ItemDocIndex dstDoc;
+	{
+		Statement select(db, "SELECT count, doc_index FROM items WHERE item_uid=?1 AND account_uid=?2");
+		select.BindInt(1, (u32)dstUID);
+		select.BindInt(2, (u32)accountUID);
+		if(select.Step() != StepResult::ROW) return false;
+		dstCount = select.ColumnInt(0);
+		dstDoc = (ItemDocIndex)(u32)select.ColumnInt(1);
+	}
+	{
+		Statement select(db, "SELECT doc_index FROM items WHERE item_uid=?1 AND account_uid=?2");
+		select.BindInt(1, (u32)srcUID);
+		select.BindInt(2, (u32)accountUID);
+		if(select.Step() != StepResult::ROW) return false;
+		if((ItemDocIndex)(u32)select.ColumnInt(0) != dstDoc) return false;
+	}
+
+	if(!RemoveItem(accountUID, srcUID, count, note)) return false;
+
+	const i64 grown = dstCount + count;
+	{
+		Statement update(db, "UPDATE items SET count=?3 WHERE item_uid=?1 AND account_uid=?2");
+		update.BindInt(1, (u32)dstUID);
+		update.BindInt(2, (u32)accountUID);
+		update.BindInt(3, grown);
+		if(update.Step() != StepResult::DONE || db.Changes() != 1) return false;
+	}
+	return WriteLedger(accountUID, LedgerAsset::ITEM, count, grown, dstDoc, dstUID, note);
+}
+
+bool SqliteGameStore::GrowItem(AccountUID accountUID, ItemUID uid, i32 count, const LedgerNote& note)
+{
+	ASSERT(accountUID != AccountUID::INVALID);
+	if(count <= 0) return false;
+
+	i64 stack = 0;
+	ItemDocIndex docIndex;
+	{
+		Statement select(db, "SELECT count, doc_index FROM items WHERE item_uid=?1 AND account_uid=?2");
+		select.BindInt(1, (u32)uid);
+		select.BindInt(2, (u32)accountUID);
+		if(select.Step() != StepResult::ROW) return false;
+		stack = select.ColumnInt(0);
+		docIndex = (ItemDocIndex)(u32)select.ColumnInt(1);
+	}
+
+	const i64 grown = stack + count;
+	{
+		Statement update(db, "UPDATE items SET count=?3 WHERE item_uid=?1 AND account_uid=?2");
+		update.BindInt(1, (u32)uid);
+		update.BindInt(2, (u32)accountUID);
+		update.BindInt(3, grown);
+		if(update.Step() != StepResult::DONE || db.Changes() != 1) return false;
+	}
+	return WriteLedger(accountUID, LedgerAsset::ITEM, count, grown, docIndex, uid, note);
+}
+
 bool SqliteGameStore::SetInventoryLines(AccountUID accountUID, i32 container, i32 lines)
 {
 	ASSERT(accountUID != AccountUID::INVALID);

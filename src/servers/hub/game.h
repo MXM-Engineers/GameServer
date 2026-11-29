@@ -99,6 +99,15 @@ struct HubGame
 	void OnPlayerItemDelete(ClientHandle clientHd, InvenType invenType, ItemUID uid, u32 count);
 	void OnPlayerWarehouseItemChange(ClientHandle clientHd, ItemUID uid, i32 srcInvenType, i32 dstInvenType, u32 dstSlot, i32 count);
 	void OnPlayerInventoryExpand(ClientHandle clientHd, u32 invenTab);
+	void OnPlayerRequestShopItemList(ClientHandle clientHd, u32 creatureDocIndex);
+	void OnPlayerBuyShopItem(ClientHandle clientHd, LocalActorID npcActorID, ItemDocIndex docIndex, u32 count);
+	void OnPlayerSellShopItem(ClientHandle clientHd, LocalActorID npcActorID, const Cl::CQ_SellShopItem::Entry* entries, i32 count);
+	i32 ShopOfNpcActor(ClientHandle clientHd, LocalActorID npcActorID);
+	void WarehouseDropOnItem(ClientHandle clientHd, Account* account, ItemUID uid, ItemUID occupantUID, i32 count);
+	void OnPlayerItemTrade(ClientHandle clientHd, LocalActorID traderActorID, u32 tradeItemID, u8 count);
+	void OnPlayerWarehouseExpand(ClientHandle clientHd);
+	void OnPlayerItemChange(ClientHandle clientHd, ItemUID uid, u32 dstSlot);
+	void OnPlayerItemMerge(ClientHandle clientHd, ItemUID srcUID, ItemUID dstUID, u32 remainder);
 	void OnPlayerSyncActionState(ClientHandle clientHd, ActorUID actorUID, ActionStateID state, i32 param1, i32 param2, f32 rotate, f32 upperRotate);
 	void OnPlayerJukeboxQueueSong(ClientHandle clientHd, SongID songID);
 	void OnPlayerReadyToLoad(ClientHandle clientHd);

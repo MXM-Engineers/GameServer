@@ -607,6 +607,95 @@ void HubReplication::SendAccountInfo(ClientHandle clientHd, const Account& accou
 	SendPacket(clientHd, packet);
 }
 
+void HubReplication::SendShopItemList(ClientHandle clientHd, const ShopInfo& shop, const ItemCatalogue& catalogue)
+{
+	PacketWriter<Sv::SN_ShopItemList,ITEM_PACKET_CAPACITY> packet;
+
+	ASSERT(shop.items.size() <= 0xFFFF);
+	packet.Write<u16>((u16)shop.items.size());
+	for(i32 i = 0; i < (i32)shop.items.size(); i++) {
+		const ItemInfo* info = catalogue.FindItem(shop.items[i]);
+		ASSERT(info);
+		Sv::SN_ShopItemList::Item item;
+		item.m_ItemKey = (u32)i;
+		item.m_IDX = (u32)info->docIndex;
+		item.m_Count = 1;
+		item.m_Price = (u32)info->buyValue;
+		item.UpgradeIndex = 0;
+		packet.Write(item);
+	}
+
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendItemChangeResult(ClientHandle clientHd, ItemUID uid, u32 slot, ErrorType result)
+{
+	Sv::SA_ItemChange packet;
+	packet.nEquipKey = (u32)uid;
+	packet.nESlot = slot;
+	packet.nErrorType = (u32)result;
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendItemMergeResult(ClientHandle clientHd, ItemUID srcUID, i32 srcCount, ItemUID dstUID, i32 dstCount, ErrorType result)
+{
+	Sv::SA_ItemMerge packet;
+	packet.nEquipKey = (u32)srcUID;
+	packet.nCount = (u32)srcCount;
+	packet.nEquipKey2 = (u32)dstUID;
+	packet.nCount2 = (u32)dstCount;
+	packet.nErrorType = (u32)result;
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendWarehouseExpandResult(ClientHandle clientHd, ErrorType result, i32 lineCount)
+{
+	Sv::SA_WarehouseExpand packet;
+	packet.result = (u32)result;
+	packet.lineCount = (u32)lineCount;
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendItemTradeResult(ClientHandle clientHd, ErrorType result, const ProfileItem* received, i32 count)
+{
+	PacketWriter<Sv::SA_ItemTrade,ITEM_PACKET_CAPACITY> packet;
+
+	ASSERT(count >= 0 && count <= 0xFFFF);
+	packet.Write<u32>((u32)result);
+	packet.Write<i64>(0);
+	packet.Write<u16>((u16)count);
+	for(i32 i = 0; i < count; i++) {
+		packet.Write<ItemUID>(received[i].uid);
+		packet.Write<ItemDocIndex>(received[i].docIndex);
+		packet.Write<u32>((u32)received[i].count);
+	}
+
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendBuyShopItemResult(ClientHandle clientHd, ErrorType result, ItemDocIndex docIndex)
+{
+	Sv::SA_BuyShopItem packet;
+	packet.Result = (u32)result;
+	packet.m_IDX = (u32)docIndex;
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendSellShopItemResult(ClientHandle clientHd, ErrorType result, const ItemDocIndex* docIndexes, i32 count, i64 amount)
+{
+	PacketWriter<Sv::SA_SellShopItem,ITEM_PACKET_CAPACITY> packet;
+
+	ASSERT(count >= 0 && count <= 0xFFFF);
+	packet.Write<u32>((u32)result);
+	packet.Write<u16>((u16)count);
+	for(i32 i = 0; i < count; i++) {
+		packet.Write<u32>((u32)docIndexes[i]);
+	}
+	packet.Write<i64>(amount);
+
+	SendPacket(clientHd, packet);
+}
+
 void HubReplication::SendAccountDataLobby(ClientHandle clientHd, const Account& account)
 {
 	// SN_RegionServicePolicy

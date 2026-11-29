@@ -25,6 +25,9 @@ struct SqliteGameStore: GameStoreBackend
 	bool AddItem(AccountUID accountUID, const ProfileItem& item, const LedgerNote& note) override;
 	bool RemoveItem(AccountUID accountUID, ItemUID uid, i32 count, const LedgerNote& note) override;
 	bool MoveItem(AccountUID accountUID, ItemUID uid, InvenType invenType, i32 slot, const LedgerNote& note) override;
+	bool SwapItems(AccountUID accountUID, ItemUID uidA, ItemUID uidB, const LedgerNote& note) override;
+	bool MergeItems(AccountUID accountUID, ItemUID srcUID, ItemUID dstUID, i32 count, const LedgerNote& note) override;
+	bool GrowItem(AccountUID accountUID, ItemUID uid, i32 count, const LedgerNote& note) override;
 	bool SetInventoryLines(AccountUID accountUID, i32 container, i32 lines) override;
 
 private:

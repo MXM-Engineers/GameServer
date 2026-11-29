@@ -1879,6 +1879,9 @@ bool GameXmlContent::Load(MapIndex lobbyMap)
 	r = LoadGuildData();
 	if(!r) return false;
 
+	r = itemCatalogue.Load(gameDataDir.data());
+	if(!r) return false;
+
 	r = LoadCollisionMeshes();
 	if(!r) return false;
 

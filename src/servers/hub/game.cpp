@@ -3,6 +3,7 @@
 #include "instance.h"
 #include <mxm/game_content.h>
 #include "config.h"
+#include "shop.h"
 #include <EAStdC/EAString.h>
 #include <common/utils.h>
 #include <common/gm_command.h>
@@ -454,12 +455,6 @@ void HubGame::OnPlayerWarehouseItemChange(ClientHandle clientHd, ItemUID uid, i3
 	const bool knownTypes = (srcInvenType == (i32)InvenType::INVENTORY || srcInvenType == (i32)InvenType::WAREHOUSE) &&
 		(dstInvenType == (i32)InvenType::INVENTORY || dstInvenType == (i32)InvenType::WAREHOUSE);
 
-	if(knownTypes && dstInvenType == (i32)InvenType::INVENTORY && dstSlot == 0) {
-		WARN("[client%x] HubGame :: item move refused (account=%u uid=0x%08x): the TO_INVENTORY button needs the item's tab, later work", (u32)clientHd, (u32)account->UID, (u32)uid);
-		replication.SendWarehouseItemChangeResult(clientHd, uid, srcInvenType, dstInvenType, dstSlot, ErrorType::INVENFULL);
-		return;
-	}
-
 	InvenType invenType = (InvenType)dstInvenType;
 	i32 slot = (i32)dstSlot;
 	ItemCheck check = ItemCheck::OK;
@@ -468,7 +463,20 @@ void HubGame::OnPlayerWarehouseItemChange(ClientHandle clientHd, ItemUID uid, i3
 	else if(invenType == InvenType::WAREHOUSE && dstSlot == 0xFFFFFFFF) {
 		if(!profile.FindFreeSlot(CONTAINER_WAREHOUSE, &invenType, &slot)) check = ItemCheck::NO_FREE_SLOT;
 	}
+	else if(invenType == InvenType::INVENTORY && dstSlot == 0) {
+		const ItemInfo* info = GetGameXmlContent().itemCatalogue.FindItem(item->docIndex);
+		if(!info || info->inventoryTab < 0) check = ItemCheck::NOT_FOUND;
+		else if(!profile.FindFreeSlot(info->inventoryTab, &invenType, &slot)) check = ItemCheck::NO_FREE_SLOT;
+	}
 	else if(dstSlot > (u32)INT32_MAX) check = ItemCheck::BAD_SLOT;
+
+	if(check == ItemCheck::OK && item->invenType == InvenType::WAREHOUSE && invenType == InvenType::WAREHOUSE && dstSlot != 0xFFFFFFFF) {
+		const ProfileItem* occupant = profile.ItemAt(invenType, slot);
+		if(occupant && occupant != item) {
+			WarehouseDropOnItem(clientHd, account, uid, occupant->uid, count);
+			return;
+		}
+	}
 	if(check == ItemCheck::OK) check = profile.CheckMoveItem(uid, invenType, slot);
 
 	const bool split = check == ItemCheck::OK && count < item->count;
@@ -528,6 +536,60 @@ void HubGame::OnPlayerWarehouseItemChange(ClientHandle clientHd, ItemUID uid, i3
 	replication.SendItemNotices(clientHd, notices.data(), (i32)notices.size());
 }
 
+void HubGame::WarehouseDropOnItem(ClientHandle clientHd, Account* account, ItemUID uid, ItemUID occupantUID, i32 count)
+{
+	PlayerProfile& profile = account->profile;
+	const ProfileItem before = *profile.FindItem(uid);
+	const ProfileItem occupant = *profile.FindItem(occupantUID);
+	const ItemInfo* info = GetGameXmlContent().itemCatalogue.FindItem(before.docIndex);
+
+	const bool stackable = info && info->maxStack > 1 && occupant.docIndex == before.docIndex &&
+		before.properties.empty() && occupant.properties.empty() && before.lifeEndUTC == 0 && occupant.lifeEndUTC == 0;
+	const i32 moved = stackable ? eastl::min(count, info->maxStack - occupant.count) : 0;
+	if(moved <= 0 && count != before.count) {
+		WARN("[client%x] HubGame :: warehouse drop refused (account=%u uid=0x%08x onto uid=0x%08x count=%d of %d)", (u32)clientHd, (u32)account->UID, (u32)uid, (u32)occupantUID, count, before.count);
+		replication.SendWarehouseItemChangeResult(clientHd, uid, (i32)InvenType::WAREHOUSE, (i32)InvenType::WAREHOUSE, (u32)occupant.slot, ErrorType::INVENFULL);
+		return;
+	}
+
+	const AccountUID accountUID = account->UID;
+	LedgerNote note;
+	note.reason = AssetChangeReason::UNKNOWN;
+	note.docIndex = before.docIndex;
+	note.at = (i64)time(nullptr);
+
+	ProfileItem notices[2];
+	if(moved > 0) {
+		profile.RemoveItem(uid, moved);
+		profile.GrowItem(occupantUID, moved);
+		const ProfileItem* left = profile.FindItem(uid);
+		notices[0] = left ? *left : RemovedNotice(before);
+		notices[1] = *profile.FindItem(occupantUID);
+		note.quantity = moved;
+		LOG("[client%x] HubGame :: warehouse items merged (account=%u doc=%u src=0x%08x left=%d dst=0x%08x now=%d)", (u32)clientHd, (u32)account->UID, (u32)before.docIndex, (u32)uid, notices[0].count, (u32)occupantUID, notices[1].count);
+		if(account->profileStored) {
+			GetGameStore().QueueWrite("MergeItems", [accountUID, uid, occupantUID, moved, note](GameStoreBackend& b) {
+				return b.MergeItems(accountUID, uid, occupantUID, moved, note);
+			});
+		}
+	}
+	else {
+		profile.SwapItems(uid, occupantUID);
+		notices[0] = *profile.FindItem(uid);
+		notices[1] = *profile.FindItem(occupantUID);
+		note.quantity = before.count;
+		LOG("[client%x] HubGame :: warehouse items swapped (account=%u uid=0x%08x slot %d <-> uid=0x%08x slot %d)", (u32)clientHd, (u32)account->UID, (u32)uid, before.slot, (u32)occupantUID, occupant.slot);
+		if(account->profileStored) {
+			GetGameStore().QueueWrite("SwapItems", [accountUID, uid, occupantUID, note](GameStoreBackend& b) {
+				return b.SwapItems(accountUID, uid, occupantUID, note);
+			});
+		}
+	}
+
+	replication.SendWarehouseItemChangeResult(clientHd, uid, (i32)InvenType::WAREHOUSE, (i32)InvenType::WAREHOUSE, (u32)occupant.slot, ErrorType::SUCCESS);
+	replication.SendItemNotices(clientHd, notices, 2);
+}
+
 void HubGame::OnPlayerInventoryExpand(ClientHandle clientHd, u32 invenTab)
 {
 	const i32 userID = plidMap->Get(clientHd);
@@ -549,25 +611,29 @@ void HubGame::OnPlayerInventoryExpand(ClientHandle clientHd, u32 invenTab)
 		return;
 	}
 
-	const eastl::fixed_vector<i32,16>& prices = Config().servicePriceInvenUnlockGold;
+	const eastl::fixed_vector<i32,16>& goldPrices = Config().servicePriceInvenUnlockGold;
+	const eastl::fixed_vector<i32,16>& ccoinPrices = Config().servicePriceInvenUnlockCCoin;
 	const i32 step = eastl::max(lines - Config().serviceRuleDefaultLineCount[container] + 1, 1);
-	if(step > (i32)prices.size()) {
-		WARN("[client%x] HubGame :: inventory expand refused (account=%u invenTab=%u lines=%d step=%d is a CCoin step, not built)", (u32)clientHd, (u32)account->UID, invenTab, lines, step);
+	const bool payGold = step <= (i32)goldPrices.size();
+	const i32 ccoinStep = step - (i32)goldPrices.size();
+	if(!payGold && ccoinStep > (i32)ccoinPrices.size()) {
+		WARN("[client%x] HubGame :: inventory expand refused (account=%u invenTab=%u lines=%d step=%d has no price)", (u32)clientHd, (u32)account->UID, invenTab, lines, step);
 		replication.SendInventoryExpandResult(clientHd, ErrorType::INVENTORY_EXPAND_UNKNOWN, invenTab, lines);
 		return;
 	}
 
-	const i64 price = prices[step - 1];
-	if(!profile.CanSpend(Currency::GOLD, price)) {
-		WARN("[client%x] HubGame :: inventory expand refused (account=%u invenTab=%u step=%d price=%lld gold=%lld)", (u32)clientHd, (u32)account->UID, invenTab, step, (long long)price, (long long)profile.gold);
-		replication.SendInventoryExpandResult(clientHd, ErrorType::INVENTORY_EXPAND_NOT_ENOUGH_RON, invenTab, lines);
+	const Currency currency = payGold ? Currency::GOLD : Currency::CCOIN;
+	const i64 price = payGold ? goldPrices[step - 1] : ccoinPrices[ccoinStep - 1];
+	if(!profile.CanSpend(currency, price)) {
+		WARN("[client%x] HubGame :: inventory expand refused (account=%u invenTab=%u step=%d price=%lld gold=%lld ccoin=%lld)", (u32)clientHd, (u32)account->UID, invenTab, step, (long long)price, (long long)profile.gold, (long long)profile.ccoin);
+		replication.SendInventoryExpandResult(clientHd, payGold ? ErrorType::INVENTORY_EXPAND_NOT_ENOUGH_RON : ErrorType::INVENTORY_EXPAND_NOT_ENOUGH_C_COIN, invenTab, lines);
 		return;
 	}
 
-	profile.Spend(Currency::GOLD, price);
+	profile.Spend(currency, price);
 	const i32 newLines = lines + 1;
 	profile.lines[container] = newLines;
-	LOG("[client%x] HubGame :: inventory expanded (account=%u invenTab=%u lines=%d step=%d price=%lld gold=%lld)", (u32)clientHd, (u32)account->UID, invenTab, newLines, step, (long long)price, (long long)profile.gold);
+	LOG("[client%x] HubGame :: inventory expanded (account=%u invenTab=%u lines=%d step=%d price=%lld %s gold=%lld ccoin=%lld)", (u32)clientHd, (u32)account->UID, invenTab, newLines, step, (long long)price, payGold ? "gold" : "ccoin", (long long)profile.gold, (long long)profile.ccoin);
 
 	if(account->profileStored) {
 		const AccountUID accountUID = account->UID;
@@ -576,13 +642,400 @@ void HubGame::OnPlayerInventoryExpand(ClientHandle clientHd, u32 invenTab)
 		note.docIndex = (ItemDocIndex)0;
 		note.quantity = 1;
 		note.at = (i64)time(nullptr);
-		GetGameStore().QueueWrite("InventoryExpand", [accountUID, price, note, container, newLines](GameStoreBackend& b) {
-			return b.SpendCurrency(accountUID, Currency::GOLD, price, note) && b.SetInventoryLines(accountUID, container, newLines);
+		GetGameStore().QueueWrite("InventoryExpand", [accountUID, currency, price, note, container, newLines](GameStoreBackend& b) {
+			return b.SpendCurrency(accountUID, currency, price, note) && b.SetInventoryLines(accountUID, container, newLines);
 		});
 	}
 
 	replication.SendInventoryExpandResult(clientHd, ErrorType::SUCCESS, invenTab, newLines);
-	replication.SendMoney(clientHd, profile.gold, AssetChangeReason::INVENTORY_EXPAND);
+	if(payGold) replication.SendMoney(clientHd, profile.gold, AssetChangeReason::INVENTORY_EXPAND);
+	else replication.SendCCoin(clientHd, profile.ccoin, AssetChangeReason::INVENTORY_EXPAND);
+}
+
+void HubGame::OnPlayerRequestShopItemList(ClientHandle clientHd, u32 creatureDocIndex)
+{
+	const ItemCatalogue& catalogue = GetGameXmlContent().itemCatalogue;
+	const i32 shopID = catalogue.NpcShop(creatureDocIndex);
+	if(shopID == 0) {
+		LOG("[client%x] HubGame :: creature %u has no shop, nothing sent", (u32)clientHd, creatureDocIndex);
+		return;
+	}
+
+	const ShopInfo* shop = catalogue.FindShop(shopID);
+	ASSERT(shop);
+	LOG("[client%x] HubGame :: shop %d list sent for creature %u (%d items)", (u32)clientHd, shopID, creatureDocIndex, (i32)shop->items.size());
+	replication.SendShopItemList(clientHd, *shop, catalogue);
+}
+
+i32 HubGame::ShopOfNpcActor(ClientHandle clientHd, LocalActorID npcActorID)
+{
+	const ActorUID actorUID = replication.GetWorldActorUID(clientHd, npcActorID);
+	if(actorUID == ActorUID::INVALID) return 0;
+	const WorldHub::ActorNpc* npc = world.FindNpcActor(actorUID);
+	if(!npc) return 0;
+	return GetGameXmlContent().itemCatalogue.NpcShop((u32)npc->docID);
+}
+
+void HubGame::OnPlayerBuyShopItem(ClientHandle clientHd, LocalActorID npcActorID, ItemDocIndex docIndex, u32 count)
+{
+	const i32 userID = plidMap->Get(clientHd);
+	Account* account = playerAccountData[userID];
+	ASSERT(account);
+	PlayerProfile& profile = account->profile;
+	const i32 shopID = ShopOfNpcActor(clientHd, npcActorID);
+
+	ShopBuyPlan plan;
+	const ErrorType result = PlanShopBuy(GetGameXmlContent().itemCatalogue, profile, shopID, docIndex, count, GetGameStore().ItemUIDs(), &plan);
+	if(result != ErrorType::SUCCESS) {
+		WARN("[client%x] HubGame :: shop buy refused (account=%u npc=%u shop=%d doc=%u count=%u gold=%lld result=%u)", (u32)clientHd, (u32)account->UID, (u32)npcActorID, shopID, (u32)docIndex, count, (long long)profile.gold, (u32)result);
+		replication.SendBuyShopItemResult(clientHd, result, docIndex);
+		return;
+	}
+
+	ApplyShopBuy(&profile, plan);
+	LOG("[client%x] HubGame :: shop buy (account=%u shop=%d doc=%u count=%d price=%lld gold=%lld rows=%d)", (u32)clientHd, (u32)account->UID, plan.shopID, (u32)docIndex, plan.count, (long long)plan.price, (long long)profile.gold, (i32)plan.items.size());
+
+	if(account->profileStored) {
+		const AccountUID accountUID = account->UID;
+		const i64 at = (i64)time(nullptr);
+		GetGameStore().QueueWrite("ShopBuy", [accountUID, plan, at](GameStoreBackend& b) {
+			return WriteShopBuy(b, accountUID, plan, at);
+		});
+	}
+
+	eastl::vector<ProfileItem> notices;
+	ItemGrantNotices(profile, plan.items, plan.grown, &notices);
+	replication.SendMoney(clientHd, profile.gold, AssetChangeReason::SHOP_BUY_ITEM);
+	replication.SendItemUpdate(clientHd, notices.data(), (i32)notices.size(), 0);
+	replication.SendBuyShopItemResult(clientHd, ErrorType::SUCCESS, docIndex);
+}
+
+void HubGame::OnPlayerItemChange(ClientHandle clientHd, ItemUID uid, u32 dstSlot)
+{
+	const i32 userID = plidMap->Get(clientHd);
+	Account* account = playerAccountData[userID];
+	ASSERT(account);
+	PlayerProfile& profile = account->profile;
+
+	const ProfileItem* item = profile.FindItem(uid);
+	const ItemInfo* info = item ? GetGameXmlContent().itemCatalogue.FindItem(item->docIndex) : nullptr;
+	ErrorType result = ErrorType::SUCCESS;
+	const ProfileItem* occupant = nullptr;
+	if(!item) result = ErrorType::INVENTORY_NOT_FOUND;
+	else if(!info || dstSlot > (u32)INT32_MAX || (i32)dstSlot / INVENTORY_TAB_SLOT_BASE - 1 != info->inventoryTab) result = ErrorType::INVALID_DATA;
+	else {
+		occupant = profile.ItemAt(InvenType::INVENTORY, (i32)dstSlot);
+		if(occupant == item) occupant = nullptr;
+		if(occupant && item->invenType != InvenType::INVENTORY) result = ErrorType::INVALID_DATA;
+		else if(!occupant && profile.CheckMoveItem(uid, InvenType::INVENTORY, (i32)dstSlot) != ItemCheck::OK) result = ErrorType::INVALID_DATA;
+	}
+
+	if(result != ErrorType::SUCCESS) {
+		WARN("[client%x] HubGame :: item change refused (account=%u uid=0x%08x dstSlot=%u result=%u)", (u32)clientHd, (u32)account->UID, (u32)uid, dstSlot, (u32)result);
+		replication.SendItemChangeResult(clientHd, uid, dstSlot, result);
+		return;
+	}
+
+	const ProfileItem before = *item;
+	const AccountUID accountUID = account->UID;
+	LedgerNote note;
+	note.reason = AssetChangeReason::UNKNOWN;
+	note.docIndex = before.docIndex;
+	note.quantity = before.count;
+	note.at = (i64)time(nullptr);
+
+	eastl::fixed_vector<ProfileItem,3,false> notices;
+	if(occupant) {
+		const ItemUID other = occupant->uid;
+		profile.SwapItems(uid, other);
+		notices.push_back(*profile.FindItem(uid));
+		notices.push_back(*profile.FindItem(other));
+		LOG("[client%x] HubGame :: items swapped (account=%u uid=0x%08x slot %d <-> uid=0x%08x slot %d)", (u32)clientHd, (u32)account->UID, (u32)uid, before.slot, (u32)other, (i32)dstSlot);
+		if(account->profileStored) {
+			GetGameStore().QueueWrite("SwapItems", [accountUID, uid, other, note](GameStoreBackend& b) {
+				return b.SwapItems(accountUID, uid, other, note);
+			});
+		}
+	}
+	else {
+		profile.MoveItem(uid, InvenType::INVENTORY, (i32)dstSlot);
+		if(before.invenType != InvenType::INVENTORY) notices.push_back(RemovedNotice(before));
+		notices.push_back(*profile.FindItem(uid));
+		LOG("[client%x] HubGame :: item moved (account=%u uid=0x%08x doc=%u %d slot %d -> 0 slot %u)", (u32)clientHd, (u32)account->UID, (u32)uid, (u32)before.docIndex, (i32)before.invenType, before.slot, dstSlot);
+		if(account->profileStored) {
+			GetGameStore().QueueWrite("MoveItem", [accountUID, uid, dstSlot, note](GameStoreBackend& b) {
+				return b.MoveItem(accountUID, uid, InvenType::INVENTORY, (i32)dstSlot, note);
+			});
+		}
+	}
+
+	replication.SendItemNotices(clientHd, notices.data(), (i32)notices.size());
+	replication.SendItemChangeResult(clientHd, uid, dstSlot, ErrorType::SUCCESS);
+}
+
+void HubGame::OnPlayerItemMerge(ClientHandle clientHd, ItemUID srcUID, ItemUID dstUID, u32 remainder)
+{
+	const i32 userID = plidMap->Get(clientHd);
+	Account* account = playerAccountData[userID];
+	ASSERT(account);
+	PlayerProfile& profile = account->profile;
+
+	const ProfileItem* src = profile.FindItem(srcUID);
+	const ProfileItem* dst = profile.FindItem(dstUID);
+	const ItemInfo* info = dst ? GetGameXmlContent().itemCatalogue.FindItem(dst->docIndex) : nullptr;
+	i32 moved = 0;
+	ErrorType result = ErrorType::SUCCESS;
+	if(!src || !dst || src == dst) result = ErrorType::INVENTORY_NOT_FOUND;
+	else if(!info || src->docIndex != dst->docIndex || src->invenType != dst->invenType) result = ErrorType::INVALID_DATA;
+	else {
+		moved = eastl::min(src->count, info->maxStack - dst->count);
+		if(moved <= 0) result = ErrorType::INVALID_DATA;
+	}
+
+	if(result != ErrorType::SUCCESS) {
+		WARN("[client%x] HubGame :: item merge refused (account=%u src=0x%08x dst=0x%08x result=%u)", (u32)clientHd, (u32)account->UID, (u32)srcUID, (u32)dstUID, (u32)result);
+		replication.SendItemMergeResult(clientHd, srcUID, 0, dstUID, 0, result);
+		return;
+	}
+
+	const ProfileItem srcBefore = *src;
+	profile.RemoveItem(srcUID, moved);
+	profile.GrowItem(dstUID, moved);
+	const ProfileItem* srcLeft = profile.FindItem(srcUID);
+	const ProfileItem dstAfter = *profile.FindItem(dstUID);
+	const i32 left = srcLeft ? srcLeft->count : 0;
+	if((u32)left != remainder) {
+		WARN("[client%x] HubGame :: item merge remainder differs (client=%u server=%d)", (u32)clientHd, remainder, left);
+	}
+	LOG("[client%x] HubGame :: items merged (account=%u doc=%u src=0x%08x left=%d dst=0x%08x now=%d)", (u32)clientHd, (u32)account->UID, (u32)dstAfter.docIndex, (u32)srcUID, left, (u32)dstUID, dstAfter.count);
+
+	if(account->profileStored) {
+		const AccountUID accountUID = account->UID;
+		LedgerNote note;
+		note.reason = AssetChangeReason::UNKNOWN;
+		note.docIndex = dstAfter.docIndex;
+		note.quantity = moved;
+		note.at = (i64)time(nullptr);
+		GetGameStore().QueueWrite("MergeItems", [accountUID, srcUID, dstUID, moved, note](GameStoreBackend& b) {
+			return b.MergeItems(accountUID, srcUID, dstUID, moved, note);
+		});
+	}
+
+	ProfileItem notices[2] = { srcLeft ? *srcLeft : RemovedNotice(srcBefore), dstAfter };
+	replication.SendItemNotices(clientHd, notices, 2);
+	replication.SendItemMergeResult(clientHd, srcUID, left, dstUID, dstAfter.count, ErrorType::SUCCESS);
+}
+
+void HubGame::OnPlayerWarehouseExpand(ClientHandle clientHd)
+{
+	const i32 userID = plidMap->Get(clientHd);
+	Account* account = playerAccountData[userID];
+	ASSERT(account);
+	PlayerProfile& profile = account->profile;
+
+	const i32 container = CONTAINER_WAREHOUSE;
+	const i32 lines = profile.lines[container];
+	if(lines >= ContainerMaxLines(container)) {
+		WARN("[client%x] HubGame :: warehouse expand refused (account=%u lines=%d is full)", (u32)clientHd, (u32)account->UID, lines);
+		replication.SendWarehouseExpandResult(clientHd, ErrorType::WAREHOUSE_EXPAND_ALREADY_FULL, lines);
+		return;
+	}
+
+	const eastl::fixed_vector<i32,16>& prices = Config().servicePriceWarehouseUnlockCCoin;
+	const i32 step = eastl::max(lines - Config().ServiceRuleWarehouseDefaultLineCount + 1, 1);
+	if(step > (i32)prices.size()) {
+		WARN("[client%x] HubGame :: warehouse expand refused (account=%u lines=%d step=%d has no price)", (u32)clientHd, (u32)account->UID, lines, step);
+		replication.SendWarehouseExpandResult(clientHd, ErrorType::WAREHOUSE_EXPAND_UNKNOWN, lines);
+		return;
+	}
+
+	const i64 price = prices[step - 1];
+	if(!profile.CanSpend(Currency::CCOIN, price)) {
+		WARN("[client%x] HubGame :: warehouse expand refused (account=%u step=%d price=%lld ccoin=%lld)", (u32)clientHd, (u32)account->UID, step, (long long)price, (long long)profile.ccoin);
+		replication.SendWarehouseExpandResult(clientHd, ErrorType::WAREHOUSE_EXPAND_NOT_ENOUGH_C_COIN, lines);
+		return;
+	}
+
+	profile.Spend(Currency::CCOIN, price);
+	const i32 newLines = lines + 1;
+	profile.lines[container] = newLines;
+	LOG("[client%x] HubGame :: warehouse expanded (account=%u lines=%d step=%d price=%lld ccoin=%lld)", (u32)clientHd, (u32)account->UID, newLines, step, (long long)price, (long long)profile.ccoin);
+
+	if(account->profileStored) {
+		const AccountUID accountUID = account->UID;
+		LedgerNote note;
+		note.reason = AssetChangeReason::INVENTORY_EXPAND;
+		note.docIndex = (ItemDocIndex)0;
+		note.quantity = 1;
+		note.at = (i64)time(nullptr);
+		GetGameStore().QueueWrite("WarehouseExpand", [accountUID, price, note, container, newLines](GameStoreBackend& b) {
+			return b.SpendCurrency(accountUID, Currency::CCOIN, price, note) && b.SetInventoryLines(accountUID, container, newLines);
+		});
+	}
+
+	replication.SendWarehouseExpandResult(clientHd, ErrorType::SUCCESS, newLines);
+	replication.SendCCoin(clientHd, profile.ccoin, AssetChangeReason::INVENTORY_EXPAND);
+}
+
+void HubGame::OnPlayerItemTrade(ClientHandle clientHd, LocalActorID traderActorID, u32 tradeItemID, u8 count)
+{
+	const i32 userID = plidMap->Get(clientHd);
+	Account* account = playerAccountData[userID];
+	ASSERT(account);
+	PlayerProfile& profile = account->profile;
+	const ItemCatalogue& catalogue = GetGameXmlContent().itemCatalogue;
+
+	ErrorType result = ErrorType::SUCCESS;
+	const TradeInfo* trade = catalogue.FindTrade(tradeItemID);
+	if(count < 1 || count > SHOP_BUY_MAX_COUNT || !trade) {
+		result = ErrorType::TRADE_INVALID_DATA;
+	}
+
+	if(result == ErrorType::SUCCESS) {
+		const ActorUID traderUID = replication.GetWorldActorUID(clientHd, traderActorID);
+		const WorldHub::ActorNpc* npc = traderUID == ActorUID::INVALID ? nullptr : world.FindNpcActor(traderUID);
+		const TraderInfo* trader = npc ? catalogue.NpcTrader((u32)npc->docID) : nullptr;
+		if(!npc) result = ErrorType::TRADE_TRADER_NOT_SPAWNED;
+		else if(!trader || !trader->Offers(tradeItemID)) result = ErrorType::TRADE_INVALID_DATA;
+	}
+
+	eastl::vector<ProfileItem> spent;
+	eastl::vector<i32> taken;
+	if(result == ErrorType::SUCCESS) {
+		foreach_const(req, trade->required) {
+			eastl::vector<const ProfileItem*> stacks;
+			i32 owned = 0;
+			foreach_const(it, profile.items) {
+				if(it->invenType != InvenType::INVENTORY || it->docIndex != req->docIndex) continue;
+				stacks.push_back(&*it);
+				owned += it->count;
+			}
+			i32 remaining = req->amount * (i32)count;
+			if(owned < remaining) {
+				result = ErrorType::TRADE_NOT_ENOUGH_ITEMS;
+				break;
+			}
+			eastl::sort(stacks.begin(), stacks.end(), [](const ProfileItem* a, const ProfileItem* b) { return a->slot < b->slot; });
+			foreach_const(it, stacks) {
+				if(remaining == 0) break;
+				const i32 take = eastl::min((*it)->count, remaining);
+				spent.push_back(**it);
+				spent.back().count -= take;
+				taken.push_back(take);
+				remaining -= take;
+			}
+		}
+	}
+
+	const i64 gold = trade ? trade->goldCost * (i64)count : 0;
+	if(result == ErrorType::SUCCESS && !profile.CanSpend(Currency::GOLD, gold)) {
+		result = ErrorType::TRADE_NOT_ENOUGH_GOLD;
+	}
+
+	eastl::vector<ProfileItem> received;
+	eastl::vector<ItemStackGrow> grown;
+	if(result == ErrorType::SUCCESS) {
+		const ErrorType placed = PlanItemGrant(catalogue, profile, trade->gives, count, GetGameStore().ItemUIDs(), &received, &grown);
+		if(placed == ErrorType::ITEM_BUY_INVEN_FULL) result = ErrorType::TRADE_NOT_ENOUGH_INVENTORY;
+		else if(placed != ErrorType::SUCCESS) result = ErrorType::TRADE_INVALID_DATA;
+	}
+
+	if(result != ErrorType::SUCCESS) {
+		WARN("[client%x] HubGame :: trade refused (account=%u trader=%u trade=%u count=%u result=%u)", (u32)clientHd, (u32)account->UID, (u32)traderActorID, tradeItemID, (u32)count, (u32)result);
+		replication.SendItemTradeResult(clientHd, result, nullptr, 0);
+		return;
+	}
+
+	for(i32 i = 0; i < (i32)spent.size(); i++) {
+		profile.RemoveItem(spent[i].uid, taken[i]);
+	}
+	if(gold > 0) profile.Spend(Currency::GOLD, gold);
+	ApplyItemGrant(&profile, received, grown);
+	LOG("[client%x] HubGame :: trade (account=%u trade=%u count=%u gives=%u stacks spent=%d gold=%lld)", (u32)clientHd, (u32)account->UID, tradeItemID, (u32)count, (u32)trade->gives, (i32)spent.size(), (long long)gold);
+
+	if(account->profileStored) {
+		const AccountUID accountUID = account->UID;
+		const i64 at = (i64)time(nullptr);
+		eastl::vector<eastl::pair<ProfileItem,i32>> removals;
+		for(i32 i = 0; i < (i32)spent.size(); i++) {
+			removals.push_back(eastl::make_pair(spent[i], taken[i]));
+		}
+		GetGameStore().QueueWrite("ItemTrade", [accountUID, removals, gold, received, grown, at](GameStoreBackend& b) {
+			foreach_const(it, removals) {
+				LedgerNote note;
+				note.reason = AssetChangeReason::TRADE;
+				note.docIndex = it->first.docIndex;
+				note.quantity = it->second;
+				note.at = at;
+				if(!b.RemoveItem(accountUID, it->first.uid, it->second, note)) return false;
+			}
+			if(gold > 0) {
+				LedgerNote note;
+				note.reason = AssetChangeReason::TRADE;
+				note.at = at;
+				if(!b.SpendCurrency(accountUID, Currency::GOLD, gold, note)) return false;
+			}
+			return WriteItemGrant(b, accountUID, received, grown, AssetChangeReason::TRADE, at);
+		});
+	}
+
+	eastl::vector<ProfileItem> notices;
+	ItemGrantNotices(profile, received, grown, &notices);
+	replication.SendItemUpdate(clientHd, spent.data(), (i32)spent.size(), 0);
+	replication.SendItemUpdate(clientHd, notices.data(), (i32)notices.size(), 0);
+	if(gold > 0) replication.SendMoney(clientHd, profile.gold, AssetChangeReason::TRADE);
+	replication.SendItemTradeResult(clientHd, ErrorType::SUCCESS, notices.data(), (i32)notices.size());
+}
+
+void HubGame::OnPlayerSellShopItem(ClientHandle clientHd, LocalActorID npcActorID, const Cl::CQ_SellShopItem::Entry* entries, i32 count)
+{
+	const i32 userID = plidMap->Get(clientHd);
+	Account* account = playerAccountData[userID];
+	ASSERT(account);
+	PlayerProfile& profile = account->profile;
+	const i32 shopID = ShopOfNpcActor(clientHd, npcActorID);
+
+	ShopSellPlan plan;
+	ErrorType result = ErrorType::ITEM_SELL_CANNOT_SELL;
+	if(shopID != 0) {
+		eastl::vector<ShopSellRequest> requests;
+		for(i32 i = 0; i < count; i++) {
+			requests.push_back(ShopSellRequest{ entries[i].itemUID, entries[i].count });
+		}
+		result = PlanShopSell(GetGameXmlContent().itemCatalogue, profile, requests.data(), (i32)requests.size(), &plan);
+	}
+	if(result != ErrorType::SUCCESS) {
+		WARN("[client%x] HubGame :: shop sell refused (account=%u npc=%u shop=%d entries=%d result=%u)", (u32)clientHd, (u32)account->UID, (u32)npcActorID, shopID, count, (u32)result);
+		replication.SendSellShopItemResult(clientHd, result, nullptr, 0, 0);
+		return;
+	}
+
+	eastl::vector<ProfileItem> notices;
+	foreach_const(it, plan.lines) {
+		notices.push_back(*profile.FindItem(it->uid));
+	}
+
+	ApplyShopSell(&profile, plan);
+	LOG("[client%x] HubGame :: shop sell (account=%u shop=%d lines=%d amount=%lld gold=%lld)", (u32)clientHd, (u32)account->UID, shopID, (i32)plan.lines.size(), (long long)plan.amount, (long long)profile.gold);
+
+	if(account->profileStored) {
+		const AccountUID accountUID = account->UID;
+		const i64 at = (i64)time(nullptr);
+		GetGameStore().QueueWrite("ShopSell", [accountUID, plan, at](GameStoreBackend& b) {
+			return WriteShopSell(b, accountUID, plan, at);
+		});
+	}
+
+	eastl::vector<ItemDocIndex> sold;
+	for(i32 i = 0; i < (i32)notices.size(); i++) {
+		sold.push_back(plan.lines[i].docIndex);
+		const ProfileItem* item = profile.FindItem(notices[i].uid);
+		notices[i] = item ? *item : RemovedNotice(notices[i]);
+	}
+
+	replication.SendMoney(clientHd, profile.gold, AssetChangeReason::SHOP_SELL_ITEM);
+	replication.SendItemUpdate(clientHd, notices.data(), (i32)notices.size(), 0);
+	replication.SendSellShopItemResult(clientHd, ErrorType::SUCCESS, sold.data(), (i32)sold.size(), plan.amount);
 }
 
 void HubGame::SpawnLeader(ClientHandle clientHd, ClassType classType, SkinIndex skinIndex)
@@ -939,6 +1392,66 @@ bool HubGame::ParseChatCommand(ClientHandle clientHd, const wchar* msg, const i3
 
 			SendDbgMsg(clientHd, LFMT(L"Actor spawned with class %d at (%g, %g, %g)",
 				classTypeVal, actor.pos.x, actor.pos.y, actor.pos.z));
+			return true;
+		}
+
+		if(EA::StdC::Strncmp(msg, L"gold ", 5) == 0 || EA::StdC::Strncmp(msg, L"ccoin ", 6) == 0) {
+			const bool gold = msg[0] == L'g';
+			const Currency currency = gold ? Currency::GOLD : Currency::CCOIN;
+			const i64 amount = EA::StdC::AtoI64(msg + (gold ? 5 : 6));
+			Account* account = playerAccountData[userID];
+			ASSERT(account);
+			PlayerProfile& profile = account->profile;
+			if(amount <= 0 || !profile.CanGrant(currency, amount)) {
+				SendDbgMsg(clientHd, LFMT(L"Cannot grant %lld", (long long)amount));
+				return true;
+			}
+
+			profile.Grant(currency, amount);
+			if(account->profileStored) {
+				const AccountUID accountUID = account->UID;
+				LedgerNote note;
+				note.reason = AssetChangeReason::BUILDER_COMMAND;
+				note.at = (i64)time(nullptr);
+				GetGameStore().QueueWrite("BuilderGrantCurrency", [accountUID, currency, amount, note](GameStoreBackend& b) {
+					return b.GrantCurrency(accountUID, currency, amount, note);
+				});
+			}
+			if(gold) replication.SendMoney(clientHd, profile.gold, AssetChangeReason::BUILDER_COMMAND);
+			else replication.SendCCoin(clientHd, profile.ccoin, AssetChangeReason::BUILDER_COMMAND);
+			SendDbgMsg(clientHd, LFMT(gold ? L"Granted %lld gold" : L"Granted %lld ccoin", (long long)amount));
+			return true;
+		}
+
+		if(EA::StdC::Strncmp(msg, L"item ", 5) == 0) {
+			wchar* end = nullptr;
+			const u32 docIndex = EA::StdC::StrtoU32(msg + 5, &end, 10);
+			u32 count = end ? EA::StdC::StrtoU32(end, nullptr, 10) : 0;
+			if(count == 0) count = 1;
+			Account* account = playerAccountData[userID];
+			ASSERT(account);
+			PlayerProfile& profile = account->profile;
+
+			eastl::vector<ProfileItem> items;
+			eastl::vector<ItemStackGrow> grown;
+			const ErrorType result = PlanItemGrant(GetGameXmlContent().itemCatalogue, profile, (ItemDocIndex)docIndex, count, GetGameStore().ItemUIDs(), &items, &grown);
+			if(result != ErrorType::SUCCESS) {
+				SendDbgMsg(clientHd, LFMT(L"Cannot grant item %u x%u (error %u)", docIndex, count, (u32)result));
+				return true;
+			}
+
+			ApplyItemGrant(&profile, items, grown);
+			if(account->profileStored) {
+				const AccountUID accountUID = account->UID;
+				const i64 at = (i64)time(nullptr);
+				GetGameStore().QueueWrite("BuilderGrantItem", [accountUID, items, grown, at](GameStoreBackend& b) {
+					return WriteItemGrant(b, accountUID, items, grown, AssetChangeReason::BUILDER_COMMAND, at);
+				});
+			}
+			eastl::vector<ProfileItem> notices;
+			ItemGrantNotices(profile, items, grown, &notices);
+			replication.SendItemUpdate(clientHd, notices.data(), (i32)notices.size(), 0);
+			SendDbgMsg(clientHd, LFMT(L"Granted item %u x%u: %d stack(s) topped up, %d new slot(s)", docIndex, count, (i32)grown.size(), (i32)items.size()));
 			return true;
 		}
 

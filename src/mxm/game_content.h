@@ -13,6 +13,7 @@
 #include "model/character_model.h"
 #include "model/weapon_model.h"
 #include "model/weapon_spec.h"
+#include "item_content.h"
 
 namespace ActionCommand {
 
@@ -620,6 +621,8 @@ struct GameXmlContent
 	Map mapPvpDeathMatch;
 
 	eastl::fixed_vector<Song,60,false> jukeboxSongs;
+
+	ItemCatalogue itemCatalogue;
 
 	struct EntrySystem
 	{

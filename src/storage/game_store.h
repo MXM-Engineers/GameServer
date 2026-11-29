@@ -198,6 +198,8 @@ struct PlayerProfile
 	void AddItem(const ProfileItem& item);
 	void RemoveItem(ItemUID uid, i32 count);
 	void MoveItem(ItemUID uid, InvenType invenType, i32 slot);
+	void SwapItems(ItemUID uidA, ItemUID uidB);
+	void GrowItem(ItemUID uid, i32 count);
 };
 
 struct ProfileSeed
@@ -254,6 +256,9 @@ struct GameStoreBackend
 	virtual bool AddItem(AccountUID accountUID, const ProfileItem& item, const LedgerNote& note) = 0;
 	virtual bool RemoveItem(AccountUID accountUID, ItemUID uid, i32 count, const LedgerNote& note) = 0;
 	virtual bool MoveItem(AccountUID accountUID, ItemUID uid, InvenType invenType, i32 slot, const LedgerNote& note) = 0;
+	virtual bool SwapItems(AccountUID accountUID, ItemUID uidA, ItemUID uidB, const LedgerNote& note) = 0;
+	virtual bool MergeItems(AccountUID accountUID, ItemUID srcUID, ItemUID dstUID, i32 count, const LedgerNote& note) = 0;
+	virtual bool GrowItem(AccountUID accountUID, ItemUID uid, i32 count, const LedgerNote& note) = 0;
 	virtual bool SetInventoryLines(AccountUID accountUID, i32 container, i32 lines) = 0;
 
 	ItemUIDAllocator itemUIDs;

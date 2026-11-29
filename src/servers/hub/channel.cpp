@@ -62,6 +62,13 @@ void HubPacketHandler::OnNewPacket(ClientHandle clientHd, const NetHeader& heade
 		HANDLE_CASE(CQ_WarehouseItemDelete);
 		HANDLE_CASE(CQ_WarehouseItemChange);
 		HANDLE_CASE(CQ_InventoryExpand);
+		HANDLE_CASE(CN_RequestShopItemList);
+		HANDLE_CASE(CQ_BuyShopItem);
+		HANDLE_CASE(CQ_ItemTrade);
+		HANDLE_CASE(CQ_WarehouseExpand);
+		HANDLE_CASE(CQ_ItemChange);
+		HANDLE_CASE(CQ_ItemMerge);
+		HANDLE_CASE(CQ_SellShopItem);
 		HANDLE_CASE(CQ_PartyCreate);
 		HANDLE_CASE(CQ_RTT_Time);
 		HANDLE_CASE(CQ_LoadingProgressData);
@@ -567,6 +574,91 @@ void HubPacketHandler::HandlePacket_CQ_InventoryExpand(ClientHandle clientHd, co
 
 	const Cl::CQ_InventoryExpand& packet = SafeCast<Cl::CQ_InventoryExpand>(packetData, packetSize);
 	game->OnPlayerInventoryExpand(clientHd, packet.invenTab);
+}
+
+void HubPacketHandler::HandlePacket_CN_RequestShopItemList(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CN_RequestShopItemList>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CN_RequestShopItemList (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CN_RequestShopItemList>(packetData, packetSize));
+
+	const Cl::CN_RequestShopItemList& packet = SafeCast<Cl::CN_RequestShopItemList>(packetData, packetSize);
+	game->OnPlayerRequestShopItemList(clientHd, packet.creatureDocIndex);
+}
+
+void HubPacketHandler::HandlePacket_CQ_BuyShopItem(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CQ_BuyShopItem>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CQ_BuyShopItem (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_BuyShopItem>(packetData, packetSize));
+
+	const Cl::CQ_BuyShopItem& packet = SafeCast<Cl::CQ_BuyShopItem>(packetData, packetSize);
+	game->OnPlayerBuyShopItem(clientHd, packet.localActorID, packet.itemDocIndex, packet.count);
+}
+
+void HubPacketHandler::HandlePacket_CQ_ItemChange(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CQ_ItemChange>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CQ_ItemChange (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_ItemChange>(packetData, packetSize));
+
+	const Cl::CQ_ItemChange& packet = SafeCast<Cl::CQ_ItemChange>(packetData, packetSize);
+	game->OnPlayerItemChange(clientHd, packet.itemUID, packet.dstSlot);
+}
+
+void HubPacketHandler::HandlePacket_CQ_ItemMerge(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CQ_ItemMerge>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CQ_ItemMerge (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_ItemMerge>(packetData, packetSize));
+
+	const Cl::CQ_ItemMerge& packet = SafeCast<Cl::CQ_ItemMerge>(packetData, packetSize);
+	game->OnPlayerItemMerge(clientHd, packet.srcUID, packet.dstUID, packet.remainder);
+}
+
+void HubPacketHandler::HandlePacket_CQ_WarehouseExpand(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CQ_WarehouseExpand>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CQ_WarehouseExpand (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_WarehouseExpand>(packetData, packetSize));
+	game->OnPlayerWarehouseExpand(clientHd);
+}
+
+void HubPacketHandler::HandlePacket_CQ_ItemTrade(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CQ_ItemTrade>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CQ_ItemTrade (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_ItemTrade>(packetData, packetSize));
+
+	const Cl::CQ_ItemTrade& packet = SafeCast<Cl::CQ_ItemTrade>(packetData, packetSize);
+	game->OnPlayerItemTrade(clientHd, packet.traderActorID, packet.tradeItemID, packet.count);
+}
+
+void HubPacketHandler::HandlePacket_CQ_SellShopItem(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CQ_SellShopItem>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CQ_SellShopItem (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_SellShopItem>(packetData, packetSize));
+
+	ConstBuffer buff(packetData, packetSize);
+	const LocalActorID npcActorID = buff.Read<LocalActorID>();
+	const u16 count = buff.Read<u16>();
+	const Cl::CQ_SellShopItem::Entry* entries = (const Cl::CQ_SellShopItem::Entry*)buff.ReadRaw(count * sizeof(Cl::CQ_SellShopItem::Entry));
+	game->OnPlayerSellShopItem(clientHd, npcActorID, entries, count);
 }
 
 void HubPacketHandler::HandlePacket_CQ_CommunityStatusMessage(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)

@@ -44,6 +44,8 @@ bool CConfigHub::ParseLine(const char* line)
 	if(ParseIdList(line, "ServiceRuleDefaultLineCount=", serviceRuleDefaultLineCount)) return true;
 	if(EA::StdC::Sscanf(line, "ServiceRuleWarehouseDefaultLineCount=%d", &ServiceRuleWarehouseDefaultLineCount) == 1) return true;
 	if(ParseIdList(line, "ServicePriceInvenUnlockGold=", servicePriceInvenUnlockGold)) return true;
+	if(ParseIdList(line, "ServicePriceInvenUnlockCCoin=", servicePriceInvenUnlockCCoin)) return true;
+	if(ParseIdList(line, "ServicePriceWarehouseUnlockCCoin=", servicePriceWarehouseUnlockCCoin)) return true;
 	if(EA::StdC::Sscanf(line, "FixedDataJukeboxCoinIndex=%d", &FixedDataJukeboxCoinIndex) == 1) return true;
 	if(ParseIdList(line, "RegionBanMaster=", regionBanMaster)) return true;
 	if(ParseIdList(line, "RegionNewMaster=", regionNewMaster)) return true;
@@ -129,6 +131,8 @@ bool CConfigHub::SaveConfigFile()
 	AppendIdList(out, "ServiceRuleDefaultLineCount", serviceRuleDefaultLineCount);
 	out.append_sprintf("ServiceRuleWarehouseDefaultLineCount=%d\n", ServiceRuleWarehouseDefaultLineCount);
 	AppendIdList(out, "ServicePriceInvenUnlockGold", servicePriceInvenUnlockGold);
+	AppendIdList(out, "ServicePriceInvenUnlockCCoin", servicePriceInvenUnlockCCoin);
+	AppendIdList(out, "ServicePriceWarehouseUnlockCCoin", servicePriceWarehouseUnlockCCoin);
 	out.append_sprintf("FixedDataJukeboxCoinIndex=%d\n", FixedDataJukeboxCoinIndex);
 	AppendIdList(out, "RegionBanMaster", regionBanMaster);
 	AppendIdList(out, "RegionNewMaster", regionNewMaster);
@@ -173,6 +177,8 @@ void CConfigHub::Print() const
 	LogIdList("ServiceRuleDefaultLineCount", serviceRuleDefaultLineCount);
 	LOG("	ServiceRuleWarehouseDefaultLineCount=%d", ServiceRuleWarehouseDefaultLineCount);
 	LogIdList("ServicePriceInvenUnlockGold", servicePriceInvenUnlockGold);
+	LogIdList("ServicePriceInvenUnlockCCoin", servicePriceInvenUnlockCCoin);
+	LogIdList("ServicePriceWarehouseUnlockCCoin", servicePriceWarehouseUnlockCCoin);
 	LOG("	FixedDataJukeboxCoinIndex=%d", FixedDataJukeboxCoinIndex);
 	LogIdList("RegionBanMaster", regionBanMaster);
 	LogIdList("RegionNewMaster", regionNewMaster);

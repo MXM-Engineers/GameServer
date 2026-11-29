@@ -12,6 +12,7 @@
 #include <EASTL/fixed_list.h>
 #include <mxm/core.h>
 #include <storage/game_store.h>
+#include <mxm/item_content.h>
 
 struct Account;
 
@@ -240,12 +241,19 @@ struct HubReplication
 	void SendProfileItems(ClientHandle clientHd, const PlayerProfile& profile);
 	void SendWarehouseItems(ClientHandle clientHd, const PlayerProfile& profile);
 	void SendItemUpdate(ClientHandle clientHd, const ProfileItem* items, i32 count, u32 context);
+	void SendItemChangeResult(ClientHandle clientHd, ItemUID uid, u32 slot, ErrorType result);
+	void SendItemMergeResult(ClientHandle clientHd, ItemUID srcUID, i32 srcCount, ItemUID dstUID, i32 dstCount, ErrorType result);
+	void SendWarehouseExpandResult(ClientHandle clientHd, ErrorType result, i32 lineCount);
+	void SendItemTradeResult(ClientHandle clientHd, ErrorType result, const ProfileItem* received, i32 count);
 	void SendWarehouseItemUpdate(ClientHandle clientHd, const ProfileItem* items, i32 count);
 	void SendItemNotices(ClientHandle clientHd, const ProfileItem* items, i32 count);
 	void SendItemDeleteResult(ClientHandle clientHd, InvenType invenType, ErrorType result);
 	void SendWarehouseItemChangeResult(ClientHandle clientHd, ItemUID uid, i32 orgInvenType, i32 targetInvenType, u32 targetSlot, ErrorType result);
 	void SendJukeboxEnqueueResult(ClientHandle clientHd, ErrorType result);
 	void SendInventoryExpandResult(ClientHandle clientHd, ErrorType result, u32 invenTab, i32 lineCount);
+	void SendShopItemList(ClientHandle clientHd, const ShopInfo& shop, const ItemCatalogue& catalogue);
+	void SendBuyShopItemResult(ClientHandle clientHd, ErrorType result, ItemDocIndex docIndex);
+	void SendSellShopItemResult(ClientHandle clientHd, ErrorType result, const ItemDocIndex* docIndexes, i32 count, i64 amount);
 
 	void SendGameReady(ClientHandle clientHd);
 

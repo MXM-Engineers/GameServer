@@ -284,6 +284,22 @@ void PlayerProfile::MoveItem(ItemUID uid, InvenType invenType, i32 slot)
 	item->slot = slot;
 }
 
+void PlayerProfile::SwapItems(ItemUID uidA, ItemUID uidB)
+{
+	ProfileItem* a = FindItem(uidA);
+	ProfileItem* b = FindItem(uidB);
+	ASSERT(a && b && a != b);
+	eastl::swap(a->invenType, b->invenType);
+	eastl::swap(a->slot, b->slot);
+}
+
+void PlayerProfile::GrowItem(ItemUID uid, i32 count)
+{
+	ProfileItem* item = FindItem(uid);
+	ASSERT(item && count > 0);
+	item->count += count;
+}
+
 bool PlaceSeedItems(const ProfileSeed& seed, ItemUIDAllocator& uids, PlayerProfile* profile, eastl::vector<ProfileItem>* placed)
 {
 	placed->clear();

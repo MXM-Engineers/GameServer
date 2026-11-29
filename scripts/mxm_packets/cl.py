@@ -289,11 +289,11 @@ class ClientSerializer:
         print('}')
     def serialize_60017(netid, p: common.PacketReader):
         print('CQ_SellShopItem {')
-        print('    shopRef=%d' % p.read_u32())
+        print('    localActorID=%d' % p.read_u32())
         n = p.read_u16()
-        print('    sellEntries_count=%d' % n)
+        print('    sellItems_count=%d' % n)
         for _ in range(n):
-            print('        (%d, %d)' % (p.read_u32(), p.read_u32()))
+            print('        itemUID=0x%08x count=%d' % (p.read_u32(), p.read_u32()))
         print('}')
     
     def serialize_60020(netid, p: common.PacketReader):
@@ -320,9 +320,9 @@ class ClientSerializer:
         print('}')
     def serialize_60029(netid, p: common.PacketReader):
         print('CQ_BuyShopItem {')
-        print('    field1=%d' % p.read_u32())
-        print('    field2=%d' % p.read_u32())
-        print('    field3=%d' % p.read_u32())
+        print('    localActorID=%d' % p.read_u32())
+        print('    itemDocIndex=%d' % p.read_u32())
+        print('    count=%d' % p.read_u32())
         print('}')
     def serialize_60030(netid, p: common.PacketReader):
         print('CQ_BuyCShopItem {')
@@ -336,7 +336,7 @@ class ClientSerializer:
         print('}')
     def serialize_60036(netid, p: common.PacketReader):
         print('CN_RequestShopItemList {')
-        print('    field1=%d' % p.read_u32())
+        print('    creatureDocIndex=%d' % p.read_u32())
         print('}')
     def serialize_60037(netid, p: common.PacketReader):
         print('CQ_ItemChange {')
@@ -1049,7 +1049,7 @@ class ClientSerializer:
         print('    field1=%d' % p.read_u32())
         print('}')
     def serialize_60209(netid, p: common.PacketReader):
-        print('CN_UNKNOWN_60209 {')
+        print('CQ_WarehouseExpand {')
         print('    field1=%d' % p.read_u32())
         print('}')
     def serialize_60210(netid, p: common.PacketReader):

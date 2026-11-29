@@ -340,3 +340,13 @@ inline bool ValidatePacket<Cl::CQ_CommunityStatusMessage>(const void* packetData
 {
 	return ValidateSingleWideString(packetData, packetSize);
 }
+
+template<>
+inline bool ValidatePacket<Cl::CQ_SellShopItem>(const void* packetData, i32 packetSize)
+{
+	ConstBuffer buff(packetData, packetSize);
+	if(!buff.CanRead(sizeof(LocalActorID) + sizeof(u16))) return false;
+	buff.Read<LocalActorID>();
+	const u16 count = buff.Read<u16>();
+	return packetSize == (i32)(sizeof(LocalActorID) + sizeof(u16) + count * sizeof(Cl::CQ_SellShopItem::Entry));
+}

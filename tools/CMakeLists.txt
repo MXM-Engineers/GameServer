@@ -35,9 +35,14 @@ add_executable(test_game_store ${TOOL_COMMON_SOURCES}
 	${SRC_DIR}/storage/database.cpp
 	${SRC_DIR}/storage/game_db.cpp
 	${SRC_DIR}/storage/game_store.cpp
+	${SRC_DIR}/common/utils.cpp
+	${SRC_DIR}/mxm/item_content.cpp
+	${SRC_DIR}/servers/hub/shop.cpp
+	${EXTERNAL_DIR}/tinyxml2-8.0.0/tinyxml2.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/game_store/test_game_store.cpp)
 target_include_directories(test_game_store PRIVATE ${TOOL_COMMON_INCLUDES})
-target_link_libraries(test_game_store PRIVATE ${TOOL_COMMON_LINKS} sqlite3)
+target_link_libraries(test_game_store PRIVATE ${TOOL_COMMON_LINKS} sqlite3 tinyxml2)
+add_dependencies(test_game_store sync_gamedata)
 if(NOT WIN32)
 	target_link_libraries(test_game_store PRIVATE pthread)
 endif()

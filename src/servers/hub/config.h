@@ -24,6 +24,8 @@ struct CConfigHub
 	eastl::fixed_vector<i32,16> serviceRuleDefaultLineCount = { 4, 4, 4 };
 	i32 ServiceRuleWarehouseDefaultLineCount = 1;
 	eastl::fixed_vector<i32,16> servicePriceInvenUnlockGold = { 1800, 3500 };
+	eastl::fixed_vector<i32,16> servicePriceWarehouseUnlockCCoin = { 50, 100, 150, 300, 350, 500, 550, 700 };
+	eastl::fixed_vector<i32,16> servicePriceInvenUnlockCCoin = { 150, 300, 350, 500, 550, 700, 750, 1000, 1500, 2000 };
 	i32 FixedDataJukeboxCoinIndex = 137120001;
 	eastl::fixed_vector<i32,16> regionBanMaster = {};
 	eastl::fixed_vector<i32,16> regionNewMaster = {};

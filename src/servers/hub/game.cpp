@@ -26,6 +26,11 @@ void HubGame::Init(Server* server_, const ClientLocalMapping* plidMap_)
 
 	playerMap.fill(playerList.end());
 
+	socialLimits.maxFriends = Config().ServiceRuleMaxFriendCount;
+	socialLimits.maxBlocks = Config().ServiceRuleMaxBlockCount;
+	socialLimits.maxPendingRequests = Config().FriendRequestMaxPending;
+	friendStateIntervalSec = Config().ServiceRuleCommunityChangeStateIntervalMS / 1000;
+
 	LoadMap();
 }
 
@@ -34,6 +39,8 @@ void HubGame::Update(Time localTime_)
 	ProfileFunction();
 
 	localTime = localTime_;
+	GetGameStore().RunFinishedTasks();
+	PruneSocialEvents((i64)time(nullptr));
 	world.Update(localTime);
 	replication.FrameEnd();
 }
@@ -133,14 +140,25 @@ void HubGame::OnPlayerConnect(ClientHandle clientHd, Account* accountData)
 {
 	const i32 userID = plidMap->Get(clientHd);
 	playerAccountData[userID] = accountData;
-	accountClientHandleMap.emplace(accountData->UID, clientHd);
+	auto previous = accountClientHandleMap.find(accountData->UID);
+	if(previous != accountClientHandleMap.end()) {
+		WARN("[client%x] HubGame :: account %u was still mapped to client %x, remapped", (u32)clientHd, (u32)accountData->UID, (u32)previous->second);
+		previous->second = clientHd;
+	}
+	else {
+		accountClientHandleMap.emplace(accountData->UID, clientHd);
+	}
 
 	playerList.push_back(Player(clientHd));
 	playerMap[userID] = --playerList.end();
 
-	replication.SendAccountDataLobby(clientHd, *accountData);
+	ReplaySocialEvents(*accountData);
+	SocialWire social;
+	BuildSocialWire(accountData->profile, &social);
+	replication.SendAccountDataLobby(clientHd, *accountData, social);
 
 	replication.OnPlayerConnect(clientHd);
+	FriendsOnConnect(clientHd, *accountData);
 
 	LOG("[client%x] HubGame :: account %llu connected (%ls)", clientHd, (u64)accountData->UID, accountData->nickname.data());
 	if(TakeAccountReturningFromGame(accountData->nickname)) {
@@ -165,7 +183,12 @@ void HubGame::OnPlayerDisconnect(ClientHandle clientHd)
 	}
 	playerMap[userID] = playerList.end();
 
-	accountClientHandleMap.erase(playerAccountData[userID]->UID);
+	Account* account = playerAccountData[userID];
+	auto mapped = accountClientHandleMap.find(account->UID);
+	if(mapped != accountClientHandleMap.end() && mapped->second == clientHd) {
+		accountClientHandleMap.erase(mapped);
+		FriendsOnDisconnect(*account);
+	}
 	playerAccountData[userID] = nullptr;
 
 	replication.OnClientDisconnect(clientHd);
@@ -238,6 +261,11 @@ void HubGame::OnPlayerChatWhisper(ClientHandle clientHd, const wchar* destNick, 
 
 	if(destClientID == -1) {
 		replication.SendChatWhisperConfirmToClient(clientHd, destNick, msg, ErrorType::WHISPER_SEND_NOT_FOUND);
+		return;
+	}
+
+	if(playerAccountData[destClientID]->profile.IsBlocking(playerAccountData[userID]->UID)) {
+		replication.SendChatWhisperConfirmToClient(clientHd, destNick, msg, ErrorType::WHISPER_SEND_BLOCKED);
 		return;
 	}
 
@@ -395,6 +423,7 @@ void HubGame::OnPlayerCommunityStatusMessage(ClientHandle clientHd, const wchar*
 
 	replication.SendCommunityStatusMessageResult(clientHd, ErrorType::SUCCESS);
 	replication.SendCommunityStatusMessage(clientHd, account->nickname.data(), account->profile.statusMessage.data(), (i32)account->profile.statusMessage.size());
+	BroadcastStatusMessage(*account);
 }
 
 static ProfileItem RemovedNotice(const ProfileItem& item)

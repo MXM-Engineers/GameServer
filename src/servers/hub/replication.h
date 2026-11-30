@@ -16,6 +16,29 @@
 
 struct Account;
 
+struct FriendWire
+{
+	WideString nickname;
+	u32 leaderCreatureIndex = 0;
+	u8 state = FRIEND_STATE_OFFLINE;
+	u8 isFavorite = 0;
+	u8 isComrade = 0;
+	i64 lastLogoutDate = 0;
+};
+
+struct RequestWire
+{
+	WideString nickname;
+	u32 leaderCreatureIndex = 0;
+};
+
+struct SocialWire
+{
+	eastl::vector<FriendWire> friends;
+	eastl::vector<RequestWire> requests;
+	eastl::vector<WideString> blocks;
+};
+
 struct MatchingParty
 {
 	struct Player
@@ -233,7 +256,20 @@ struct HubReplication
 	void SendDoConnectChannel(ClientHandle clientHd, const wchar* nickname, const i32 ip[4], u16 port);
 	void SendSoloMasterPickStart(ClientHandle clientHd, UserID userID);
 	void SendAccountInfo(ClientHandle clientHd, const Account& account);
-	void SendAccountDataLobby(ClientHandle clientHd, const Account& account);
+	void SendAccountDataLobby(ClientHandle clientHd, const Account& account, const SocialWire& social);
+	void SendFriendRequestResult(ClientHandle clientHd, ErrorType result, const wchar* nickname, i32 len);
+	void SendFriendRequested(ClientHandle clientHd, const RequestWire& request);
+	void SendFriendRespondResult(ClientHandle clientHd, ErrorType result, const wchar* nickname, i32 len, bool accept);
+	void SendFriendResponded(ClientHandle clientHd, const WideString& nickname, bool accept);
+	void SendFriendAdded(ClientHandle clientHd, const FriendWire& entry);
+	void SendFriendRemoveResult(ClientHandle clientHd, ErrorType result, const wchar* nickname, i32 len);
+	void SendFriendRemoved(ClientHandle clientHd, const WideString& nickname);
+	void SendFriendFlagResult(ClientHandle clientHd, FriendFlag flag, bool on, ErrorType result, const wchar* nickname, i32 len);
+	void SendBlockAddResult(ClientHandle clientHd, ErrorType result, const wchar* nickname, i32 len);
+	void SendBlockRemoveResult(ClientHandle clientHd, ErrorType result, const wchar* nickname, i32 len);
+	void SendFriendStateChangeResult(ClientHandle clientHd, ErrorType result);
+	void SendFriendStateChanged(ClientHandle clientHd, const WideString& nickname, u8 state, i64 stateUpdatedTime);
+	void SendCommunityStatusMessage(ClientHandle clientHd, const WideString& nickname, const WideString& msg);
 	void SendCommunityStatusMessageResult(ClientHandle clientHd, ErrorType result);
 	void SendCommunityStatusMessage(ClientHandle clientHd, const wchar* nickname, const wchar* msg, i32 msgLen);
 	void SendMoney(ClientHandle clientHd, i64 gold, AssetChangeReason reason);

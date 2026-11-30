@@ -106,29 +106,35 @@ void InstancePool::Lane::Update()
 		clientDisconnectQueue.clear();
 	}
 
+	eastl::fixed_vector<ClientHandle,128> notPushedYet;
 	foreach_const(tr, disconnectedList) {
-		auto client = clientMap.at(*tr);
+		auto found = clientMap.find(*tr);
+		if(found == clientMap.end()) {
+			notPushedYet.push_back(*tr);
+			continue;
+		}
+		auto client = found->second;
 
-		switch(client->instanceType) {
-			case InstanceType::HUB: {
-				HubInstance& instance = *instanceHubMap.at(client->instanceUID);
-				instance.OnClientsDisconnected(&client->clientHd, 1); // TODO: group client handles by instance
-			} break;
-
-			case InstanceType::ROOM: {
-				// TODO: we can probably transfer out of a room when a match is canceled (someone leaves)
-				ASSERT_MSG(0, "can't transfer out from room");
-			} break;
-
-			default: {
-				ASSERT_MSG(0, "case not handled");
-			}
+		if(client->instanceType == InstanceType::HUB) {
+			HubInstance& instance = *instanceHubMap.at(client->instanceUID);
+			instance.OnClientsDisconnected(&client->clientHd, 1);
+		}
+		else if(client->instanceType == InstanceType::ROOM && instanceRoomMap.find(client->instanceUID) != instanceRoomMap.end()) {
+			LOG("[Lane_%d][client%x] client left a room that still runs, entry kept", laneIndex, *tr);
+			continue;
 		}
 
 		clientList.erase(client);
 		clientMap.erase(*tr);
 		clientHandleSet.erase(*tr);
 		LOG("[Lane_%d][client%x] client disconnected", laneIndex, *tr);
+	}
+
+	if(!notPushedYet.empty()) {
+		LOCK_MUTEX(mutexClientDisconnectQueue);
+		foreach_const(it, notPushedYet) {
+			clientDisconnectQueue.push_back(*it);
+		}
 	}
 
 	// transfer clients out of instances
@@ -139,7 +145,12 @@ void InstancePool::Lane::Update()
 	}
 
 	foreach_const(tr, transferOutList) {
-		auto client = clientMap.at(*tr);
+		auto found = clientMap.find(*tr);
+		if(found == clientMap.end()) {
+			LOG("[Lane_%d][client%x] client disconnected before its transfer out", laneIndex, *tr);
+			continue;
+		}
+		auto client = found->second;
 
 		switch(client->instanceType) {
 			case InstanceType::HUB: {
@@ -177,7 +188,12 @@ void InstancePool::Lane::Update()
 
 		foreach_const(u, cr->users) {
 			if(u->clientHd != ClientHandle::INVALID) {
-				Client& client = *clientMap.at(u->clientHd);
+				auto found = clientMap.find(u->clientHd);
+				if(found == clientMap.end()) {
+					LOG("[Lane_%d][client%x] client disconnected before its room was created", laneIndex, u->clientHd);
+					continue;
+				}
+				Client& client = *found->second;
 				client.instanceType = InstanceType::ROOM;
 				client.instanceUID = instUID;
 			}
@@ -504,8 +520,16 @@ bool Coordinator::Init(Server* server_)
 	if(!BuildProfileSeed(&profileSeed)) return false;
 	if(!BuildWalletSeed(&profileSeed)) return false;
 
+	if(Config().ServiceRuleMaxFriendCount < 1 || Config().ServiceRuleMaxBlockCount < 1 || Config().FriendRequestMaxPending < 1 || Config().ServiceRuleCommunityChangeStateIntervalMS < 0) {
+		LOG("ERROR: ServiceRuleMaxFriendCount, ServiceRuleMaxBlockCount and FriendRequestMaxPending must be at least 1, ServiceRuleCommunityChangeStateIntervalMS not negative");
+		return false;
+	}
+
+	accountDirectory.SetPath(Config().AccountsDatabasePath);
+
 	GameStoreOptions storeOptions;
 	storeOptions.seed = profileSeed;
+	storeOptions.directory = &accountDirectory;
 	if(!gameStore.Start(&gameStoreBackend, Config().GameDatabasePath, storeOptions)) {
 		LOG("ERROR: failed to open game database '%s'", Config().GameDatabasePath);
 		return false;
@@ -655,6 +679,7 @@ void Coordinator::Cleanup()
 	instancePool.Cleanup();
 	thread.WaitForEnd();
 	gameStore.Shutdown();
+	accountDirectory.Close();
 	accountDB.Close();
 }
 
@@ -742,6 +767,9 @@ void Coordinator::Update(f64 delta)
 		if(clientAccountUID[clientID] != AccountUID::INVALID) {
 			accChdMap.erase(clientAccountUID[clientID]);
 			RecordLogout(*cl, clientAccountUID[clientID], clientLogin[clientID]);
+		}
+		if(instancePool.IsClientInsideAnInstance(*cl)) {
+			instancePool.QueuePopPlayers(&*cl, 1);
 		}
 		clientAccountUID[clientID] = AccountUID::INVALID;
 		clientLoadingProfile[clientID] = false;

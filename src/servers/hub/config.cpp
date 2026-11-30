@@ -47,6 +47,10 @@ bool CConfigHub::ParseLine(const char* line)
 	if(ParseIdList(line, "ServicePriceInvenUnlockCCoin=", servicePriceInvenUnlockCCoin)) return true;
 	if(ParseIdList(line, "ServicePriceWarehouseUnlockCCoin=", servicePriceWarehouseUnlockCCoin)) return true;
 	if(EA::StdC::Sscanf(line, "FixedDataJukeboxCoinIndex=%d", &FixedDataJukeboxCoinIndex) == 1) return true;
+	if(EA::StdC::Sscanf(line, "ServiceRuleMaxFriendCount=%d", &ServiceRuleMaxFriendCount) == 1) return true;
+	if(EA::StdC::Sscanf(line, "ServiceRuleMaxBlockCount=%d", &ServiceRuleMaxBlockCount) == 1) return true;
+	if(EA::StdC::Sscanf(line, "ServiceRuleCommunityChangeStateIntervalMS=%d", &ServiceRuleCommunityChangeStateIntervalMS) == 1) return true;
+	if(EA::StdC::Sscanf(line, "FriendRequestMaxPending=%d", &FriendRequestMaxPending) == 1) return true;
 	if(ParseIdList(line, "RegionBanMaster=", regionBanMaster)) return true;
 	if(ParseIdList(line, "RegionNewMaster=", regionNewMaster)) return true;
 	if(ParseIdList(line, "EventBanMaster=", eventBanMaster)) return true;
@@ -134,6 +138,10 @@ bool CConfigHub::SaveConfigFile()
 	AppendIdList(out, "ServicePriceInvenUnlockCCoin", servicePriceInvenUnlockCCoin);
 	AppendIdList(out, "ServicePriceWarehouseUnlockCCoin", servicePriceWarehouseUnlockCCoin);
 	out.append_sprintf("FixedDataJukeboxCoinIndex=%d\n", FixedDataJukeboxCoinIndex);
+	out.append_sprintf("ServiceRuleMaxFriendCount=%d\n", ServiceRuleMaxFriendCount);
+	out.append_sprintf("ServiceRuleMaxBlockCount=%d\n", ServiceRuleMaxBlockCount);
+	out.append_sprintf("ServiceRuleCommunityChangeStateIntervalMS=%d\n", ServiceRuleCommunityChangeStateIntervalMS);
+	out.append_sprintf("FriendRequestMaxPending=%d\n", FriendRequestMaxPending);
 	AppendIdList(out, "RegionBanMaster", regionBanMaster);
 	AppendIdList(out, "RegionNewMaster", regionNewMaster);
 	AppendIdList(out, "EventBanMaster", eventBanMaster);
@@ -180,6 +188,10 @@ void CConfigHub::Print() const
 	LogIdList("ServicePriceInvenUnlockCCoin", servicePriceInvenUnlockCCoin);
 	LogIdList("ServicePriceWarehouseUnlockCCoin", servicePriceWarehouseUnlockCCoin);
 	LOG("	FixedDataJukeboxCoinIndex=%d", FixedDataJukeboxCoinIndex);
+	LOG("	ServiceRuleMaxFriendCount=%d", ServiceRuleMaxFriendCount);
+	LOG("	ServiceRuleMaxBlockCount=%d", ServiceRuleMaxBlockCount);
+	LOG("	ServiceRuleCommunityChangeStateIntervalMS=%d", ServiceRuleCommunityChangeStateIntervalMS);
+	LOG("	FriendRequestMaxPending=%d", FriendRequestMaxPending);
 	LogIdList("RegionBanMaster", regionBanMaster);
 	LogIdList("RegionNewMaster", regionNewMaster);
 	LogIdList("EventBanMaster", eventBanMaster);

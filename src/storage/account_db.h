@@ -1,5 +1,6 @@
 #pragma once
 #include "database.h"
+#include "account_directory.h"
 #include <common/inner_protocol.h>
 #include <common/utils.h>
 
@@ -40,8 +41,8 @@ struct AccountDB
 	enum {
 		MAX_LOGIN_NAME_LEN = 32,
 		MAX_PASSWORD_LEN = 128,
-		MIN_NICKNAME_LEN = 2,
-		MAX_NICKNAME_LEN = 16
+		MIN_NICKNAME_LEN = NICKNAME_MIN_LEN,
+		MAX_NICKNAME_LEN = NICKNAME_MAX_LEN
 	};
 
 	Database db;
@@ -55,10 +56,28 @@ struct AccountDB
 	bool FindSession(const wchar* loginName, i32 loginNameLen, LoginSession* out);
 	bool FindSessionByNickname(const wchar* nickname, i32 nicknameLen, LoginSession* out);
 	bool SetBanned(const wchar* loginName, i32 loginNameLen, bool banned);
+	DirectoryLookup FindAccountByNickname(const wchar* nickname, i32 nicknameLen, AccountUID* outUID, WideString* outNickname);
+	DirectoryLookup FindNickname(AccountUID accountUID, WideString* outNickname);
 
 	NicknameResult CheckNickname(const wchar* nickname, i32 nicknameLen);
 	NicknameResult SetNickname(AccountUID accountUID, const wchar* nickname, i32 nicknameLen);
 
 private:
 	NicknameResult SetNicknameLocked(AccountUID accountUID, const wchar* nickname, i32 nicknameLen);
+};
+
+struct AccountDBDirectory: AccountDirectory
+{
+	void SetPath(const char* path_);
+	void Close();
+
+	DirectoryLookup FindByNickname(const wchar* nickname, i32 nicknameLen, AccountUID* outUID, WideString* outNickname) override;
+	DirectoryLookup FindNickname(AccountUID accountUID, WideString* outNickname) override;
+
+private:
+	AccountDB accounts;
+	eastl::fixed_string<char,256,true> path;
+	bool open = false;
+
+	bool EnsureOpen();
 };

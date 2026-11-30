@@ -6,6 +6,8 @@
 #include <common/utils.h>
 #include <EASTL/fixed_list.h>
 #include <EASTL/fixed_hash_map.h>
+#include <EASTL/deque.h>
+#include <EASTL/functional.h>
 
 #include "world.h"
 #include "matchmaker_connector.h"
@@ -26,6 +28,8 @@ struct HubGame
 		const ClientHandle clientHd;
 		PartyUID partyUID = PartyUID::INVALID;
 		SortieUID sortieUID = SortieUID::INVALID;
+		u8 friendState = FRIEND_STATE_ONLINE;
+		i64 friendStateAt = 0;
 
 		Player(): clientHd(ClientHandle::INVALID) {}
 
@@ -73,6 +77,21 @@ struct HubGame
 
 	eastl::fixed_vector<SpawnPoint,128> mapSpawnPoints;
 
+	struct SocialEvent
+	{
+		u64 seq;
+		AccountUID accountUID;
+		i64 at;
+		eastl::function<void(Account&)> apply;
+	};
+
+	typedef eastl::function<void(Account&)> SocialApply;
+	typedef eastl::function<void(Account&, ClientHandle)> SocialNotify;
+
+	SocialLimits socialLimits;
+	i64 friendStateIntervalSec = 10;
+	eastl::deque<SocialEvent> socialEvents;
+
 	Time localTime;
 	MatchmakerConnector* matchmaker;
 
@@ -108,6 +127,13 @@ struct HubGame
 	void OnPlayerWarehouseExpand(ClientHandle clientHd);
 	void OnPlayerItemChange(ClientHandle clientHd, ItemUID uid, u32 dstSlot);
 	void OnPlayerItemMerge(ClientHandle clientHd, ItemUID srcUID, ItemUID dstUID, u32 remainder);
+	void OnPlayerFriendRequest(ClientHandle clientHd, const wchar* nickname, i32 len);
+	void OnPlayerFriendRespond(ClientHandle clientHd, const wchar* nickname, i32 len, bool accept);
+	void OnPlayerFriendRemove(ClientHandle clientHd, const wchar* nickname, i32 len);
+	void OnPlayerFriendFlag(ClientHandle clientHd, const wchar* nickname, i32 len, FriendFlag flag, bool on);
+	void OnPlayerBlockAdd(ClientHandle clientHd, const wchar* nickname, i32 len);
+	void OnPlayerBlockRemove(ClientHandle clientHd, const wchar* nickname, i32 len);
+	void OnPlayerFriendStateChange(ClientHandle clientHd, u32 state);
 	void OnPlayerSyncActionState(ClientHandle clientHd, ActorUID actorUID, ActionStateID state, i32 param1, i32 param2, f32 rotate, f32 upperRotate);
 	void OnPlayerJukeboxQueueSong(ClientHandle clientHd, SongID songID);
 	void OnPlayerReadyToLoad(ClientHandle clientHd);
@@ -125,4 +151,21 @@ struct HubGame
 	void SendDbgMsg(ClientHandle clientHd, const wchar* msg);
 
 	void SpawnNPC(CreatureIndex docID, i32 localID, const vec3& pos, const vec3& dir);
+
+	Account* FindOnlineAccount(AccountUID accountUID, ClientHandle* outClientHd);
+	Player* FindPlayer(ClientHandle clientHd);
+	u8 PresenceOf(AccountUID accountUID);
+	FriendWire MakeFriendWire(const ProfileFriend& entry);
+	void BuildSocialWire(const PlayerProfile& profile, SocialWire* out);
+	void ApplySocial(u64 seq, AccountUID accountUID, SocialApply apply, SocialNotify notify);
+	void ReplaySocialEvents(Account& account);
+	void PruneSocialEvents(i64 now);
+	void FriendsOnConnect(ClientHandle clientHd, Account& account);
+	void FriendsOnDisconnect(Account& account);
+	void BroadcastFriendState(const Account& account, u8 state, i64 at);
+	void BroadcastStatusMessage(const Account& account);
 };
+
+SocialPeer PeerOf(const Account& account);
+u32 LeaderCreatureIndex(ClassType classType);
+i64 FriendWireTime(i64 unixTime);

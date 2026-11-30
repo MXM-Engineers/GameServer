@@ -611,11 +611,11 @@ class ClientSerializer:
         print('    field2=%d' % p.read_u32())
         print('}')
     def serialize_60116(netid, p: common.PacketReader):
-        print('Cl_60116 {')
-        print('    field1=%s' % p.read_wstr())
+        print('CQ_FriendRequest {')
+        print('    nickname=%s' % p.read_wstr())
         print('}')
     def serialize_60119(netid, p: common.PacketReader):
-        print('Cl_60119 {')
+        print('CQ_FriendRequestLeaderInfo {')
         print('    field1=%s' % p.read_wstr())
         print('}')
     def serialize_60120(netid, p: common.PacketReader):
@@ -651,7 +651,7 @@ class ClientSerializer:
         print('    field1=%s' % p.read_wstr())
         print('}')
     def serialize_60128(netid, p: common.PacketReader):
-        print('CN_UNKNOWN_60128 {')
+        print('CQ_CommunityBlockRemove {')
         print('    field1=%s' % p.read_wstr())
         print('}')
     def serialize_60129(netid, p: common.PacketReader):
@@ -1689,13 +1689,13 @@ class ClientSerializer:
         print('}')
     def serialize_60117(netid, p: common.PacketReader):
         print('CQ_FriendRequestRespond {')
-        print('    playerName=%s' % p.read_wstr())
-        print('    accepted=%d' % p.read_u8())
+        print('    nickname=%s' % p.read_wstr())
+        print('    accept=%d' % p.read_u8())
         print('}')
 
     def serialize_60118(netid, p: common.PacketReader):
-        print('Cl_60118 {')
-        print('    field1=%d' % p.read_u32())
+        print('CQ_FriendStateChange {')
+        print('    state=%d' % p.read_u32())
         print('}')
     def serialize_60131(netid, p: common.PacketReader):
         print('Cl_60131 {')

@@ -230,6 +230,56 @@ static void TestSessionReadOnly()
 	remove("test_sessions.db-shm");
 }
 
+static void TestOfflineNicknameLookup()
+{
+	const char* path = "test_directory.db";
+	remove(path);
+	remove("test_directory.db-wal");
+	remove("test_directory.db-shm");
+
+	AccountDBDirectory directory;
+	directory.SetPath(path);
+	AccountUID uid = AccountUID::INVALID;
+	WideString nickname;
+	CHECK(directory.FindByNickname(L"Delta", 5, &uid, &nickname) == DirectoryLookup::FAILED);
+
+	{
+		AccountDB writer;
+		CHECK(writer.Open(path));
+		LoginRules strict;
+		LoginSession session;
+		LoginSession other;
+		CHECK(Login(writer, L"one", L"pw", strict, &session) == LoginOutcome::SUCCESS);
+		CHECK(Login(writer, L"two", L"pw", strict, &other) == LoginOutcome::SUCCESS);
+		CHECK(writer.SetNickname(session.accountUID, L"Delta", 5) == NicknameResult::OK);
+		CHECK(writer.db.Exec("DELETE FROM login_sessions"));
+
+		LoginSession seen;
+		CHECK(!writer.FindSessionByNickname(L"Delta", 5, &seen));
+		CHECK(writer.FindAccountByNickname(L"delta", 5, &uid, &nickname) == DirectoryLookup::FOUND);
+		CHECK(uid == session.accountUID && nickname == L"Delta");
+		CHECK(writer.FindAccountByNickname(L"nobody", 6, &uid, &nickname) == DirectoryLookup::NOT_FOUND);
+		CHECK(uid == AccountUID::INVALID && nickname.empty());
+		CHECK(writer.FindAccountByNickname(L"x", 1, &uid, &nickname) == DirectoryLookup::NOT_FOUND);
+		CHECK(writer.FindNickname(session.accountUID, &nickname) == DirectoryLookup::FOUND && nickname == L"Delta");
+		CHECK(writer.FindNickname(other.accountUID, &nickname) == DirectoryLookup::NOT_FOUND);
+		CHECK(writer.FindNickname(AccountUID(999), &nickname) == DirectoryLookup::NOT_FOUND);
+
+		CHECK(directory.FindByNickname(L"DELTA", 5, &uid, &nickname) == DirectoryLookup::FOUND);
+		CHECK(uid == session.accountUID && nickname == L"Delta");
+		CHECK(directory.FindNickname(session.accountUID, &nickname) == DirectoryLookup::FOUND && nickname == L"Delta");
+		CHECK(writer.SetNickname(other.accountUID, L"Ark", 3) == NicknameResult::OK);
+		CHECK(directory.FindByNickname(L"ark", 3, &uid, &nickname) == DirectoryLookup::FOUND && uid == other.accountUID);
+
+		directory.Close();
+		writer.Close();
+	}
+
+	remove(path);
+	remove("test_directory.db-wal");
+	remove("test_directory.db-shm");
+}
+
 int main(int argc, char** argv)
 {
 	PlatformInit();
@@ -241,6 +291,7 @@ int main(int argc, char** argv)
 	TestNicknames();
 	TestGamePlayers();
 	TestSessionReadOnly();
+	TestOfflineNicknameLookup();
 
 	if(failures > 0) {
 		LOG("test_accounts: %d check(s) failed", failures);

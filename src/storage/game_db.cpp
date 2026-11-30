@@ -87,7 +87,31 @@ static const char* const g_GameMigrations[] = {
 	"	value BIGINT NOT NULL"
 	");",
 
-	"ALTER TABLE players ADD COLUMN staff_type INTEGER NOT NULL DEFAULT 0 CHECK(staff_type BETWEEN 0 AND 2);"
+	"ALTER TABLE players ADD COLUMN staff_type INTEGER NOT NULL DEFAULT 0 CHECK(staff_type BETWEEN 0 AND 2);",
+
+	"CREATE TABLE friendships("
+	"	owner_uid INTEGER NOT NULL,"
+	"	friend_uid INTEGER NOT NULL,"
+	"	is_favorite INTEGER NOT NULL DEFAULT 0,"
+	"	is_comrade INTEGER NOT NULL DEFAULT 0,"
+	"	added_at BIGINT NOT NULL,"
+	"	PRIMARY KEY(owner_uid, friend_uid)"
+	");"
+	"CREATE INDEX friendships_friend ON friendships(friend_uid);"
+	"CREATE TABLE friend_requests("
+	"	from_uid INTEGER NOT NULL,"
+	"	to_uid INTEGER NOT NULL,"
+	"	created_at BIGINT NOT NULL,"
+	"	PRIMARY KEY(from_uid, to_uid)"
+	");"
+	"CREATE INDEX friend_requests_to ON friend_requests(to_uid);"
+	"CREATE TABLE blocks("
+	"	owner_uid INTEGER NOT NULL,"
+	"	blocked_uid INTEGER NOT NULL,"
+	"	created_at BIGINT NOT NULL,"
+	"	PRIMARY KEY(owner_uid, blocked_uid)"
+	");"
+	"CREATE INDEX blocks_blocked ON blocks(blocked_uid);"
 };
 
 bool SqliteGameStore::Open(const char* path)
@@ -201,7 +225,8 @@ bool SqliteGameStore::LoadProfile(AccountUID accountUID, i64 now, const ProfileS
 	if(!LoadMasters(accountUID, out)) return false;
 	if(!LoadSettings(accountUID, out)) return false;
 	if(!SeedWallet(accountUID, now, seed, out)) return false;
-	return LoadWallet(accountUID, out);
+	if(!LoadWallet(accountUID, out)) return false;
+	return LoadSocial(accountUID, out);
 }
 
 bool SqliteGameStore::SeedMasters(AccountUID accountUID, i64 now, const ProfileSeed& seed)

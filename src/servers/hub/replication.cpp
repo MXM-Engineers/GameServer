@@ -380,6 +380,142 @@ void HubReplication::SendCommunityStatusMessage(ClientHandle clientHd, const wch
 	SendPacket(clientHd, packet);
 }
 
+template<typename Packet>
+static void WriteResultAndName(PacketWriter<Packet>& packet, ErrorType result, const wchar* nickname, i32 len)
+{
+	packet.template Write<u32>((u32)result);
+	packet.WriteStringObj(nickname, len);
+}
+
+void HubReplication::SendFriendRequestResult(ClientHandle clientHd, ErrorType result, const wchar* nickname, i32 len)
+{
+	PacketWriter<Sv::SA_FriendRequest> packet;
+	WriteResultAndName(packet, result, nickname, len);
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendFriendRequested(ClientHandle clientHd, const RequestWire& request)
+{
+	PacketWriter<Sv::SN_FriendRequested> packet;
+	packet.WriteStringObj(request.nickname.data(), (i32)request.nickname.size());
+	packet.Write<u32>(request.leaderCreatureIndex);
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendFriendRespondResult(ClientHandle clientHd, ErrorType result, const wchar* nickname, i32 len, bool accept)
+{
+	PacketWriter<Sv::SA_FriendRespond> packet;
+	WriteResultAndName(packet, result, nickname, len);
+	packet.Write<u8>(accept ? 1 : 0);
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendFriendResponded(ClientHandle clientHd, const WideString& nickname, bool accept)
+{
+	PacketWriter<Sv::SN_FriendResponded> packet;
+	packet.WriteStringObj(nickname.data(), (i32)nickname.size());
+	packet.Write<u8>(accept ? 1 : 0);
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendFriendAdded(ClientHandle clientHd, const FriendWire& entry)
+{
+	PacketWriter<Sv::SN_FriendAdded> packet;
+	packet.WriteStringObj(entry.nickname.data(), (i32)entry.nickname.size());
+	packet.Write<u32>(entry.leaderCreatureIndex);
+	packet.Write<u8>(entry.state);
+	packet.Write<u16>(1);
+	packet.Write<u8>(entry.isFavorite);
+	packet.Write<u8>(entry.isComrade);
+	packet.Write<u8>(0);
+	packet.Write<i64>(entry.lastLogoutDate);
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendFriendRemoveResult(ClientHandle clientHd, ErrorType result, const wchar* nickname, i32 len)
+{
+	PacketWriter<Sv::SA_FriendRemove> packet;
+	WriteResultAndName(packet, result, nickname, len);
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendFriendRemoved(ClientHandle clientHd, const WideString& nickname)
+{
+	PacketWriter<Sv::SN_FriendRemoved> packet;
+	packet.WriteStringObj(nickname.data(), (i32)nickname.size());
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendFriendFlagResult(ClientHandle clientHd, FriendFlag flag, bool on, ErrorType result, const wchar* nickname, i32 len)
+{
+	switch(flag) {
+		case FriendFlag::FAVORITE: {
+			if(on) {
+				PacketWriter<Sv::SA_FriendSetFavorite> packet;
+				WriteResultAndName(packet, result, nickname, len);
+				SendPacket(clientHd, packet);
+			}
+			else {
+				PacketWriter<Sv::SA_FriendUnsetFavorite> packet;
+				WriteResultAndName(packet, result, nickname, len);
+				SendPacket(clientHd, packet);
+			}
+		} break;
+
+		case FriendFlag::COMRADE: {
+			if(on) {
+				PacketWriter<Sv::SA_FriendSetComrade> packet;
+				WriteResultAndName(packet, result, nickname, len);
+				SendPacket(clientHd, packet);
+			}
+			else {
+				PacketWriter<Sv::SA_FriendUnsetComrade> packet;
+				WriteResultAndName(packet, result, nickname, len);
+				SendPacket(clientHd, packet);
+			}
+		} break;
+	}
+}
+
+void HubReplication::SendBlockAddResult(ClientHandle clientHd, ErrorType result, const wchar* nickname, i32 len)
+{
+	PacketWriter<Sv::SA_CommunityBlockAdd> packet;
+	WriteResultAndName(packet, result, nickname, len);
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendBlockRemoveResult(ClientHandle clientHd, ErrorType result, const wchar* nickname, i32 len)
+{
+	PacketWriter<Sv::SA_CommunityBlockRemove> packet;
+	WriteResultAndName(packet, result, nickname, len);
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendFriendStateChangeResult(ClientHandle clientHd, ErrorType result)
+{
+	Sv::SA_FriendStateChange packet;
+	packet.retval = (u32)result;
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendFriendStateChanged(ClientHandle clientHd, const WideString& nickname, u8 state, i64 stateUpdatedTime)
+{
+	PacketWriter<Sv::SN_FriendStateChanged> packet;
+	packet.WriteStringObj(nickname.data(), (i32)nickname.size());
+	packet.Write<u8>(state);
+	packet.Write<u8>(0);
+	packet.Write<i64>(stateUpdatedTime);
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendCommunityStatusMessage(ClientHandle clientHd, const WideString& nickname, const WideString& msg)
+{
+	PacketWriter<Sv::SN_CommunityStatusMessage> packet;
+	packet.WriteStringObj(nickname.data(), (i32)nickname.size());
+	packet.WriteStringObj(msg.data(), (i32)msg.size());
+	SendPacket(clientHd, packet);
+}
+
 enum {
 	ITEM_PACKET_CAPACITY = 8000
 };
@@ -696,7 +832,7 @@ void HubReplication::SendSellShopItemResult(ClientHandle clientHd, ErrorType res
 	SendPacket(clientHd, packet);
 }
 
-void HubReplication::SendAccountDataLobby(ClientHandle clientHd, const Account& account)
+void HubReplication::SendAccountDataLobby(ClientHandle clientHd, const Account& account, const SocialWire& social)
 {
 	// SN_RegionServicePolicy
 	{
@@ -984,9 +1120,19 @@ void HubReplication::SendAccountDataLobby(ClientHandle clientHd, const Account& 
 
 	// SN_FriendList
 	{
-		PacketWriter<Sv::SN_FriendList> packet;
+		PacketWriter<Sv::SN_FriendList,8192> packet;
 
-		packet.Write<u16>(0); // friendList_count
+		packet.Write<u16>((u16)social.friends.size());
+		foreach_const(it, social.friends) {
+			packet.WriteStringObj(it->nickname.data(), (i32)it->nickname.size());
+			packet.Write<u32>(it->leaderCreatureIndex);
+			packet.Write<u8>(it->state);
+			packet.Write<u16>(1);
+			packet.Write<u8>(it->isFavorite);
+			packet.Write<u8>(it->isComrade);
+			packet.Write<u8>(0);
+			packet.Write<i64>(it->lastLogoutDate);
+		}
 
 		SendPacket(clientHd, packet);
 	}
@@ -1018,18 +1164,25 @@ void HubReplication::SendAccountDataLobby(ClientHandle clientHd, const Account& 
 
 	// SN_FriendRequestList
 	{
-		PacketWriter<Sv::SN_FriendRequestList> packet;
+		PacketWriter<Sv::SN_FriendRequestList,8192> packet;
 
-		packet.Write<u16>(0); // friendRequestList_count
+		packet.Write<u16>((u16)social.requests.size());
+		foreach_const(it, social.requests) {
+			packet.WriteStringObj(it->nickname.data(), (i32)it->nickname.size());
+			packet.Write<u32>(it->leaderCreatureIndex);
+		}
 
 		SendPacket(clientHd, packet);
 	}
 
 	// SN_BlockList
 	{
-		PacketWriter<Sv::SN_BlockList> packet;
+		PacketWriter<Sv::SN_BlockList,8192> packet;
 
-		packet.Write<u16>(0); // blocks_count
+		packet.Write<u16>((u16)social.blocks.size());
+		foreach_const(it, social.blocks) {
+			packet.WriteStringObj(it->data(), (i32)it->size());
+		}
 
 		SendPacket(clientHd, packet);
 	}

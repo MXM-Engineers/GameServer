@@ -45,11 +45,7 @@ static bool IsLoginNameValid(const wchar* loginName, i32 loginNameLen)
 
 static bool IsNicknameValid(const wchar* nickname, i32 nicknameLen)
 {
-	if(nicknameLen < AccountDB::MIN_NICKNAME_LEN || nicknameLen > AccountDB::MAX_NICKNAME_LEN) return false;
-	for(i32 i = 0; i < nicknameLen; i++) {
-		if(nickname[i] <= 0x20 || nickname[i] == 0x7F || nickname[i] == L'@') return false;
-	}
-	return true;
+	return IsNicknameWellFormed(nickname, nicknameLen);
 }
 
 static void ReadNickname(Statement& st, i32 column, WideString* out)
@@ -224,6 +220,74 @@ bool AccountDB::FindSessionByNickname(const wchar* nickname, i32 nicknameLen, Lo
 	Statement find(db, "SELECT a.account_uid, s.instant_key, a.nickname FROM accounts a JOIN login_sessions s ON s.account_uid=a.account_uid WHERE a.nickname=?1");
 	find.BindWide(1, nickname, nicknameLen);
 	return ReadSession(find, out);
+}
+
+DirectoryLookup AccountDB::FindAccountByNickname(const wchar* nickname, i32 nicknameLen, AccountUID* outUID, WideString* outNickname)
+{
+	*outUID = AccountUID::INVALID;
+	outNickname->clear();
+	if(!IsNicknameValid(nickname, nicknameLen)) return DirectoryLookup::NOT_FOUND;
+
+	LOCK_MUTEX(mutex);
+
+	Statement find(db, "SELECT account_uid, nickname FROM accounts WHERE nickname=?1");
+	find.BindWide(1, nickname, nicknameLen);
+	const StepResult r = find.Step();
+	if(r == StepResult::FAILED) return DirectoryLookup::FAILED;
+	if(r == StepResult::DONE) return DirectoryLookup::NOT_FOUND;
+	*outUID = (AccountUID)find.ColumnInt(0);
+	ReadNickname(find, 1, outNickname);
+	return DirectoryLookup::FOUND;
+}
+
+DirectoryLookup AccountDB::FindNickname(AccountUID accountUID, WideString* outNickname)
+{
+	outNickname->clear();
+
+	LOCK_MUTEX(mutex);
+
+	Statement find(db, "SELECT nickname FROM accounts WHERE account_uid=?1");
+	find.BindInt(1, (u32)accountUID);
+	const StepResult r = find.Step();
+	if(r == StepResult::FAILED) return DirectoryLookup::FAILED;
+	if(r == StepResult::DONE || find.ColumnIsNull(0)) return DirectoryLookup::NOT_FOUND;
+	ReadNickname(find, 0, outNickname);
+	return DirectoryLookup::FOUND;
+}
+
+void AccountDBDirectory::SetPath(const char* path_)
+{
+	ASSERT(!open);
+	path = path_;
+}
+
+bool AccountDBDirectory::EnsureOpen()
+{
+	if(open) return true;
+	open = accounts.OpenReadOnly(path.c_str());
+	if(!open) LOG("ERROR(AccountDirectory): cannot open '%s' read-only", path.c_str());
+	return open;
+}
+
+void AccountDBDirectory::Close()
+{
+	if(open) accounts.Close();
+	open = false;
+}
+
+DirectoryLookup AccountDBDirectory::FindByNickname(const wchar* nickname, i32 nicknameLen, AccountUID* outUID, WideString* outNickname)
+{
+	*outUID = AccountUID::INVALID;
+	outNickname->clear();
+	if(!EnsureOpen()) return DirectoryLookup::FAILED;
+	return accounts.FindAccountByNickname(nickname, nicknameLen, outUID, outNickname);
+}
+
+DirectoryLookup AccountDBDirectory::FindNickname(AccountUID accountUID, WideString* outNickname)
+{
+	outNickname->clear();
+	if(!EnsureOpen()) return DirectoryLookup::FAILED;
+	return accounts.FindNickname(accountUID, outNickname);
 }
 
 bool AccountDB::SetBanned(const wchar* loginName, i32 loginNameLen, bool banned)

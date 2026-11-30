@@ -30,6 +30,15 @@ struct SqliteGameStore: GameStoreBackend
 	bool GrowItem(AccountUID accountUID, ItemUID uid, i32 count, const LedgerNote& note) override;
 	bool SetInventoryLines(AccountUID accountUID, i32 container, i32 lines) override;
 
+	bool ReadPeer(AccountUID accountUID, SocialPeer* out) override;
+	bool AddFriendRequest(AccountUID from, AccountUID to, i64 at, const SocialLimits& limits, ErrorType* out) override;
+	bool RespondFriendRequest(AccountUID accountUID, AccountUID requester, bool accept, i64 at, const SocialLimits& limits, ErrorType* out) override;
+	bool RemoveFriend(AccountUID accountUID, AccountUID friendUID, ErrorType* out) override;
+	bool SetFriendFlag(AccountUID accountUID, AccountUID friendUID, FriendFlag flag, bool on, ErrorType* out) override;
+	bool AddBlock(AccountUID accountUID, AccountUID blockedUID, i64 at, const SocialLimits& limits, ErrorType* out) override;
+	bool RemoveBlock(AccountUID accountUID, AccountUID blockedUID, ErrorType* out) override;
+	bool IsBlocked(AccountUID owner, AccountUID other, bool* out) override;
+
 private:
 	bool SeedMasters(AccountUID accountUID, i64 now, const ProfileSeed& seed);
 	bool LoadMasters(AccountUID accountUID, PlayerProfile* out);
@@ -42,4 +51,8 @@ private:
 	bool StoredSlotFree(AccountUID accountUID, InvenType invenType, i32 slot, ItemUID except);
 	bool StoredSlotUsable(AccountUID accountUID, InvenType invenType, i32 slot);
 	bool ReadLastItemSeq(u32* out);
+	bool LoadSocial(AccountUID accountUID, PlayerProfile* out);
+	bool LoadContacts(const char* sql, AccountUID accountUID, eastl::vector<ProfileContact>* out);
+	bool PairExists(const char* sql, AccountUID a, AccountUID b, bool* out);
+	bool CountFor(const char* sql, AccountUID accountUID, i64* out);
 };

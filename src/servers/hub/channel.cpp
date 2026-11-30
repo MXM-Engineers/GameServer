@@ -58,6 +58,16 @@ void HubPacketHandler::OnNewPacket(ClientHandle clientHd, const NetHeader& heade
 		HANDLE_CASE(CN_CommunityChat);
 		HANDLE_CASE(CQ_SaveSettings);
 		HANDLE_CASE(CQ_CommunityStatusMessage);
+		HANDLE_CASE(CQ_FriendRequest);
+		HANDLE_CASE(CQ_FriendRequestRespond);
+		HANDLE_CASE(CQ_FriendStateChange);
+		HANDLE_CASE(CQ_FriendSetComrade);
+		HANDLE_CASE(CQ_FriendUnsetComrade);
+		HANDLE_CASE(CQ_FriendSetFavorite);
+		HANDLE_CASE(CQ_FriendUnsetFavorite);
+		HANDLE_CASE(CQ_FriendRemove);
+		HANDLE_CASE(CQ_CommunityBlockAdd);
+		HANDLE_CASE(CQ_CommunityBlockRemove);
 		HANDLE_CASE(CQ_ItemDelete);
 		HANDLE_CASE(CQ_WarehouseItemDelete);
 		HANDLE_CASE(CQ_WarehouseItemChange);
@@ -674,6 +684,145 @@ void HubPacketHandler::HandlePacket_CQ_CommunityStatusMessage(ClientHandle clien
 	const wchar* msg = (const wchar*)buff.ReadRaw(len * sizeof(wchar));
 
 	game->OnPlayerCommunityStatusMessage(clientHd, msg, len);
+}
+
+void HubPacketHandler::HandlePacket_CQ_FriendRequest(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CQ_FriendRequest>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CQ_FriendRequest (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_FriendRequest>(packetData, packetSize));
+
+	ConstBuffer buff(packetData, packetSize);
+	const u16 len = buff.Read<u16>();
+	const wchar* nickname = (const wchar*)buff.ReadRaw(len * sizeof(wchar));
+	game->OnPlayerFriendRequest(clientHd, nickname, len);
+}
+
+void HubPacketHandler::HandlePacket_CQ_FriendRequestRespond(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CQ_FriendRequestRespond>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CQ_FriendRequestRespond (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_FriendRequestRespond>(packetData, packetSize));
+
+	ConstBuffer buff(packetData, packetSize);
+	const u16 len = buff.Read<u16>();
+	const wchar* nickname = (const wchar*)buff.ReadRaw(len * sizeof(wchar));
+	const u8 accept = buff.Read<u8>();
+	game->OnPlayerFriendRespond(clientHd, nickname, len, accept != 0);
+}
+
+void HubPacketHandler::HandlePacket_CQ_FriendStateChange(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CQ_FriendStateChange>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CQ_FriendStateChange (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_FriendStateChange>(packetData, packetSize));
+
+	const Cl::CQ_FriendStateChange& packet = SafeCast<Cl::CQ_FriendStateChange>(packetData, packetSize);
+	game->OnPlayerFriendStateChange(clientHd, packet.state);
+}
+
+void HubPacketHandler::HandlePacket_CQ_FriendSetComrade(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CQ_FriendSetComrade>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CQ_FriendSetComrade (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_FriendSetComrade>(packetData, packetSize));
+
+	ConstBuffer buff(packetData, packetSize);
+	const u16 len = buff.Read<u16>();
+	const wchar* nickname = (const wchar*)buff.ReadRaw(len * sizeof(wchar));
+	game->OnPlayerFriendFlag(clientHd, nickname, len, FriendFlag::COMRADE, true);
+}
+
+void HubPacketHandler::HandlePacket_CQ_FriendUnsetComrade(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CQ_FriendUnsetComrade>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CQ_FriendUnsetComrade (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_FriendUnsetComrade>(packetData, packetSize));
+
+	ConstBuffer buff(packetData, packetSize);
+	const u16 len = buff.Read<u16>();
+	const wchar* nickname = (const wchar*)buff.ReadRaw(len * sizeof(wchar));
+	game->OnPlayerFriendFlag(clientHd, nickname, len, FriendFlag::COMRADE, false);
+}
+
+void HubPacketHandler::HandlePacket_CQ_FriendSetFavorite(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CQ_FriendSetFavorite>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CQ_FriendSetFavorite (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_FriendSetFavorite>(packetData, packetSize));
+
+	ConstBuffer buff(packetData, packetSize);
+	const u16 len = buff.Read<u16>();
+	const wchar* nickname = (const wchar*)buff.ReadRaw(len * sizeof(wchar));
+	game->OnPlayerFriendFlag(clientHd, nickname, len, FriendFlag::FAVORITE, true);
+}
+
+void HubPacketHandler::HandlePacket_CQ_FriendUnsetFavorite(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CQ_FriendUnsetFavorite>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CQ_FriendUnsetFavorite (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_FriendUnsetFavorite>(packetData, packetSize));
+
+	ConstBuffer buff(packetData, packetSize);
+	const u16 len = buff.Read<u16>();
+	const wchar* nickname = (const wchar*)buff.ReadRaw(len * sizeof(wchar));
+	game->OnPlayerFriendFlag(clientHd, nickname, len, FriendFlag::FAVORITE, false);
+}
+
+void HubPacketHandler::HandlePacket_CQ_FriendRemove(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CQ_FriendRemove>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CQ_FriendRemove (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_FriendRemove>(packetData, packetSize));
+
+	ConstBuffer buff(packetData, packetSize);
+	const u16 len = buff.Read<u16>();
+	const wchar* nickname = (const wchar*)buff.ReadRaw(len * sizeof(wchar));
+	game->OnPlayerFriendRemove(clientHd, nickname, len);
+}
+
+void HubPacketHandler::HandlePacket_CQ_CommunityBlockAdd(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CQ_CommunityBlockAdd>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CQ_CommunityBlockAdd (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_CommunityBlockAdd>(packetData, packetSize));
+
+	ConstBuffer buff(packetData, packetSize);
+	const u16 len = buff.Read<u16>();
+	const wchar* nickname = (const wchar*)buff.ReadRaw(len * sizeof(wchar));
+	game->OnPlayerBlockAdd(clientHd, nickname, len);
+}
+
+void HubPacketHandler::HandlePacket_CQ_CommunityBlockRemove(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CQ_CommunityBlockRemove>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CQ_CommunityBlockRemove (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_CommunityBlockRemove>(packetData, packetSize));
+
+	ConstBuffer buff(packetData, packetSize);
+	const u16 len = buff.Read<u16>();
+	const wchar* nickname = (const wchar*)buff.ReadRaw(len * sizeof(wchar));
+	game->OnPlayerBlockRemove(clientHd, nickname, len);
 }
 
 void HubPacketHandler::HandlePacket_CQ_RTT_Time(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)

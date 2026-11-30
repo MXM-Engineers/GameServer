@@ -3,6 +3,7 @@
 #include <common/inner_protocol.h>
 #include <common/protocol.h>
 #include <common/utils.h>
+#include "account_directory.h"
 #include <eathread/eathread_thread.h>
 #include <eathread/eathread_semaphore.h>
 #include <eathread/eathread_atomic.h>
@@ -149,9 +150,55 @@ i32 ContainerSlotsPerLine(i32 container);
 i32 ContainerMaxLines(i32 container);
 i32 ContainerSlot(i32 container, i32 index, InvenType* outInvenType);
 
+enum {
+	FRIEND_STATE_OFFLINE = 1,
+	FRIEND_STATE_AFK = 2,
+	FRIEND_STATE_BUSY = 3,
+	FRIEND_STATE_ONLINE = 100
+};
+
+struct SocialLimits
+{
+	i32 maxFriends = 99;
+	i32 maxBlocks = 99;
+	i32 maxPendingRequests = 99;
+};
+
+enum class FriendFlag: u8
+{
+	FAVORITE = 0,
+	COMRADE
+};
+
+struct SocialPeer
+{
+	ClassType leaderClass = ClassType::NONE;
+	i64 lastLogoutAt = 0;
+	WideString statusMessage;
+};
+
+struct ProfileFriend
+{
+	AccountUID accountUID = AccountUID::INVALID;
+	WideString nickname;
+	bool favorite = false;
+	bool comrade = false;
+	i64 addedAt = 0;
+	SocialPeer peer;
+};
+
+struct ProfileContact
+{
+	AccountUID accountUID = AccountUID::INVALID;
+	WideString nickname;
+	i64 at = 0;
+	SocialPeer peer;
+};
+
 struct PlayerProfile
 {
 	AccountUID accountUID = AccountUID::INVALID;
+	u64 storeSeq = 0;
 	i64 createdAt = 0;
 	i64 lastLoginAt = 0;
 	bool firstEntry = false;
@@ -169,6 +216,10 @@ struct PlayerProfile
 	i64 ccoin = 0;
 	eastl::array<i32,INVENTORY_CONTAINERS> lines = {{ 4, 4, 4, 1 }};
 	eastl::vector<ProfileItem> items;
+	eastl::vector<ProfileFriend> friends;
+	eastl::vector<ProfileContact> requestsIn;
+	eastl::vector<ProfileContact> requestsOut;
+	eastl::vector<ProfileContact> blocks;
 
 	ProfileMaster* FindMaster(ClassType classType);
 	const ProfileMaster* FindMaster(ClassType classType) const;
@@ -200,6 +251,25 @@ struct PlayerProfile
 	void MoveItem(ItemUID uid, InvenType invenType, i32 slot);
 	void SwapItems(ItemUID uidA, ItemUID uidB);
 	void GrowItem(ItemUID uid, i32 count);
+
+	ProfileFriend* FindFriend(AccountUID accountUID);
+	const ProfileFriend* FindFriend(AccountUID accountUID) const;
+	const ProfileFriend* FindFriendByNickname(const wchar* nickname, i32 len) const;
+	const ProfileContact* FindRequestInByNickname(const wchar* nickname, i32 len) const;
+	const ProfileContact* FindBlockByNickname(const wchar* nickname, i32 len) const;
+	bool IsBlocking(AccountUID accountUID) const;
+	bool HasRequestIn(AccountUID accountUID) const;
+	bool HasRequestOut(AccountUID accountUID) const;
+
+	void AddFriend(const ProfileFriend& entry);
+	bool RemoveFriend(AccountUID accountUID);
+	void SetFriendFlag(AccountUID accountUID, FriendFlag flag, bool on);
+	void AddRequestIn(const ProfileContact& entry);
+	void AddRequestOut(const ProfileContact& entry);
+	bool RemoveRequestIn(AccountUID accountUID);
+	bool RemoveRequestOut(AccountUID accountUID);
+	void AddBlock(const ProfileContact& entry);
+	bool RemoveBlock(AccountUID accountUID);
 };
 
 struct ProfileSeed
@@ -261,12 +331,22 @@ struct GameStoreBackend
 	virtual bool GrowItem(AccountUID accountUID, ItemUID uid, i32 count, const LedgerNote& note) = 0;
 	virtual bool SetInventoryLines(AccountUID accountUID, i32 container, i32 lines) = 0;
 
+	virtual bool ReadPeer(AccountUID accountUID, SocialPeer* out) = 0;
+	virtual bool AddFriendRequest(AccountUID from, AccountUID to, i64 at, const SocialLimits& limits, ErrorType* out) = 0;
+	virtual bool RespondFriendRequest(AccountUID accountUID, AccountUID requester, bool accept, i64 at, const SocialLimits& limits, ErrorType* out) = 0;
+	virtual bool RemoveFriend(AccountUID accountUID, AccountUID friendUID, ErrorType* out) = 0;
+	virtual bool SetFriendFlag(AccountUID accountUID, AccountUID friendUID, FriendFlag flag, bool on, ErrorType* out) = 0;
+	virtual bool AddBlock(AccountUID accountUID, AccountUID blockedUID, i64 at, const SocialLimits& limits, ErrorType* out) = 0;
+	virtual bool RemoveBlock(AccountUID accountUID, AccountUID blockedUID, ErrorType* out) = 0;
+	virtual bool IsBlocked(AccountUID owner, AccountUID other, bool* out) = 0;
+
 	ItemUIDAllocator itemUIDs;
 };
 
 struct GameStoreOptions
 {
 	ProfileSeed seed;
+	AccountDirectory* directory = nullptr;
 	bool assertOnFailure = true;
 };
 
@@ -277,6 +357,8 @@ struct ProfileLoaded
 };
 
 typedef eastl::function<bool(GameStoreBackend&)> GameStoreWrite;
+typedef eastl::function<bool(GameStoreBackend&, AccountDirectory&)> GameStoreTask;
+typedef eastl::function<void(bool ok, u64 seq)> GameStoreTaskDone;
 
 struct GameStore
 {
@@ -292,6 +374,8 @@ struct GameStore
 	void QueueWrite(const char* name, GameStoreWrite write);
 	void QueueLoadProfile(u32 tag, AccountUID accountUID);
 	void TransferLoaded(LoadedList* out);
+	void QueueTask(const char* name, GameStoreTask task, GameStoreTaskDone done);
+	i32 RunFinishedTasks();
 
 	i32 FailedJobCount();
 	ItemUID AllocateItemUID();
@@ -301,16 +385,27 @@ private:
 	enum class JobKind: u8
 	{
 		WRITE = 0,
-		LOAD_PROFILE
+		LOAD_PROFILE,
+		TASK
 	};
 
 	struct Job
 	{
 		JobKind kind = JobKind::WRITE;
 		const char* name = "";
+		u64 seq = 0;
 		u32 tag = 0;
 		AccountUID accountUID = AccountUID::INVALID;
 		GameStoreWrite write;
+		GameStoreTask task;
+		GameStoreTaskDone done;
+	};
+
+	struct Finished
+	{
+		GameStoreTaskDone done;
+		bool ok;
+		u64 seq;
 	};
 
 	GameStoreBackend* backend = nullptr;
@@ -321,14 +416,18 @@ private:
 
 	Mutex mutexQueue;
 	eastl::deque<Job> queue;
+	u64 nextSeq = 1;
 	bool stopping = false;
 
 	Mutex mutexLoaded;
 	eastl::deque<ProfileLoaded> loaded;
+	eastl::deque<Finished> finished;
 	i32 failedJobs = 0;
+	EA::Thread::ThreadId finishedConsumer = EA::Thread::kThreadIdInvalid;
 
 	static intptr_t ThreadStorage(void* pData);
 	void Run();
 	void RunJob(const Job& job);
+	bool ResolveSocialNicknames(PlayerProfile* profile);
 	void Push(Job&& job);
 };

@@ -20,7 +20,9 @@ mxm_debug_suffix(test_lea)
 add_executable(test_accounts ${TOOL_COMMON_SOURCES}
 	${SRC_DIR}/storage/database.cpp
 	${SRC_DIR}/storage/account_db.cpp
+	${SRC_DIR}/storage/account_directory.cpp
 	${SRC_DIR}/storage/game_db.cpp
+	${SRC_DIR}/storage/game_db_social.cpp
 	${SRC_DIR}/storage/game_store.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/accounts/test_accounts.cpp)
 target_include_directories(test_accounts PRIVATE ${TOOL_COMMON_INCLUDES})
@@ -33,7 +35,9 @@ mxm_debug_suffix(test_accounts)
 # ---- GameStore (test_game_store) ----
 add_executable(test_game_store ${TOOL_COMMON_SOURCES}
 	${SRC_DIR}/storage/database.cpp
+	${SRC_DIR}/storage/account_directory.cpp
 	${SRC_DIR}/storage/game_db.cpp
+	${SRC_DIR}/storage/game_db_social.cpp
 	${SRC_DIR}/storage/game_store.cpp
 	${SRC_DIR}/common/utils.cpp
 	${SRC_DIR}/mxm/item_content.cpp

@@ -1490,6 +1490,439 @@ static void TestShopSellRollsBackWhenGrantFails()
 	store.Shutdown();
 }
 
+struct FakeDirectory: AccountDirectory
+{
+	struct Entry
+	{
+		AccountUID uid;
+		WideString nickname;
+	};
+
+	eastl::vector<Entry> entries;
+	bool failing = false;
+
+	void Add(u32 uid, const wchar* nickname)
+	{
+		entries.push_back(Entry{ (AccountUID)uid, WideString(nickname) });
+	}
+
+	DirectoryLookup FindByNickname(const wchar* nickname, i32 nicknameLen, AccountUID* outUID, WideString* outNickname) override
+	{
+		if(failing) return DirectoryLookup::FAILED;
+		foreach_const(it, entries) {
+			if(SameNickname(it->nickname.data(), (i32)it->nickname.size(), nickname, nicknameLen)) {
+				*outUID = it->uid;
+				*outNickname = it->nickname;
+				return DirectoryLookup::FOUND;
+			}
+		}
+		return DirectoryLookup::NOT_FOUND;
+	}
+
+	DirectoryLookup FindNickname(AccountUID accountUID, WideString* outNickname) override
+	{
+		if(failing) return DirectoryLookup::FAILED;
+		foreach_const(it, entries) {
+			if(it->uid == accountUID) {
+				*outNickname = it->nickname;
+				return DirectoryLookup::FOUND;
+			}
+		}
+		return DirectoryLookup::NOT_FOUND;
+	}
+};
+
+static const AccountUID ALICE = AccountUID(101);
+static const AccountUID BOB = AccountUID(102);
+static const AccountUID CAROL = AccountUID(103);
+static const AccountUID DAVE = AccountUID(104);
+
+static void FillDirectory(FakeDirectory* directory)
+{
+	directory->Add(101, L"Alice");
+	directory->Add(102, L"Bob");
+	directory->Add(103, L"Carol");
+	directory->Add(104, L"Dave");
+}
+
+static GameStoreOptions SocialOptions(AccountDirectory* directory)
+{
+	GameStoreOptions options = TestOptions();
+	options.seed = RetailSeed();
+	options.directory = directory;
+	return options;
+}
+
+static ErrorType Request(SqliteGameStore& backend, AccountUID from, AccountUID to, const SocialLimits& limits = SocialLimits())
+{
+	ErrorType r = ErrorType::SUCCESS;
+	if(!InJob(backend, [&]() { return backend.AddFriendRequest(from, to, 4000, limits, &r); })) return ErrorType::FRIEND_REQUEST_DB_ERROR;
+	return r;
+}
+
+static ErrorType Respond(SqliteGameStore& backend, AccountUID me, AccountUID requester, bool accept, const SocialLimits& limits = SocialLimits())
+{
+	ErrorType r = ErrorType::SUCCESS;
+	if(!InJob(backend, [&]() { return backend.RespondFriendRequest(me, requester, accept, 4100, limits, &r); })) return ErrorType::FRIEND_RESPONSE_DB_ERROR;
+	return r;
+}
+
+static ErrorType Unfriend(SqliteGameStore& backend, AccountUID me, AccountUID other)
+{
+	ErrorType r = ErrorType::SUCCESS;
+	if(!InJob(backend, [&]() { return backend.RemoveFriend(me, other, &r); })) return ErrorType::FRIEND_REMOVE_DB_ERROR;
+	return r;
+}
+
+static ErrorType Flag(SqliteGameStore& backend, AccountUID me, AccountUID other, FriendFlag flag, bool on)
+{
+	ErrorType r = ErrorType::SUCCESS;
+	if(!InJob(backend, [&]() { return backend.SetFriendFlag(me, other, flag, on, &r); })) return ErrorType::FRIEND_FAVORITE_DB_ERROR;
+	return r;
+}
+
+static ErrorType Block(SqliteGameStore& backend, AccountUID me, AccountUID other, const SocialLimits& limits = SocialLimits())
+{
+	ErrorType r = ErrorType::SUCCESS;
+	if(!InJob(backend, [&]() { return backend.AddBlock(me, other, 4200, limits, &r); })) return ErrorType::BLOCK_USER_DB_ERROR;
+	return r;
+}
+
+static ErrorType Unblock(SqliteGameStore& backend, AccountUID me, AccountUID other)
+{
+	ErrorType r = ErrorType::SUCCESS;
+	if(!InJob(backend, [&]() { return backend.RemoveBlock(me, other, &r); })) return ErrorType::BLOCK_USER_DB_ERROR;
+	return r;
+}
+
+static void OpenSocial(SqliteGameStore* backend)
+{
+	CHECK(backend->Open(":memory:"));
+	PlayerProfile ignored;
+	for(u32 uid = 101; uid <= 104; uid++) {
+		CHECK(LoadIn(*backend, (AccountUID)uid, RetailSeed(), &ignored));
+	}
+}
+
+static void TestFriendRequestAcceptRoundTrip()
+{
+	SqliteGameStore backend;
+	OpenSocial(&backend);
+
+	CHECK(Request(backend, ALICE, BOB) == ErrorType::SUCCESS);
+	CHECK(Request(backend, ALICE, BOB) == ErrorType::FRIEND_REQUEST_ALREADY_SENT);
+	CHECK(Request(backend, BOB, ALICE) == ErrorType::FRIEND_REQUEST_ALREADY_SENT);
+	CHECK(Request(backend, ALICE, ALICE) == ErrorType::FRIEND_REQUEST_YOURSELF);
+
+	PlayerProfile alice, bob;
+	CHECK(LoadIn(backend, ALICE, RetailSeed(), &alice));
+	CHECK(LoadIn(backend, BOB, RetailSeed(), &bob));
+	CHECK(alice.requestsOut.size() == 1 && alice.requestsOut[0].accountUID == BOB && alice.requestsOut[0].at == 4000);
+	CHECK(alice.requestsIn.empty());
+	CHECK(bob.requestsIn.size() == 1 && bob.requestsIn[0].accountUID == ALICE);
+	CHECK(bob.requestsIn[0].peer.leaderClass == ClassType::LAUNCHER);
+
+	CHECK(Respond(backend, ALICE, BOB, true) == ErrorType::FRIEND_RESPONSE_NOT_FOUND);
+	CHECK(Respond(backend, BOB, ALICE, true) == ErrorType::SUCCESS);
+	CHECK(Respond(backend, BOB, ALICE, true) == ErrorType::FRIEND_RESPONSE_NOT_FOUND);
+	CHECK(Request(backend, BOB, ALICE) == ErrorType::FRIEND_REQUEST_ALREADY_FRIEND);
+
+	CHECK(LoadIn(backend, ALICE, RetailSeed(), &alice));
+	CHECK(LoadIn(backend, BOB, RetailSeed(), &bob));
+	CHECK(alice.friends.size() == 1 && alice.friends[0].accountUID == BOB && alice.friends[0].addedAt == 4100);
+	CHECK(!alice.friends[0].favorite && !alice.friends[0].comrade);
+	CHECK(bob.friends.size() == 1 && bob.friends[0].accountUID == ALICE);
+	CHECK(alice.requestsOut.empty() && bob.requestsIn.empty());
+	CHECK(alice.FindFriend(BOB) && !alice.FindFriend(CAROL));
+
+	backend.Close();
+}
+
+static void TestFriendRefuse()
+{
+	SqliteGameStore backend;
+	OpenSocial(&backend);
+
+	CHECK(Request(backend, CAROL, DAVE) == ErrorType::SUCCESS);
+	CHECK(Respond(backend, DAVE, CAROL, false) == ErrorType::SUCCESS);
+	CHECK(Respond(backend, DAVE, CAROL, false) == ErrorType::FRIEND_RESPONSE_NOT_FOUND);
+
+	PlayerProfile carol, dave;
+	CHECK(LoadIn(backend, CAROL, RetailSeed(), &carol));
+	CHECK(LoadIn(backend, DAVE, RetailSeed(), &dave));
+	CHECK(carol.friends.empty() && dave.friends.empty());
+	CHECK(carol.requestsOut.empty() && dave.requestsIn.empty());
+	CHECK(Request(backend, CAROL, DAVE) == ErrorType::SUCCESS);
+
+	backend.Close();
+}
+
+static void TestFriendRemove()
+{
+	SqliteGameStore backend;
+	OpenSocial(&backend);
+
+	CHECK(Unfriend(backend, ALICE, BOB) == ErrorType::FRIEND_REMOVE_NOT_FOUND);
+	CHECK(Request(backend, ALICE, BOB) == ErrorType::SUCCESS);
+	CHECK(Respond(backend, BOB, ALICE, true) == ErrorType::SUCCESS);
+	CHECK(Unfriend(backend, BOB, ALICE) == ErrorType::SUCCESS);
+	CHECK(Unfriend(backend, ALICE, BOB) == ErrorType::FRIEND_REMOVE_NOT_FOUND);
+
+	PlayerProfile alice, bob;
+	CHECK(LoadIn(backend, ALICE, RetailSeed(), &alice));
+	CHECK(LoadIn(backend, BOB, RetailSeed(), &bob));
+	CHECK(alice.friends.empty() && bob.friends.empty());
+
+	backend.Close();
+}
+
+static void TestFriendFavoriteAndComrade()
+{
+	SqliteGameStore backend;
+	OpenSocial(&backend);
+
+	CHECK(Flag(backend, ALICE, BOB, FriendFlag::FAVORITE, true) == ErrorType::FRIEND_FAVORITE_NOT_FOUND);
+	CHECK(Flag(backend, ALICE, BOB, FriendFlag::COMRADE, true) == ErrorType::FRIEND_COMRADE_NOT_FRIEND);
+	CHECK(Flag(backend, ALICE, ALICE, FriendFlag::COMRADE, true) == ErrorType::FRIEND_COMRADE_YOURSELF);
+	CHECK(Request(backend, ALICE, BOB) == ErrorType::SUCCESS);
+	CHECK(Respond(backend, BOB, ALICE, true) == ErrorType::SUCCESS);
+	CHECK(Flag(backend, ALICE, BOB, FriendFlag::FAVORITE, true) == ErrorType::SUCCESS);
+	CHECK(Flag(backend, ALICE, BOB, FriendFlag::FAVORITE, true) == ErrorType::SUCCESS);
+	CHECK(Flag(backend, BOB, ALICE, FriendFlag::COMRADE, true) == ErrorType::SUCCESS);
+
+	PlayerProfile alice, bob;
+	CHECK(LoadIn(backend, ALICE, RetailSeed(), &alice));
+	CHECK(LoadIn(backend, BOB, RetailSeed(), &bob));
+	CHECK(alice.friends.size() == 1 && alice.friends[0].favorite && !alice.friends[0].comrade);
+	CHECK(bob.friends.size() == 1 && !bob.friends[0].favorite && bob.friends[0].comrade);
+
+	CHECK(Flag(backend, ALICE, BOB, FriendFlag::FAVORITE, false) == ErrorType::SUCCESS);
+	CHECK(LoadIn(backend, ALICE, RetailSeed(), &alice));
+	CHECK(!alice.friends[0].favorite);
+
+	alice.SetFriendFlag(BOB, FriendFlag::COMRADE, true);
+	CHECK(alice.FindFriend(BOB)->comrade);
+
+	backend.Close();
+}
+
+static void TestBlockPreventsRequest()
+{
+	SqliteGameStore backend;
+	OpenSocial(&backend);
+
+	CHECK(Request(backend, BOB, ALICE) == ErrorType::SUCCESS);
+	CHECK(Block(backend, ALICE, BOB) == ErrorType::SUCCESS);
+	CHECK(Block(backend, ALICE, BOB) == ErrorType::BLOCK_USER_ALREADY_BLOCKED);
+	CHECK(Block(backend, ALICE, ALICE) == ErrorType::BLOCK_USER_YOURSELF);
+
+	PlayerProfile alice;
+	CHECK(LoadIn(backend, ALICE, RetailSeed(), &alice));
+	CHECK(alice.requestsIn.empty());
+	CHECK(alice.blocks.size() == 1 && alice.blocks[0].accountUID == BOB && alice.IsBlocking(BOB));
+
+	CHECK(Request(backend, BOB, ALICE) == ErrorType::FRIEND_REQUEST_ALREADY_BLOCKED);
+	CHECK(Request(backend, ALICE, BOB) == ErrorType::FRIEND_REQUEST_ALREADY_BLOCKED);
+
+	bool blocked = false;
+	CHECK(InJob(backend, [&]() { return backend.IsBlocked(ALICE, BOB, &blocked); }));
+	CHECK(blocked);
+	CHECK(InJob(backend, [&]() { return backend.IsBlocked(BOB, ALICE, &blocked); }));
+	CHECK(!blocked);
+
+	CHECK(Request(backend, CAROL, ALICE) == ErrorType::SUCCESS);
+	CHECK(Block(backend, CAROL, ALICE) == ErrorType::BLOCK_USER_FRIEND_REQUESTED);
+	CHECK(Block(backend, BOB, CAROL) == ErrorType::SUCCESS);
+	CHECK(Respond(backend, ALICE, CAROL, true) == ErrorType::SUCCESS);
+
+	CHECK(Request(backend, DAVE, CAROL) == ErrorType::SUCCESS);
+	CHECK(Block(backend, DAVE, CAROL) == ErrorType::BLOCK_USER_FRIEND_REQUESTED);
+	CHECK(Block(backend, CAROL, DAVE) == ErrorType::SUCCESS);
+	CHECK(Respond(backend, CAROL, DAVE, true) == ErrorType::FRIEND_RESPONSE_NOT_FOUND);
+
+	CHECK(Unblock(backend, ALICE, BOB) == ErrorType::SUCCESS);
+	CHECK(Unblock(backend, ALICE, BOB) == ErrorType::BLOCK_USER_NOT_BLOCKED);
+	CHECK(Request(backend, BOB, ALICE) == ErrorType::SUCCESS);
+
+	// Blocking a friend ends the friendship on both sides.
+	CHECK(Block(backend, ALICE, CAROL) == ErrorType::SUCCESS);
+	CHECK(LoadIn(backend, ALICE, RetailSeed(), &alice));
+	CHECK(!alice.FindFriend(CAROL) && alice.IsBlocking(CAROL));
+	PlayerProfile carol;
+	CHECK(LoadIn(backend, CAROL, RetailSeed(), &carol));
+	CHECK(!carol.FindFriend(ALICE) && !carol.IsBlocking(ALICE));
+	CHECK(Unblock(backend, ALICE, CAROL) == ErrorType::SUCCESS);
+	CHECK(LoadIn(backend, ALICE, RetailSeed(), &alice));
+	CHECK(!alice.FindFriend(CAROL));
+
+	backend.Close();
+}
+
+static void TestSocialLimits()
+{
+	SqliteGameStore backend;
+	OpenSocial(&backend);
+	SocialLimits limits;
+	limits.maxFriends = 1;
+	limits.maxBlocks = 1;
+	limits.maxPendingRequests = 1;
+
+	CHECK(Request(backend, BOB, ALICE, limits) == ErrorType::SUCCESS);
+	CHECK(Request(backend, CAROL, ALICE, limits) == ErrorType::FRIEND_REQUEST_OVERFLOW);
+	CHECK(Request(backend, CAROL, DAVE, limits) == ErrorType::SUCCESS);
+	CHECK(Respond(backend, ALICE, BOB, true, limits) == ErrorType::SUCCESS);
+
+	CHECK(Request(backend, ALICE, CAROL, limits) == ErrorType::FRIEND_RESPONSE_MY_LIST_IS_FULL);
+	CHECK(Request(backend, CAROL, ALICE, limits) == ErrorType::SUCCESS);
+	CHECK(Respond(backend, ALICE, CAROL, true, limits) == ErrorType::FRIEND_RESPONSE_MY_LIST_IS_FULL);
+	CHECK(Request(backend, BOB, DAVE, limits) == ErrorType::FRIEND_RESPONSE_MY_LIST_IS_FULL);
+	CHECK(Respond(backend, DAVE, CAROL, false, limits) == ErrorType::SUCCESS);
+	CHECK(Request(backend, DAVE, BOB, limits) == ErrorType::SUCCESS);
+	CHECK(Respond(backend, BOB, DAVE, true, limits) == ErrorType::FRIEND_RESPONSE_MY_LIST_IS_FULL);
+
+	SocialLimits wide = limits;
+	wide.maxFriends = 2;
+	CHECK(Respond(backend, ALICE, CAROL, true, wide) == ErrorType::SUCCESS);
+	CHECK(Request(backend, DAVE, ALICE, wide) == ErrorType::SUCCESS);
+	CHECK(Respond(backend, DAVE, ALICE, false, wide) == ErrorType::FRIEND_RESPONSE_NOT_FOUND);
+	CHECK(Request(backend, ALICE, DAVE, wide) == ErrorType::FRIEND_REQUEST_ALREADY_SENT);
+	CHECK(Respond(backend, ALICE, DAVE, false, wide) == ErrorType::SUCCESS);
+
+	SqliteGameStore other;
+	OpenSocial(&other);
+	CHECK(Request(other, ALICE, BOB) == ErrorType::SUCCESS);
+	CHECK(Respond(other, BOB, ALICE, true) == ErrorType::SUCCESS);
+	CHECK(Request(other, ALICE, DAVE, wide) == ErrorType::SUCCESS);
+	CHECK(Respond(other, DAVE, ALICE, true, limits) == ErrorType::FRIEND_RESPONSE_TARGET_LIST_IS_FULL);
+	CHECK(Respond(other, DAVE, ALICE, true, wide) == ErrorType::SUCCESS);
+	other.Close();
+
+	CHECK(Block(backend, BOB, CAROL, limits) == ErrorType::SUCCESS);
+	CHECK(Block(backend, BOB, ALICE, limits) == ErrorType::BLOCK_USER_MAX_LIMIT);
+
+	backend.Close();
+}
+
+static bool RunTask(GameStore& store, const char* name, GameStoreTask task)
+{
+	bool finished = false, result = false;
+	store.QueueTask(name, task, [&finished, &result](bool ok, u64) {
+		finished = true;
+		result = ok;
+	});
+	for(i32 i = 0; i < 5000 && !finished; i++) {
+		store.RunFinishedTasks();
+		if(!finished) EA::Thread::ThreadSleep(1);
+	}
+	return finished && result;
+}
+
+static void TestSocialReloadAcrossRestart()
+{
+	const char* path = "test_game_store_social.db";
+	RemoveDatabase(path);
+	FakeDirectory directory;
+	FillDirectory(&directory);
+
+	{
+		SqliteGameStore backend;
+		GameStore store;
+		CHECK(store.Start(&backend, path, SocialOptions(&directory)));
+
+		PlayerProfile ignored;
+		for(u32 uid = 101; uid <= 104; uid++) CHECK(LoadVia(store, uid, (AccountUID)uid, &ignored));
+
+		ErrorType result = ErrorType::SUCCESS;
+		AccountUID found = AccountUID::INVALID;
+		CHECK(RunTask(store, "Request", [&](GameStoreBackend& b, AccountDirectory& d) {
+			WideString nickname;
+			if(d.FindByNickname(L"bob", 3, &found, &nickname) != DirectoryLookup::FOUND) return false;
+			return b.AddFriendRequest(ALICE, found, 5000, SocialLimits(), &result);
+		}));
+		CHECK(found == BOB && result == ErrorType::SUCCESS);
+		CHECK(RunTask(store, "Accept", [&](GameStoreBackend& b, AccountDirectory&) { return b.RespondFriendRequest(BOB, ALICE, true, 5001, SocialLimits(), &result); }));
+		CHECK(result == ErrorType::SUCCESS);
+		CHECK(RunTask(store, "Favorite", [&](GameStoreBackend& b, AccountDirectory&) { return b.SetFriendFlag(ALICE, BOB, FriendFlag::FAVORITE, true, &result); }));
+		CHECK(RunTask(store, "Block", [&](GameStoreBackend& b, AccountDirectory&) { return b.AddBlock(ALICE, DAVE, 5002, SocialLimits(), &result); }));
+		CHECK(RunTask(store, "Request", [&](GameStoreBackend& b, AccountDirectory&) { return b.AddFriendRequest(CAROL, ALICE, 5003, SocialLimits(), &result); }));
+		CHECK(RunTask(store, "Logout", [&](GameStoreBackend& b, AccountDirectory&) { return b.SetLastLogout(BOB, 4444) && b.SetStatusMessage(BOB, L"hi", 2, 4000); }));
+
+		store.QueueTask("Fails", [](GameStoreBackend&, AccountDirectory&) { return false; }, [](bool ok, u64 seq) { CHECK(!ok && seq > 0); });
+		store.Shutdown();
+		CHECK(store.RunFinishedTasks() == 1);
+		CHECK(store.FailedJobCount() == 1);
+	}
+
+	SqliteGameStore backend;
+	GameStore store;
+	CHECK(store.Start(&backend, path, SocialOptions(&directory)));
+
+	PlayerProfile alice, bob;
+	CHECK(LoadVia(store, 1, ALICE, &alice));
+	CHECK(LoadVia(store, 2, BOB, &bob));
+	CHECK(alice.friends.size() == 1 && alice.friends[0].nickname == L"Bob" && alice.friends[0].favorite);
+	CHECK(alice.friends[0].peer.lastLogoutAt == 4444 && alice.friends[0].peer.statusMessage == L"hi");
+	CHECK(alice.friends[0].peer.leaderClass == ClassType::LAUNCHER);
+	CHECK(bob.friends.size() == 1 && bob.friends[0].nickname == L"Alice" && !bob.friends[0].favorite);
+	CHECK(alice.blocks.size() == 1 && alice.blocks[0].nickname == L"Dave");
+	CHECK(alice.requestsIn.size() == 1 && alice.requestsIn[0].nickname == L"Carol");
+	CHECK(alice.FindFriendByNickname(L"BOB", 3) && !alice.FindFriendByNickname(L"Bo", 2));
+	CHECK(alice.FindBlockByNickname(L"dave", 4) && alice.FindRequestInByNickname(L"carol", 5));
+
+	directory.entries.erase(directory.entries.begin() + 3);
+	CHECK(LoadVia(store, 3, ALICE, &alice));
+	CHECK(alice.blocks.empty() && alice.friends.size() == 1);
+
+	directory.failing = true;
+	store.QueueLoadProfile(4, ALICE);
+	EA::Thread::ThreadSleep(50);
+	store.Shutdown();
+	GameStore::LoadedList list;
+	store.TransferLoaded(&list);
+	CHECK(list.empty());
+	CHECK(store.FailedJobCount() == 1);
+	RemoveDatabase(path);
+}
+
+static void TestStoreSeqOrdersLoadsAndTasks()
+{
+	FakeDirectory directory;
+	FillDirectory(&directory);
+	SqliteGameStore backend;
+	GameStore store;
+	CHECK(store.Start(&backend, ":memory:", SocialOptions(&directory)));
+
+	PlayerProfile before;
+	CHECK(LoadVia(store, 1, ALICE, &before));
+	u64 taskSeq = 0;
+	bool finished = false;
+	store.QueueTask("Seq", [](GameStoreBackend&, AccountDirectory&) { return true; }, [&](bool ok, u64 seq) {
+		finished = ok;
+		taskSeq = seq;
+	});
+	PlayerProfile after;
+	CHECK(LoadVia(store, 2, ALICE, &after));
+	for(i32 i = 0; i < 1000 && !finished; i++) {
+		store.RunFinishedTasks();
+		if(!finished) EA::Thread::ThreadSleep(1);
+	}
+	CHECK(finished);
+	CHECK(before.storeSeq > 0 && before.storeSeq < taskSeq && taskSeq < after.storeSeq);
+	store.Shutdown();
+}
+
+static void TestNicknameRules()
+{
+	CHECK(SameNickname(L"Alice", 5, L"aLICE", 5));
+	CHECK(!SameNickname(L"Alice", 5, L"Alic", 4));
+	CHECK(!SameNickname(L"Alice", 5, L"Alicf", 5));
+	CHECK(IsNicknameWellFormed(L"Al", 2));
+	CHECK(!IsNicknameWellFormed(L"A", 1));
+	CHECK(!IsNicknameWellFormed(L"Al ice", 6));
+	CHECK(!IsNicknameWellFormed(L"Al@ce", 5));
+	CHECK(!IsNicknameWellFormed(L"ABCDEFGHIJKLMNOPQ", 17));
+}
+
 int main(int argc, char** argv)
 {
 	PlatformInit();
@@ -1521,6 +1954,15 @@ int main(int argc, char** argv)
 	TestItemSplitInOneJob();
 	TestInventoryExpandJob();
 	TestItemUIDsUniqueAcrossRestart();
+	TestFriendRequestAcceptRoundTrip();
+	TestFriendRefuse();
+	TestFriendRemove();
+	TestFriendFavoriteAndComrade();
+	TestBlockPreventsRequest();
+	TestSocialLimits();
+	TestSocialReloadAcrossRestart();
+	TestStoreSeqOrdersLoadsAndTasks();
+	TestNicknameRules();
 
 	if(!LoadCatalogue()) {
 		LOG("FAILED: item catalogue did not load from gamedata (run from build/)");

@@ -229,6 +229,35 @@ enum class ErrorType: u32
 	STATUS_MESSAGE_TOO_OFTEN = 379,
 	SET_LEADER_INVALID = 380,
 	INVENTORY_NOT_FOUND = 384,
+	BLOCK_USER_YOURSELF = 267,
+	BLOCK_USER_NOT_FOUND = 268,
+	BLOCK_USER_DB_ERROR = 269,
+	BLOCK_USER_ALREADY_BLOCKED = 270,
+	BLOCK_USER_NOT_BLOCKED = 272,
+	BLOCK_USER_FRIEND_REQUESTED = 273,
+	BLOCK_USER_MAX_LIMIT = 274,
+	FRIEND_REQUEST_NOT_FOUND = 275,
+	FRIEND_REQUEST_YOURSELF = 276,
+	FRIEND_REQUEST_ALREADY_FRIEND = 277,
+	FRIEND_REQUEST_ALREADY_SENT = 278,
+	FRIEND_REQUEST_DB_ERROR = 279,
+	FRIEND_REQUEST_ALREADY_BLOCKED = 280,
+	FRIEND_REQUEST_OVERFLOW = 281,
+	FRIEND_RESPONSE_MY_LIST_IS_FULL = 282,
+	FRIEND_RESPONSE_TARGET_LIST_IS_FULL = 283,
+	FRIEND_RESPONSE_ALREADY_BLOCKED = 284,
+	FRIEND_RESPONSE_NOT_FOUND = 285,
+	FRIEND_RESPONSE_DB_ERROR = 286,
+	FRIEND_REMOVE_NOT_FOUND = 287,
+	FRIEND_REMOVE_DB_ERROR = 288,
+	FRIEND_FAVORITE_PARAMETER = 289,
+	FRIEND_FAVORITE_NOT_FOUND = 290,
+	FRIEND_FAVORITE_DB_ERROR = 291,
+	WHISPER_SEND_BLOCKED = 298,
+	FRIEND_COMRADE_YOURSELF = 349,
+	FRIEND_COMRADE_NOT_FOUND = 350,
+	FRIEND_COMRADE_NOT_FRIEND = 351,
+	FRIEND_COMRADE_DB_ERROR = 353,
 	TRADE_NOT_ENOUGH_ITEMS = 412,
 	TRADE_NOT_ENOUGH_GOLD = 413,
 	TRADE_NOT_ENOUGH_INVENTORY = 416,
@@ -1765,35 +1794,35 @@ struct CQ_SelectSkin
 POP_PACKED
 
 PUSH_PACKED
-struct CQ_UNKNOWN_60116
+struct CQ_FriendRequest
 {
 	enum { NET_ID = 60116 };
-	u32 roomOrHostId; // 4 bytes
-	u32 joinRole; // 4 bytes
-	u32 password; // 4 bytes (unclassified writer wstring)
+	u16 nickname_len;
+	wchar nickname[1];
 };
 POP_PACKED
 
 PUSH_PACKED
 struct CQ_FriendRequestRespond
-{	u16 playerNameLen;
-	wchar playerName[1]; // length is playerNameLen
-	u8 accepted;
-
+{
+	enum { NET_ID = 60117 };
+	u16 nickname_len;
+	wchar nickname[1];
+	u8 accept;
 };
 POP_PACKED
 
 PUSH_PACKED
-struct CQ_UNKNOWN_60118
+struct CQ_FriendStateChange
 {
 	enum { NET_ID = 60118 };
-	u32 percentValue; // 4 bytes
+	u32 state;
 };
 POP_PACKED
-ASSERT_SIZE(CQ_UNKNOWN_60118, 4);
+ASSERT_SIZE(CQ_FriendStateChange, 4);
 
 PUSH_PACKED
-struct CQ_UNKNOWN_60119
+struct CQ_FriendRequestLeaderInfo
 {
 	enum { NET_ID = 60119 };
 	u16 textField_len; // 2 bytes
@@ -1874,7 +1903,7 @@ struct CQ_CommunityBlockAdd
 POP_PACKED
 
 PUSH_PACKED
-struct CN_UNKNOWN_60128
+struct CQ_CommunityBlockRemove
 {
 	enum { NET_ID = 60128 };
 	u16 textField_len; // 2 bytes
@@ -5162,6 +5191,7 @@ POP_PACKED
 ASSERT_SIZE(SN_ChatChannelMessage, 13);
 ;
 
+PUSH_PACKED
 struct SN_FriendList
 {
 	enum { NET_ID = 62257 };
@@ -5170,7 +5200,7 @@ struct SN_FriendList
 	{
 		u16 name_len;
 		wchar name[1];
-		i32 leaderCreatureIndex;
+		u32 leaderCreatureIndex;
 		u8 state;
 		u16 level;
 		u8 isFavorite;
@@ -5180,7 +5210,7 @@ struct SN_FriendList
 	};
 
 	u16 friendList_count;
-	Friend friendList;
+	Friend friendList[1];
 };
 
 struct SN_FriendRequestList
@@ -5191,11 +5221,13 @@ struct SN_FriendRequestList
 	{
 		u16 name_len;
 		wchar name[1];
+		u32 leaderCreatureIndex;
 	};
 
 	u16 friendRequestList_count;
 	FriendRequest friendRequestList[1];
 };
+POP_PACKED
 
 struct SN_MutualFriendList
 {

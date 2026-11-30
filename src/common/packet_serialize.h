@@ -2707,6 +2707,371 @@ inline const char* PacketSerialize<Cl::CQ_PlayerJump>(const void* packetData, co
 	return str.data();
 }
 
+template<>
+inline const char* PacketSerialize<Cl::CQ_FriendRequest>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_FriendRequest(%d, %d) :: {", Cl::CQ_FriendRequest::NET_ID, packetSize);
+	SER("	nickname='%ls'", buff.ReadWideStringObj().data());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_FriendSetComrade>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_FriendSetComrade(%d, %d) :: {", Cl::CQ_FriendSetComrade::NET_ID, packetSize);
+	SER("	nickname='%ls'", buff.ReadWideStringObj().data());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_FriendUnsetComrade>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_FriendUnsetComrade(%d, %d) :: {", Cl::CQ_FriendUnsetComrade::NET_ID, packetSize);
+	SER("	nickname='%ls'", buff.ReadWideStringObj().data());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_FriendSetFavorite>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_FriendSetFavorite(%d, %d) :: {", Cl::CQ_FriendSetFavorite::NET_ID, packetSize);
+	SER("	nickname='%ls'", buff.ReadWideStringObj().data());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_FriendUnsetFavorite>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_FriendUnsetFavorite(%d, %d) :: {", Cl::CQ_FriendUnsetFavorite::NET_ID, packetSize);
+	SER("	nickname='%ls'", buff.ReadWideStringObj().data());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_FriendRemove>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_FriendRemove(%d, %d) :: {", Cl::CQ_FriendRemove::NET_ID, packetSize);
+	SER("	nickname='%ls'", buff.ReadWideStringObj().data());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_CommunityBlockAdd>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_CommunityBlockAdd(%d, %d) :: {", Cl::CQ_CommunityBlockAdd::NET_ID, packetSize);
+	SER("	nickname='%ls'", buff.ReadWideStringObj().data());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_CommunityBlockRemove>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_CommunityBlockRemove(%d, %d) :: {", Cl::CQ_CommunityBlockRemove::NET_ID, packetSize);
+	SER("	nickname='%ls'", buff.ReadWideStringObj().data());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_FriendRequestRespond>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_FriendRequestRespond(%d, %d) :: {", Cl::CQ_FriendRequestRespond::NET_ID, packetSize);
+	SER("	nickname='%ls'", buff.ReadWideStringObj().data());
+	SER("	accept=%u", buff.Read<u8>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_FriendStateChange>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_FriendStateChange(%d, %d) :: {", Cl::CQ_FriendStateChange::NET_ID, packetSize);
+	SER("	state=%u", buff.Read<u32>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SN_FriendList>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SN_FriendList(%d, %d) :: {", Sv::SN_FriendList::NET_ID, packetSize);
+	const u16 count = buff.Read<u16>();
+	SER("	friendList_count=%u", count);
+	for(i32 i = 0; i < count; i++) {
+		SER("	friendList[%d]=(", i);
+		SER("		name='%ls'", buff.ReadWideStringObj().data());
+		SER("		leaderCreatureIndex=%u", buff.Read<u32>());
+		SER("		state=%u", buff.Read<u8>());
+		SER("		level=%u", buff.Read<u16>());
+		SER("		isFavorite=%u", buff.Read<u8>());
+		SER("		isComrade=%u", buff.Read<u8>());
+		SER("		isOnLeavePenalty=%u", buff.Read<u8>());
+		SER("		lastLogoutDate=%lld", (long long)buff.Read<i64>());
+		SER("	)");
+	}
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SN_FriendRequestList>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SN_FriendRequestList(%d, %d) :: {", Sv::SN_FriendRequestList::NET_ID, packetSize);
+	const u16 count = buff.Read<u16>();
+	SER("	friendRequestList_count=%u", count);
+	for(i32 i = 0; i < count; i++) {
+		const eastl::fixed_string<wchar,256> name = buff.ReadWideStringObj();
+		SER("	friendRequestList[%d]=(name='%ls' leaderCreatureIndex=%u)", i, name.data(), buff.Read<u32>());
+	}
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SN_BlockList>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SN_BlockList(%d, %d) :: {", Sv::SN_BlockList::NET_ID, packetSize);
+	const u16 count = buff.Read<u16>();
+	SER("	blocks_count=%u", count);
+	for(i32 i = 0; i < count; i++) {
+		SER("	blocks[%d]=(name='%ls')", i, buff.ReadWideStringObj().data());
+	}
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SN_FriendAdded>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SN_FriendAdded(%d, %d) :: {", Sv::SN_FriendAdded::NET_ID, packetSize);
+	SER("	nickname='%ls'", buff.ReadWideStringObj().data());
+	SER("	leaderCreatureIndex=%u", buff.Read<u32>());
+	SER("	state=%u", buff.Read<u8>());
+	SER("	level=%u", buff.Read<u16>());
+	SER("	isFavorite=%u", buff.Read<u8>());
+	SER("	isComrade=%u", buff.Read<u8>());
+	SER("	isOnLeavePenalty=%u", buff.Read<u8>());
+	SER("	lastLogoutDate=%lld", (long long)buff.Read<i64>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_FriendRequest>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_FriendRequest(%d, %d) :: {", Sv::SA_FriendRequest::NET_ID, packetSize);
+	SER("	retval=%u", buff.Read<u32>());
+	SER("	nickname='%ls'", buff.ReadWideStringObj().data());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_FriendRespond>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_FriendRespond(%d, %d) :: {", Sv::SA_FriendRespond::NET_ID, packetSize);
+	SER("	retval=%u", buff.Read<u32>());
+	SER("	nickname='%ls'", buff.ReadWideStringObj().data());
+	SER("	bAccept=%u", buff.Read<u8>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_FriendRemove>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_FriendRemove(%d, %d) :: {", Sv::SA_FriendRemove::NET_ID, packetSize);
+	SER("	retval=%u", buff.Read<u32>());
+	SER("	targetNickname='%ls'", buff.ReadWideStringObj().data());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_CommunityBlockAdd>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_CommunityBlockAdd(%d, %d) :: {", Sv::SA_CommunityBlockAdd::NET_ID, packetSize);
+	SER("	retval=%u", buff.Read<u32>());
+	SER("	nickname='%ls'", buff.ReadWideStringObj().data());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_CommunityBlockRemove>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_CommunityBlockRemove(%d, %d) :: {", Sv::SA_CommunityBlockRemove::NET_ID, packetSize);
+	SER("	retval=%u", buff.Read<u32>());
+	SER("	userinfo='%ls'", buff.ReadWideStringObj().data());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_FriendSetComrade>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_FriendSetComrade(%d, %d) :: {", Sv::SA_FriendSetComrade::NET_ID, packetSize);
+	SER("	retval=%u", buff.Read<u32>());
+	SER("	friendNickname='%ls'", buff.ReadWideStringObj().data());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_FriendUnsetComrade>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_FriendUnsetComrade(%d, %d) :: {", Sv::SA_FriendUnsetComrade::NET_ID, packetSize);
+	SER("	retval=%u", buff.Read<u32>());
+	SER("	friendNickname='%ls'", buff.ReadWideStringObj().data());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_FriendSetFavorite>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_FriendSetFavorite(%d, %d) :: {", Sv::SA_FriendSetFavorite::NET_ID, packetSize);
+	SER("	result=%u", buff.Read<u32>());
+	SER("	friendNickname='%ls'", buff.ReadWideStringObj().data());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_FriendUnsetFavorite>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_FriendUnsetFavorite(%d, %d) :: {", Sv::SA_FriendUnsetFavorite::NET_ID, packetSize);
+	SER("	result=%u", buff.Read<u32>());
+	SER("	friendNickname='%ls'", buff.ReadWideStringObj().data());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SN_FriendRequested>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SN_FriendRequested(%d, %d) :: {", Sv::SN_FriendRequested::NET_ID, packetSize);
+	SER("	nickname='%ls'", buff.ReadWideStringObj().data());
+	SER("	leaderCreatureIndex=%u", buff.Read<u32>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SN_FriendResponded>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SN_FriendResponded(%d, %d) :: {", Sv::SN_FriendResponded::NET_ID, packetSize);
+	SER("	nickname='%ls'", buff.ReadWideStringObj().data());
+	SER("	accept=%u", buff.Read<u8>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SN_FriendRemoved>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SN_FriendRemoved(%d, %d) :: {", Sv::SN_FriendRemoved::NET_ID, packetSize);
+	SER("	nickname='%ls'", buff.ReadWideStringObj().data());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_FriendStateChange>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_FriendStateChange(%d, %d) :: {", Sv::SA_FriendStateChange::NET_ID, packetSize);
+	SER("	retval=%u", buff.Read<u32>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SN_FriendStateChanged>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SN_FriendStateChanged(%d, %d) :: {", Sv::SN_FriendStateChanged::NET_ID, packetSize);
+	SER("	nickname='%ls'", buff.ReadWideStringObj().data());
+	SER("	newState=%u", buff.Read<u8>());
+	SER("	isOnLeavePenalty=%u", buff.Read<u8>());
+	SER("	stateUpdatedTime=%lld", (long long)buff.Read<i64>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SN_CommunityStatusMessage>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SN_CommunityStatusMessage(%d, %d) :: {", Sv::SN_CommunityStatusMessage::NET_ID, packetSize);
+	SER("	nickname='%ls'", buff.ReadWideStringObj().data());
+	SER("	msg='%ls'", buff.ReadWideStringObj().data());
+	SER("}");
+	return str.data();
+}
+
 #define DEFAULT_SERIALIZE(PACKET)\
 	template<>\
 	inline const char* PacketSerialize<PACKET>(const void* packetData, const i32 packetSize)\
@@ -2765,17 +3130,6 @@ inline const char* PacketSerialize<Sv::SN_WhisperReceived>(const void* packetDat
 	SER("}");
 	return str.data();
 }
-template<>
-inline const char* PacketSerialize<Sv::SN_CommunityStatusMessage>(const void* packetData, const i32 packetSize)
-{
-	SER_BEGIN();
-	ConstBuffer buff(packetData, packetSize);
-	SER("SN_CommunityStatusMessage(%d, %d) :: {", Sv::SN_CommunityStatusMessage::NET_ID, packetSize);
-	SER("	nickname='%ls'", buff.ReadWideStringObj().data());
-	SER("	msg='%ls'", buff.ReadWideStringObj().data());
-	SER("}");
-	return str.data();
-}
 DEFAULT_SERIALIZE(Sv::SA_LoadingComplete);
 DEFAULT_SERIALIZE(Sv::SN_GameStart);
 DEFAULT_SERIALIZE(Sv::SN_ScanEnd);
@@ -2813,11 +3167,8 @@ DEFAULT_SERIALIZE(Sv::SN_ProfileTitles);
 DEFAULT_SERIALIZE(Sv::SN_ProfileCharacterSkinList);
 DEFAULT_SERIALIZE(Sv::SN_AccountExtraInfo);
 DEFAULT_SERIALIZE(Sv::SN_GuildChannelEnter);
-DEFAULT_SERIALIZE(Sv::SN_FriendList);
 DEFAULT_SERIALIZE(Sv::SN_PveComradeInfo);
 DEFAULT_SERIALIZE(Sv::SN_AchieveUpdate);
-DEFAULT_SERIALIZE(Sv::SN_FriendRequestList);
-DEFAULT_SERIALIZE(Sv::SN_BlockList);
 DEFAULT_SERIALIZE(Sv::SN_MailUnreadNotice);
 DEFAULT_SERIALIZE(Sv::SN_MutualFriendList);
 DEFAULT_SERIALIZE(Sv::SN_GuildMemberStatus);

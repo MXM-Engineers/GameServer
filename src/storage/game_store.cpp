@@ -345,6 +345,147 @@ void SeedProfileInMemory(const ProfileSeed& seed, ItemUIDAllocator& uids, Player
 	ASSERT_MSG(fits, "seed items do not fit the seed inventory");
 }
 
+ProfileFriend* PlayerProfile::FindFriend(AccountUID accountUID)
+{
+	foreach(it, friends) {
+		if(it->accountUID == accountUID) return &*it;
+	}
+	return nullptr;
+}
+
+const ProfileFriend* PlayerProfile::FindFriend(AccountUID accountUID) const
+{
+	foreach_const(it, friends) {
+		if(it->accountUID == accountUID) return &*it;
+	}
+	return nullptr;
+}
+
+const ProfileFriend* PlayerProfile::FindFriendByNickname(const wchar* nickname, i32 len) const
+{
+	foreach_const(it, friends) {
+		if(SameNickname(it->nickname.data(), (i32)it->nickname.size(), nickname, len)) return &*it;
+	}
+	return nullptr;
+}
+
+static const ProfileContact* FindContactByNickname(const eastl::vector<ProfileContact>& list, const wchar* nickname, i32 len)
+{
+	foreach_const(it, list) {
+		if(SameNickname(it->nickname.data(), (i32)it->nickname.size(), nickname, len)) return &*it;
+	}
+	return nullptr;
+}
+
+static bool HasContact(const eastl::vector<ProfileContact>& list, AccountUID accountUID)
+{
+	foreach_const(it, list) {
+		if(it->accountUID == accountUID) return true;
+	}
+	return false;
+}
+
+static bool RemoveContact(eastl::vector<ProfileContact>* list, AccountUID accountUID)
+{
+	for(auto it = list->begin(); it != list->end(); ++it) {
+		if(it->accountUID == accountUID) {
+			list->erase(it);
+			return true;
+		}
+	}
+	return false;
+}
+
+static void AddContact(eastl::vector<ProfileContact>* list, const ProfileContact& entry)
+{
+	ASSERT(entry.accountUID != AccountUID::INVALID);
+	ASSERT(!HasContact(*list, entry.accountUID));
+	list->push_back(entry);
+}
+
+const ProfileContact* PlayerProfile::FindRequestInByNickname(const wchar* nickname, i32 len) const
+{
+	return FindContactByNickname(requestsIn, nickname, len);
+}
+
+const ProfileContact* PlayerProfile::FindBlockByNickname(const wchar* nickname, i32 len) const
+{
+	return FindContactByNickname(blocks, nickname, len);
+}
+
+bool PlayerProfile::IsBlocking(AccountUID accountUID) const
+{
+	return HasContact(blocks, accountUID);
+}
+
+bool PlayerProfile::HasRequestIn(AccountUID accountUID) const
+{
+	return HasContact(requestsIn, accountUID);
+}
+
+bool PlayerProfile::HasRequestOut(AccountUID accountUID) const
+{
+	return HasContact(requestsOut, accountUID);
+}
+
+void PlayerProfile::AddFriend(const ProfileFriend& entry)
+{
+	ASSERT(entry.accountUID != AccountUID::INVALID);
+	ASSERT(!FindFriend(entry.accountUID));
+	friends.push_back(entry);
+}
+
+bool PlayerProfile::RemoveFriend(AccountUID accountUID)
+{
+	foreach(it, friends) {
+		if(it->accountUID == accountUID) {
+			friends.erase(it);
+			return true;
+		}
+	}
+	return false;
+}
+
+void PlayerProfile::SetFriendFlag(AccountUID accountUID, FriendFlag flag, bool on)
+{
+	ProfileFriend* entry = FindFriend(accountUID);
+	ASSERT(entry);
+	switch(flag) {
+		case FriendFlag::FAVORITE: entry->favorite = on; break;
+		case FriendFlag::COMRADE: entry->comrade = on; break;
+	}
+}
+
+void PlayerProfile::AddRequestIn(const ProfileContact& entry)
+{
+	AddContact(&requestsIn, entry);
+}
+
+void PlayerProfile::AddRequestOut(const ProfileContact& entry)
+{
+	AddContact(&requestsOut, entry);
+}
+
+bool PlayerProfile::RemoveRequestIn(AccountUID accountUID)
+{
+	return RemoveContact(&requestsIn, accountUID);
+}
+
+bool PlayerProfile::RemoveRequestOut(AccountUID accountUID)
+{
+	return RemoveContact(&requestsOut, accountUID);
+}
+
+void PlayerProfile::AddBlock(const ProfileContact& entry)
+{
+	AddContact(&blocks, entry);
+}
+
+bool PlayerProfile::RemoveBlock(AccountUID accountUID)
+{
+	return RemoveContact(&blocks, accountUID);
+}
+
 bool GameStore::Start(GameStoreBackend* backend_, const char* path, const GameStoreOptions& options_)
 {
 	ASSERT(!running);
@@ -400,6 +541,37 @@ void GameStore::QueueLoadProfile(u32 tag, AccountUID accountUID)
 	Push(eastl::move(job));
 }
 
+void GameStore::QueueTask(const char* name, GameStoreTask task, GameStoreTaskDone done)
+{
+	ASSERT(task);
+	ASSERT(done);
+	ASSERT_MSG(options.directory, "game store tasks need an account directory");
+	Job job;
+	job.kind = JobKind::TASK;
+	job.name = name;
+	job.task = eastl::move(task);
+	job.done = eastl::move(done);
+	Push(eastl::move(job));
+}
+
+i32 GameStore::RunFinishedTasks()
+{
+	const EA::Thread::ThreadId self = EA::Thread::GetThreadId();
+	if(finishedConsumer == EA::Thread::kThreadIdInvalid) finishedConsumer = self;
+	ASSERT_MSG(finishedConsumer == self, "finished game store tasks must always run on the same thread");
+
+	eastl::deque<Finished> list;
+	{
+		LOCK_MUTEX(mutexLoaded);
+		list.swap(finished);
+	}
+
+	foreach(it, list) {
+		it->done(it->ok, it->seq);
+	}
+	return (i32)list.size();
+}
+
 void GameStore::TransferLoaded(LoadedList* out)
 {
 	out->clear();
@@ -434,6 +606,7 @@ void GameStore::Push(Job&& job)
 	{
 		LOCK_MUTEX(mutexQueue);
 		ASSERT(!stopping);
+		job.seq = nextSeq++;
 		queue.push_back(eastl::move(job));
 	}
 	wakeUp.Post();
@@ -480,7 +653,8 @@ void GameStore::RunJob(const Job& job)
 	if(ok) {
 		switch(job.kind) {
 			case JobKind::WRITE: ok = job.write(*backend); break;
-			case JobKind::LOAD_PROFILE: ok = backend->LoadProfile(job.accountUID, now, options.seed, &profile); break;
+			case JobKind::LOAD_PROFILE: ok = backend->LoadProfile(job.accountUID, now, options.seed, &profile) && ResolveSocialNicknames(&profile); break;
+			case JobKind::TASK: ok = job.task(*backend, *options.directory); break;
 		}
 
 		if(ok) ok = backend->Commit();
@@ -493,12 +667,52 @@ void GameStore::RunJob(const Job& job)
 			LOCK_MUTEX(mutexLoaded);
 			failedJobs++;
 		}
+		if(job.kind == JobKind::TASK) {
+			LOCK_MUTEX(mutexLoaded);
+			finished.push_back(Finished{ job.done, false, job.seq });
+		}
 		if(options.assertOnFailure) ASSERT_MSG(0, "game store job failed");
 		return;
 	}
 
+	if(job.kind == JobKind::TASK) {
+		LOCK_MUTEX(mutexLoaded);
+		finished.push_back(Finished{ job.done, true, job.seq });
+	}
+
 	if(job.kind == JobKind::LOAD_PROFILE) {
+		profile.storeSeq = job.seq;
 		LOCK_MUTEX(mutexLoaded);
 		loaded.push_back(ProfileLoaded{ job.tag, profile });
 	}
+}
+
+template<typename Entry>
+static bool ResolveNicknames(AccountDirectory* directory, AccountUID owner, const char* listName, eastl::vector<Entry>* list)
+{
+	for(auto it = list->begin(); it != list->end();) {
+		ASSERT(directory);
+		const DirectoryLookup r = directory->FindNickname(it->accountUID, &it->nickname);
+		if(r == DirectoryLookup::FAILED) return false;
+		if(r == DirectoryLookup::NOT_FOUND || it->nickname.empty()) {
+			LOG("GameStore :: account %u: %s entry %u has no nickname in the account directory, left out", (u32)owner, listName, (u32)it->accountUID);
+			it = list->erase(it);
+			continue;
+		}
+		++it;
+	}
+	return true;
+}
+
+bool GameStore::ResolveSocialNicknames(PlayerProfile* profile)
+{
+	if(profile->friends.empty() && profile->requestsIn.empty() && profile->requestsOut.empty() && profile->blocks.empty()) return true;
+	if(!options.directory) {
+		LOG("ERROR(GameStore): account %u has friends, requests or blocks but the store has no account directory", (u32)profile->accountUID);
+		return false;
+	}
+	return ResolveNicknames(options.directory, profile->accountUID, "friend", &profile->friends) &&
+		ResolveNicknames(options.directory, profile->accountUID, "request in", &profile->requestsIn) &&
+		ResolveNicknames(options.directory, profile->accountUID, "request out", &profile->requestsOut) &&
+		ResolveNicknames(options.directory, profile->accountUID, "block", &profile->blocks);
 }

@@ -178,6 +178,7 @@ struct Coordinator
 	hash_map<AccountUID,ClientHandle,MAX_CLIENTS> accChdMap;
 	AccountDB accountDB;
 	bool accountDBOpen = false;
+	AccountDBDirectory accountDirectory;
 	SqliteGameStore gameStoreBackend;
 	GameStore gameStore;
 	ProfileSeed profileSeed;

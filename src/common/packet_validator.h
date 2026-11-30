@@ -342,6 +342,63 @@ inline bool ValidatePacket<Cl::CQ_CommunityStatusMessage>(const void* packetData
 }
 
 template<>
+inline bool ValidatePacket<Cl::CQ_FriendRequest>(const void* packetData, i32 packetSize)
+{
+	return ValidateSingleWideString(packetData, packetSize);
+}
+
+template<>
+inline bool ValidatePacket<Cl::CQ_FriendSetComrade>(const void* packetData, i32 packetSize)
+{
+	return ValidateSingleWideString(packetData, packetSize);
+}
+
+template<>
+inline bool ValidatePacket<Cl::CQ_FriendUnsetComrade>(const void* packetData, i32 packetSize)
+{
+	return ValidateSingleWideString(packetData, packetSize);
+}
+
+template<>
+inline bool ValidatePacket<Cl::CQ_FriendSetFavorite>(const void* packetData, i32 packetSize)
+{
+	return ValidateSingleWideString(packetData, packetSize);
+}
+
+template<>
+inline bool ValidatePacket<Cl::CQ_FriendUnsetFavorite>(const void* packetData, i32 packetSize)
+{
+	return ValidateSingleWideString(packetData, packetSize);
+}
+
+template<>
+inline bool ValidatePacket<Cl::CQ_FriendRemove>(const void* packetData, i32 packetSize)
+{
+	return ValidateSingleWideString(packetData, packetSize);
+}
+
+template<>
+inline bool ValidatePacket<Cl::CQ_CommunityBlockAdd>(const void* packetData, i32 packetSize)
+{
+	return ValidateSingleWideString(packetData, packetSize);
+}
+
+template<>
+inline bool ValidatePacket<Cl::CQ_CommunityBlockRemove>(const void* packetData, i32 packetSize)
+{
+	return ValidateSingleWideString(packetData, packetSize);
+}
+
+template<>
+inline bool ValidatePacket<Cl::CQ_FriendRequestRespond>(const void* packetData, i32 packetSize)
+{
+	ConstBuffer buff(packetData, packetSize);
+	if(!buff.CanRead(sizeof(u16))) return false;
+	const u16 len = buff.Read<u16>();
+	return packetSize == (i32)(sizeof(u16) + len * sizeof(wchar) + sizeof(u8));
+}
+
+template<>
 inline bool ValidatePacket<Cl::CQ_SellShopItem>(const void* packetData, i32 packetSize)
 {
 	ConstBuffer buff(packetData, packetSize);

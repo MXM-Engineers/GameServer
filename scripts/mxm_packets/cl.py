@@ -1072,13 +1072,13 @@ class ClientSerializer:
 
     def serialize_60219(netid, p: common.PacketReader):
         print('CQ_MailWrite {')
-        print('    field1=%s' % p.read_wstr())
-        print('    field2=%s' % p.read_wstr())
-        print('    field3=%s' % p.read_wstr())
+        print('    nickname=%s' % p.read_wstr())
+        print('    subject=%s' % p.read_wstr())
+        print('    content=%s' % p.read_wstr())
         print('}')
     def serialize_60220(netid, p: common.PacketReader):
         print('CQ_MailRead {')
-        print('    field1=%d' % p.read_i64())
+        print('    mailUID=%d' % p.read_i64())
         print('}')
     def serialize_60221(netid, p: common.PacketReader):
         print('CQ_MailGetAttachment {')
@@ -1087,14 +1087,14 @@ class ClientSerializer:
     def serialize_60222(netid, p: common.PacketReader):
         print('CQ_MailGetAttachmentMulti {')
         n = p.read_u16()
-        print('    attachmentUIDs_count=%d' % n)
+        print('    mailUIDs_count=%d' % n)
         for _ in range(n):
             print('        0x%016x' % int.from_bytes(p.read_raw(8), 'little'))
         print('}')
     
     def serialize_60223(netid, p: common.PacketReader):
         print('CQ_MailMove {')
-        print('    unkFlag=%d' % p.read_u8())
+        print('    moveType=%d' % p.read_u8())
         n = p.read_u16()
         print('    mailUIDs_count=%d' % n)
         for _ in range(n):
@@ -1591,9 +1591,9 @@ class ClientSerializer:
         print('}')
     
     def serialize_60313(netid, p: common.PacketReader):
-        print('CQ_UNKNOWN_60313 {')
-        print('    field1=%s' % p.read_wstr())
-        print('    field2=%d' % int.from_bytes(p.read_raw(8), 'little'))
+        print('CQ_MailReportSpam {')
+        print('    senderNickname=%s' % p.read_wstr())
+        print('    mailUID=%d' % int.from_bytes(p.read_raw(8), 'little'))
         print('    field3=%s' % p.read_wstr())
         print('    field4=%s' % p.read_wstr())
         print('    field5=%s' % p.read_str())
@@ -1743,7 +1743,7 @@ class ClientSerializer:
         print('CQ_RewardRequestFinish {')
         print('}')
     def serialize_60224(netid, p: common.PacketReader):
-        print('Cl_60224 {')
+        print('CQ_MailGetNewMail {')
         print('}')
     def serialize_60225(netid, p: common.PacketReader):
         print('CQ_RequestMissionList {')

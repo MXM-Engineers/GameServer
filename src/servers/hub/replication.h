@@ -290,6 +290,14 @@ struct HubReplication
 	void SendShopItemList(ClientHandle clientHd, const ShopInfo& shop, const ItemCatalogue& catalogue);
 	void SendBuyShopItemResult(ClientHandle clientHd, ErrorType result, ItemDocIndex docIndex);
 	void SendSellShopItemResult(ClientHandle clientHd, ErrorType result, const ItemDocIndex* docIndexes, i32 count, i64 amount);
+	void SendMailUnreadNotice(ClientHandle clientHd, const MailCounts& counts);
+	void SendMailList(ClientHandle clientHd, u8 mailboxType, const eastl::vector<const ProfileMail*>& mails);
+	void SendMailListNewInbox(ClientHandle clientHd, const eastl::vector<const ProfileMail*>& mails);
+	void SendMailRead(ClientHandle clientHd, const ProfileMail& mail);
+	void SendMailWriteResult(ClientHandle clientHd, ErrorType result);
+	void SendMailMoveResult(ClientHandle clientHd, ErrorType result);
+	void SendMailGetAttachmentResult(ClientHandle clientHd, ErrorType result, u64 mailId, i64 expireAt, const eastl::vector<MailItemWire>& taken, const eastl::vector<MailItemWire>& remain);
+	void SendMailReportResult(ClientHandle clientHd, ErrorType result);
 
 	void SendGameReady(ClientHandle clientHd);
 

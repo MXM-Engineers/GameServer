@@ -30,6 +30,7 @@ struct HubGame
 		SortieUID sortieUID = SortieUID::INVALID;
 		u8 friendState = FRIEND_STATE_ONLINE;
 		i64 friendStateAt = 0;
+		u64 mailListedUpTo = 0;
 
 		Player(): clientHd(ClientHandle::INVALID) {}
 
@@ -92,6 +93,11 @@ struct HubGame
 	i64 friendStateIntervalSec = 10;
 	eastl::deque<SocialEvent> socialEvents;
 
+	i32 mailCapacity = 50;
+	i64 mailExpireSec = 0;
+	i64 mailSweepIntervalSec = 60;
+	i64 nextMailSweepAt = 0;
+
 	Time localTime;
 	MatchmakerConnector* matchmaker;
 
@@ -134,6 +140,13 @@ struct HubGame
 	void OnPlayerBlockAdd(ClientHandle clientHd, const wchar* nickname, i32 len);
 	void OnPlayerBlockRemove(ClientHandle clientHd, const wchar* nickname, i32 len);
 	void OnPlayerFriendStateChange(ClientHandle clientHd, u32 state);
+	void OnPlayerMailShowList(ClientHandle clientHd, u8 mailboxType);
+	void OnPlayerMailWrite(ClientHandle clientHd, const wchar* nickname, i32 nicknameLen, const wchar* subject, i32 subjectLen, const wchar* content, i32 contentLen);
+	void OnPlayerMailRead(ClientHandle clientHd, u64 mailId);
+	void OnPlayerMailGetAttachment(ClientHandle clientHd, const u64* mailIds, i32 count);
+	void OnPlayerMailMove(ClientHandle clientHd, u8 moveType, const u64* mailIds, i32 count);
+	void OnPlayerMailGetNewMail(ClientHandle clientHd);
+	void OnPlayerMailReportSpam(ClientHandle clientHd, const wchar* senderNickname, i32 senderNicknameLen, u64 mailId);
 	void OnPlayerSyncActionState(ClientHandle clientHd, ActorUID actorUID, ActionStateID state, i32 param1, i32 param2, f32 rotate, f32 upperRotate);
 	void OnPlayerJukeboxQueueSong(ClientHandle clientHd, SongID songID);
 	void OnPlayerReadyToLoad(ClientHandle clientHd);
@@ -164,6 +177,9 @@ struct HubGame
 	void FriendsOnDisconnect(Account& account);
 	void BroadcastFriendState(const Account& account, u8 state, i64 at);
 	void BroadcastStatusMessage(const Account& account);
+	bool SendSystemMail(const WideString& recipientNickname, const ProfileMail& draft, AccountUID replyTo);
+	void SweepExpiredMail(i64 now);
+	bool ParseMailCommand(ClientHandle clientHd, const wchar* args, i32 len);
 };
 
 SocialPeer PeerOf(const Account& account);

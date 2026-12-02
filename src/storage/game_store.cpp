@@ -486,6 +486,82 @@ bool PlayerProfile::RemoveBlock(AccountUID accountUID)
 	return RemoveContact(&blocks, accountUID);
 }
 
+bool ProfileMail::HasUntakenItems() const
+{
+	foreach_const(it, items) {
+		if(!it->taken) return true;
+	}
+	return false;
+}
+
+bool ProfileMail::HasAttachment() const
+{
+	return money > 0 || ccoin > 0 || HasUntakenItems();
+}
+
+ProfileMail* PlayerProfile::FindMail(u64 mailId)
+{
+	foreach(it, mails) {
+		if(it->mailId == mailId) return &*it;
+	}
+	return nullptr;
+}
+
+const ProfileMail* PlayerProfile::FindMail(u64 mailId) const
+{
+	foreach_const(it, mails) {
+		if(it->mailId == mailId) return &*it;
+	}
+	return nullptr;
+}
+
+void PlayerProfile::AddMail(const ProfileMail& mail)
+{
+	ASSERT(mail.mailId != 0);
+	ASSERT(mail.mailbox == MailBox::MAILBOX_INBOX || mail.mailbox == MailBox::MAILBOX_ARCHIVE);
+	ASSERT(!FindMail(mail.mailId));
+	mails.push_back(mail);
+}
+
+bool PlayerProfile::RemoveMail(u64 mailId)
+{
+	foreach(it, mails) {
+		if(it->mailId != mailId) continue;
+		mails.erase(it);
+		return true;
+	}
+	return false;
+}
+
+i32 PlayerProfile::MailboxCount(MailBox mailbox) const
+{
+	i32 count = 0;
+	foreach_const(it, mails) {
+		if(it->mailbox == mailbox) count++;
+	}
+	return count;
+}
+
+MailCounts PlayerProfile::CountMail() const
+{
+	MailCounts counts;
+	foreach_const(it, mails) {
+		if(it->mailbox == MailBox::MAILBOX_INBOX) {
+			counts.inbox++;
+			if(!it->read) counts.unreadInbox++;
+		}
+		else if(it->mailbox == MailBox::MAILBOX_ARCHIVE) {
+			counts.archive++;
+			if(!it->read) counts.unreadArchive++;
+		}
+		else if(it->mailbox == MailBox::MAILBOX_SHOP) {
+			counts.shop++;
+			if(!it->read) counts.unreadShop++;
+		}
+	}
+	return counts;
+}
+
 bool GameStore::Start(GameStoreBackend* backend_, const char* path, const GameStoreOptions& options_)
 {
 	ASSERT(!running);

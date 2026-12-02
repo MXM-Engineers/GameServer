@@ -407,3 +407,57 @@ inline bool ValidatePacket<Cl::CQ_SellShopItem>(const void* packetData, i32 pack
 	const u16 count = buff.Read<u16>();
 	return packetSize == (i32)(sizeof(LocalActorID) + sizeof(u16) + count * sizeof(Cl::CQ_SellShopItem::Entry));
 }
+
+inline bool SkipWideString(ConstBuffer& buff)
+{
+	if(!buff.CanRead(sizeof(u16))) return false;
+	const u16 len = buff.Read<u16>();
+	if(!buff.CanRead(len * sizeof(wchar))) return false;
+	buff.ReadRaw(len * sizeof(wchar));
+	return true;
+}
+
+inline bool SkipNarrowString(ConstBuffer& buff)
+{
+	if(!buff.CanRead(sizeof(u16))) return false;
+	const u16 len = buff.Read<u16>();
+	if(!buff.CanRead(len)) return false;
+	buff.ReadRaw(len);
+	return true;
+}
+
+template<>
+inline bool ValidatePacket<Cl::CQ_MailWrite>(const void* packetData, i32 packetSize)
+{
+	ConstBuffer buff(packetData, packetSize);
+	return SkipWideString(buff) && SkipWideString(buff) && SkipWideString(buff) && buff.RemainingDataSize() == 0;
+}
+
+template<>
+inline bool ValidatePacket<Cl::CQ_MailGetAttachmentMulti>(const void* packetData, i32 packetSize)
+{
+	ConstBuffer buff(packetData, packetSize);
+	if(!buff.CanRead(sizeof(u16))) return false;
+	const u16 count = buff.Read<u16>();
+	return packetSize == (i32)(sizeof(u16) + count * sizeof(u64));
+}
+
+template<>
+inline bool ValidatePacket<Cl::CQ_MailMove>(const void* packetData, i32 packetSize)
+{
+	ConstBuffer buff(packetData, packetSize);
+	if(!buff.CanRead(sizeof(u8) + sizeof(u16))) return false;
+	buff.Read<u8>();
+	const u16 count = buff.Read<u16>();
+	return packetSize == (i32)(sizeof(u8) + sizeof(u16) + count * sizeof(u64));
+}
+
+template<>
+inline bool ValidatePacket<Cl::CQ_MailReportSpam>(const void* packetData, i32 packetSize)
+{
+	ConstBuffer buff(packetData, packetSize);
+	if(!SkipWideString(buff)) return false;
+	if(!buff.CanRead(sizeof(u64))) return false;
+	buff.Read<u64>();
+	return SkipWideString(buff) && SkipWideString(buff) && SkipNarrowString(buff) && buff.RemainingDataSize() == 0;
+}

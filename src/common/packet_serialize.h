@@ -3169,7 +3169,6 @@ DEFAULT_SERIALIZE(Sv::SN_AccountExtraInfo);
 DEFAULT_SERIALIZE(Sv::SN_GuildChannelEnter);
 DEFAULT_SERIALIZE(Sv::SN_PveComradeInfo);
 DEFAULT_SERIALIZE(Sv::SN_AchieveUpdate);
-DEFAULT_SERIALIZE(Sv::SN_MailUnreadNotice);
 DEFAULT_SERIALIZE(Sv::SN_MutualFriendList);
 DEFAULT_SERIALIZE(Sv::SN_GuildMemberStatus);
 DEFAULT_SERIALIZE(Sv::SN_GamePlayerSyncByInt);
@@ -4127,6 +4126,268 @@ inline const char* PacketSerialize<Sv::SA_ItemTrade>(const void* packetData, con
 		SER("		(itemId=%u itemDocIndex=%u itemCount=%u)", uid, doc, buff.Read<u32>());
 	}
 	SER("	]");
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_MailShowList>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_MailShowList(%d, %d) :: {", Cl::CQ_MailShowList::NET_ID, packetSize);
+	SER("	mailboxType=%u", buff.Read<u8>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_MailWrite>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_MailWrite(%d, %d) :: {", Cl::CQ_MailWrite::NET_ID, packetSize);
+	SER("	nickname='%ls'", buff.ReadWideStringObj().data());
+	SER("	subject='%ls'", buff.ReadWideStringObj().data());
+	u16 contentLen = 0;
+	buff.ReadWideStringObj(&contentLen);
+	SER("	content=<%u chars>", contentLen);
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_MailRead>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_MailRead(%d, %d) :: {", Cl::CQ_MailRead::NET_ID, packetSize);
+	SER("	mailUID=%llu", (unsigned long long)buff.Read<u64>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_MailGetAttachment>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_MailGetAttachment(%d, %d) :: {", Cl::CQ_MailGetAttachment::NET_ID, packetSize);
+	SER("	mailUID=%llu", (unsigned long long)buff.Read<u64>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_MailGetAttachmentMulti>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_MailGetAttachmentMulti(%d, %d) :: {", Cl::CQ_MailGetAttachmentMulti::NET_ID, packetSize);
+	const u16 count = buff.Read<u16>();
+	SER("	mailUIDs(%u)=[", count);
+	for(i32 i = 0; i < count; i++) {
+		SER("		%llu", (unsigned long long)buff.Read<u64>());
+	}
+	SER("	]");
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_MailMove>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_MailMove(%d, %d) :: {", Cl::CQ_MailMove::NET_ID, packetSize);
+	SER("	moveType=%u", buff.Read<u8>());
+	const u16 count = buff.Read<u16>();
+	SER("	mailUIDs(%u)=[", count);
+	for(i32 i = 0; i < count; i++) {
+		SER("		%llu", (unsigned long long)buff.Read<u64>());
+	}
+	SER("	]");
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_MailGetNewMail>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	SER("CQ_MailGetNewMail(%d, %d) :: {}", Cl::CQ_MailGetNewMail::NET_ID, packetSize);
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_MailReportSpam>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_MailReportSpam(%d, %d) :: {", Cl::CQ_MailReportSpam::NET_ID, packetSize);
+	SER("	senderNickname='%ls'", buff.ReadWideStringObj().data());
+	SER("	mailUID=%llu", (unsigned long long)buff.Read<u64>());
+	SER("	text1='%ls'", buff.ReadWideStringObj().data());
+	SER("	text2='%ls'", buff.ReadWideStringObj().data());
+	const u16 dateLen = buff.Read<u16>();
+	const eastl::fixed_string<char,64> date((const char*)buff.ReadRaw(dateLen), dateLen);
+	SER("	dateText='%s'", date.c_str());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SN_MailUnreadNotice>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SN_MailUnreadNotice(%d, %d) :: {", Sv::SN_MailUnreadNotice::NET_ID, packetSize);
+	SER("	unreadInboxMailCount=%u", buff.Read<u16>());
+	SER("	unreadArchivedMailCount=%u", buff.Read<u16>());
+	SER("	unreadShopMailCount=%u", buff.Read<u16>());
+	SER("	inboxMailCount=%u", buff.Read<u16>());
+	SER("	archivedMailCount=%u", buff.Read<u16>());
+	SER("	shopMailCount=%u", buff.Read<u16>());
+	const u16 count = buff.Read<u16>();
+	SER("	newAttachmentsPending(%u)=[", count);
+	for(i32 i = 0; i < count; i++) {
+		SER("		%d", buff.Read<i32>());
+	}
+	SER("	]");
+	SER("}");
+	return str.data();
+}
+
+inline void SerializeMailExList(eastl::fixed_string<char,8192,true>& str, ConstBuffer& buff)
+{
+	const u16 count = buff.Read<u16>();
+	SER("	mailList(%u)=[", count);
+	for(i32 i = 0; i < count; i++) {
+		const i64 mailId = buff.Read<i64>();
+		const i64 sent = buff.Read<i64>();
+		const i64 expire = buff.Read<i64>();
+		const u8 isRead = buff.Read<u8>();
+		const u8 isGM = buff.Read<u8>();
+		const u8 hasAttachment = buff.Read<u8>();
+		const eastl::fixed_string<wchar,256> from = buff.ReadWideStringObj();
+		const eastl::fixed_string<wchar,256> subject = buff.ReadWideStringObj();
+		SER("		(mailId=%lld sendUTCDate=%lld expireUTCDate=%lld isRead=%u isGMMail=%u hasAttachment=%u from='%ls' subject='%ls'", (long long)mailId, (long long)sent, (long long)expire, isRead, isGM, hasAttachment, from.data(), subject.data());
+		const u16 items = buff.Read<u16>();
+		for(i32 j = 0; j < items; j++) {
+			SER("			item=%u", buff.Read<u32>());
+		}
+		SER("		)");
+	}
+	SER("	]");
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SN_MailList>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SN_MailList(%d, %d) :: {", Sv::SN_MailList::NET_ID, packetSize);
+	SER("	packetNum=%u", buff.Read<u8>());
+	SER("	mailboxType=%u", buff.Read<u8>());
+	SerializeMailExList(str, buff);
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SN_MailListNewInbox>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SN_MailListNewInbox(%d, %d) :: {", Sv::SN_MailListNewInbox::NET_ID, packetSize);
+	SER("	mailboxType=%u", buff.Read<u8>());
+	SerializeMailExList(str, buff);
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SN_MailRead>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SN_MailRead(%d, %d) :: {", Sv::SN_MailRead::NET_ID, packetSize);
+	SER("	mailId=%lld", (long long)buff.Read<i64>());
+	SER("	isRead=%u", buff.Read<u8>());
+	SER("	isGMMail=%u", buff.Read<u8>());
+	SER("	fromNickname='%ls'", buff.ReadWideStringObj().data());
+	SER("	subject='%ls'", buff.ReadWideStringObj().data());
+	u16 contentLen = 0;
+	buff.ReadWideStringObj(&contentLen);
+	SER("	content=<%u chars>", contentLen);
+	SER("	sendUTCDate=%lld", (long long)buff.Read<i64>());
+	SER("	expireUTCDate=%lld", (long long)buff.Read<i64>());
+	SER("	money=%lld", (long long)buff.Read<i64>());
+	SER("	exp=%lld", (long long)buff.Read<i64>());
+	SER("	ccoin=%lld", (long long)buff.Read<i64>());
+	SER("	guildFund=%u", buff.Read<u32>());
+	const u16 count = buff.Read<u16>();
+	SER("	itemList(%u)=[", count);
+	for(i32 i = 0; i < count; i++) {
+		const u32 index = buff.Read<u32>();
+		SER("		(itemIndex=%u itemCount=%u)", index, buff.Read<u32>());
+	}
+	SER("	]");
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SN_MailGetAttachmentResult>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SN_MailGetAttachmentResult(%d, %d) :: {", Sv::SN_MailGetAttachmentResult::NET_ID, packetSize);
+	SER("	nErrorType=%u", buff.Read<u32>());
+	SER("	mailId=%lld", (long long)buff.Read<i64>());
+	SER("	expireUTCDate=%lld", (long long)buff.Read<i64>());
+	for(i32 list = 0; list < 2; list++) {
+		const u16 count = buff.Read<u16>();
+		SER("	%s(%u)=[", list == 0 ? "takenItems" : "remainItems", count);
+		for(i32 i = 0; i < count; i++) {
+			const u32 index = buff.Read<u32>();
+			SER("		(itemIndex=%u itemCount=%u)", index, buff.Read<u32>());
+		}
+		SER("	]");
+	}
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SN_MailWriteResult>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SN_MailWriteResult(%d, %d) :: {", Sv::SN_MailWriteResult::NET_ID, packetSize);
+	SER("	nErrorType=%u", buff.Read<u32>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SN_MailMoveResult>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SN_MailMoveResult(%d, %d) :: {", Sv::SN_MailMoveResult::NET_ID, packetSize);
+	SER("	nErrorType=%u", buff.Read<u32>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_NpReportMail>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_NpReportMail(%d, %d) :: {", Sv::SA_NpReportMail::NET_ID, packetSize);
+	SER("	result=%u", buff.Read<u32>());
 	SER("}");
 	return str.data();
 }

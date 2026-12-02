@@ -51,6 +51,9 @@ bool CConfigHub::ParseLine(const char* line)
 	if(EA::StdC::Sscanf(line, "ServiceRuleMaxBlockCount=%d", &ServiceRuleMaxBlockCount) == 1) return true;
 	if(EA::StdC::Sscanf(line, "ServiceRuleCommunityChangeStateIntervalMS=%d", &ServiceRuleCommunityChangeStateIntervalMS) == 1) return true;
 	if(EA::StdC::Sscanf(line, "FriendRequestMaxPending=%d", &FriendRequestMaxPending) == 1) return true;
+	if(EA::StdC::Sscanf(line, "DefaultMailCapacity=%d", &DefaultMailCapacity) == 1) return true;
+	if(EA::StdC::Sscanf(line, "MailExpireDays=%d", &MailExpireDays) == 1) return true;
+	if(EA::StdC::Sscanf(line, "MailExpirySweepSec=%d", &MailExpirySweepSec) == 1) return true;
 	if(ParseIdList(line, "RegionBanMaster=", regionBanMaster)) return true;
 	if(ParseIdList(line, "RegionNewMaster=", regionNewMaster)) return true;
 	if(ParseIdList(line, "EventBanMaster=", eventBanMaster)) return true;
@@ -142,6 +145,9 @@ bool CConfigHub::SaveConfigFile()
 	out.append_sprintf("ServiceRuleMaxBlockCount=%d\n", ServiceRuleMaxBlockCount);
 	out.append_sprintf("ServiceRuleCommunityChangeStateIntervalMS=%d\n", ServiceRuleCommunityChangeStateIntervalMS);
 	out.append_sprintf("FriendRequestMaxPending=%d\n", FriendRequestMaxPending);
+	out.append_sprintf("DefaultMailCapacity=%d\n", DefaultMailCapacity);
+	out.append_sprintf("MailExpireDays=%d\n", MailExpireDays);
+	out.append_sprintf("MailExpirySweepSec=%d\n", MailExpirySweepSec);
 	AppendIdList(out, "RegionBanMaster", regionBanMaster);
 	AppendIdList(out, "RegionNewMaster", regionNewMaster);
 	AppendIdList(out, "EventBanMaster", eventBanMaster);
@@ -192,6 +198,9 @@ void CConfigHub::Print() const
 	LOG("	ServiceRuleMaxBlockCount=%d", ServiceRuleMaxBlockCount);
 	LOG("	ServiceRuleCommunityChangeStateIntervalMS=%d", ServiceRuleCommunityChangeStateIntervalMS);
 	LOG("	FriendRequestMaxPending=%d", FriendRequestMaxPending);
+	LOG("	DefaultMailCapacity=%d", DefaultMailCapacity);
+	LOG("	MailExpireDays=%d", MailExpireDays);
+	LOG("	MailExpirySweepSec=%d", MailExpirySweepSec);
 	LogIdList("RegionBanMaster", regionBanMaster);
 	LogIdList("RegionNewMaster", regionNewMaster);
 	LogIdList("EventBanMaster", eventBanMaster);

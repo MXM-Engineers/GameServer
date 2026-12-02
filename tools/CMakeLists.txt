@@ -23,6 +23,7 @@ add_executable(test_accounts ${TOOL_COMMON_SOURCES}
 	${SRC_DIR}/storage/account_directory.cpp
 	${SRC_DIR}/storage/game_db.cpp
 	${SRC_DIR}/storage/game_db_social.cpp
+	${SRC_DIR}/storage/game_db_mail.cpp
 	${SRC_DIR}/storage/game_store.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/accounts/test_accounts.cpp)
 target_include_directories(test_accounts PRIVATE ${TOOL_COMMON_INCLUDES})
@@ -38,10 +39,12 @@ add_executable(test_game_store ${TOOL_COMMON_SOURCES}
 	${SRC_DIR}/storage/account_directory.cpp
 	${SRC_DIR}/storage/game_db.cpp
 	${SRC_DIR}/storage/game_db_social.cpp
+	${SRC_DIR}/storage/game_db_mail.cpp
 	${SRC_DIR}/storage/game_store.cpp
 	${SRC_DIR}/common/utils.cpp
 	${SRC_DIR}/mxm/item_content.cpp
 	${SRC_DIR}/servers/hub/shop.cpp
+	${SRC_DIR}/servers/hub/mail.cpp
 	${EXTERNAL_DIR}/tinyxml2-8.0.0/tinyxml2.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/game_store/test_game_store.cpp)
 target_include_directories(test_game_store PRIVATE ${TOOL_COMMON_INCLUDES})

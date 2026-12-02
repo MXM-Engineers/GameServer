@@ -76,6 +76,17 @@ enum class InvenType: u8
 	WAREHOUSE = 1
 };
 
+enum class MailBox : i32
+{
+	MAILBOX_INVALID = -1, //default case is UKNOWN_MAILBOX_TYPE
+	MAILBOX_INBOX = 0,
+	MAILBOX_ARCHIVE,
+	MAILBOX_DELETED,
+	MAILBOX_BLOCKED,
+	MAILBOX_SHOP,
+	MAILBOX_MAX
+};
+
 enum class AssetChangeReason: i32
 {
 	UNKNOWN = 0,
@@ -254,6 +265,20 @@ enum class ErrorType: u32
 	FRIEND_FAVORITE_NOT_FOUND = 290,
 	FRIEND_FAVORITE_DB_ERROR = 291,
 	WHISPER_SEND_BLOCKED = 298,
+	MAIL_WRITE_INVALID_NICKNAME = 331,
+	MAIL_WRITE_BLOCKED = 332,
+	MAIL_GET_ATTACHMENT_NOT_ENOUGH_INVENTORY = 333,
+	MAIL_GET_ATTACHMENT_NO_ATTACHMENT = 334,
+	MAIL_MOVE_ARCHIVE_FAIL_ARCHIVE_FULL = 335,
+	MAIL_MOVE_DELETE_FAIL_HAS_ITEM = 336,
+	MAIL_MOVE_ARCHIVE_FAIL_ALREADY_ARCHIVED = 337,
+	MAIL_EMPTY_NICKNAME = 338,
+	MAIL_EMPTY_SUBJECT = 339,
+	MAIL_EMPTY_CONTENTS = 340,
+	MAIL_EXCESS_NICKNAME = 341,
+	MAIL_EXCESS_SUBJECT = 342,
+	MAIL_EXCESS_CONTENTS = 343,
+	MAIL_SEND_ARCHIVE_FAIL_ARCHIVE_FULL = 345,
 	FRIEND_COMRADE_YOURSELF = 349,
 	FRIEND_COMRADE_NOT_FOUND = 350,
 	FRIEND_COMRADE_NOT_FRIEND = 351,
@@ -2789,12 +2814,12 @@ PUSH_PACKED
 struct CQ_MailWrite
 {
 	enum { NET_ID = 60219 };
-	u16 wstring_1_len;
-	wchar wstring_1[1];
-	u16 wstring_2_len;
-	wchar wstring_2[1];
-	u16 wstring_3_len;
-	wchar wstring_3[1];
+	u16 nickname_len;
+	wchar nickname[1];
+	u16 subject_len;
+	wchar subject[1];
+	u16 content_len;
+	wchar content[1];
 };
 POP_PACKED
 
@@ -2802,7 +2827,7 @@ PUSH_PACKED
 struct CQ_MailRead
 {
 	enum { NET_ID = 60220 };
-	u64 target_user_id_u64; // 8 bytes
+	u64 mailUID;
 };
 POP_PACKED
 ASSERT_SIZE(CQ_MailRead, 8);
@@ -2820,7 +2845,7 @@ PUSH_PACKED
 struct CQ_MailGetAttachmentMulti
 {
 	enum { NET_ID = 60222 };
-	VEC(u64, attachmentUIDs);
+	VEC(u64, mailUIDs);
 
 
 };
@@ -2837,7 +2862,7 @@ struct CQ_MailMove
 POP_PACKED
 
 PUSH_PACKED
-struct CQ_UNKNOWN_60224
+struct CQ_MailGetNewMail
 {
 	enum { NET_ID = 60224 };
 };
@@ -3820,18 +3845,18 @@ struct CA_UNKNOWN_60312
 POP_PACKED
 
 PUSH_PACKED
-struct CQ_UNKNOWN_60313
+struct CQ_MailReportSpam
 {
 	enum { NET_ID = 60313 };
-	u16 text0_wstring_len;
-	wchar text0_wstring[1];
-	u64 value_u64;
-	u16 text1_wstring_len;
-	wchar text1_wstring[1];
-	u16 text2_wstring_len;
-	wchar text2_wstring[1];
-	u16 ansi_string_len;
-	char ansi_string[1];
+	u16 senderNickname_len;
+	wchar senderNickname[1];
+	u64 mailUID;
+	u16 text1_len;
+	wchar text1[1];
+	u16 text2_len;
+	wchar text2[1];
+	u16 dateText_len;
+	char dateText[1];
 };
 POP_PACKED
 

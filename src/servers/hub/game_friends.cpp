@@ -157,7 +157,7 @@ void HubGame::ReplaySocialEvents(Account& account)
 {
 	foreach(it, socialEvents) {
 		if(it->accountUID != account.UID || it->seq <= account.profile.storeSeq) continue;
-		LOG("HubGame :: account %u: replaying a friend change (seq %llu) stored after its profile was read (seq %llu)", (u32)account.UID, (unsigned long long)it->seq, (unsigned long long)account.profile.storeSeq);
+		LOG("HubGame :: account %u: replaying a stored change (seq %llu) stored after its profile was read (seq %llu)", (u32)account.UID, (unsigned long long)it->seq, (unsigned long long)account.profile.storeSeq);
 		it->apply(account);
 		it->seq = 0;
 	}

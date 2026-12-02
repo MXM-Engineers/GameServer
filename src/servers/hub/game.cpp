@@ -30,6 +30,9 @@ void HubGame::Init(Server* server_, const ClientLocalMapping* plidMap_)
 	socialLimits.maxBlocks = Config().ServiceRuleMaxBlockCount;
 	socialLimits.maxPendingRequests = Config().FriendRequestMaxPending;
 	friendStateIntervalSec = Config().ServiceRuleCommunityChangeStateIntervalMS / 1000;
+	mailCapacity = Config().DefaultMailCapacity;
+	mailExpireSec = (i64)Config().MailExpireDays * 24 * 3600;
+	mailSweepIntervalSec = Config().MailExpirySweepSec;
 
 	LoadMap();
 }
@@ -40,7 +43,12 @@ void HubGame::Update(Time localTime_)
 
 	localTime = localTime_;
 	GetGameStore().RunFinishedTasks();
-	PruneSocialEvents((i64)time(nullptr));
+	const i64 now = (i64)time(nullptr);
+	PruneSocialEvents(now);
+	if(now >= nextMailSweepAt) {
+		SweepExpiredMail(now);
+		nextMailSweepAt = now + mailSweepIntervalSec;
+	}
 	world.Update(localTime);
 	replication.FrameEnd();
 }
@@ -1385,6 +1393,10 @@ bool HubGame::ParseChatCommand(ClientHandle clientHd, const wchar* msg, const i3
 
 	if(msg[0] == L'!') {
 		msg++;
+
+		if(len >= 5 && EA::StdC::Strncmp(msg, L"mail", 4) == 0 && (len == 5 || msg[4] == L' ')) {
+			return ParseMailCommand(clientHd, msg + 4, len - 5);
+		}
 
 		if(EA::StdC::Strncmp(msg, L"lego", 4) == 0) {
 			WorldHub::ActorCore* playerActor = world.FindPlayerActor(playerActorUID[userID]);

@@ -31,6 +31,9 @@ struct CConfigHub
 	i32 ServiceRuleMaxBlockCount = 99;
 	i32 ServiceRuleCommunityChangeStateIntervalMS = 10000;
 	i32 FriendRequestMaxPending = 99;
+	i32 DefaultMailCapacity = 50;
+	i32 MailExpireDays = 30;
+	i32 MailExpirySweepSec = 60;
 	eastl::fixed_vector<i32,16> regionBanMaster = {};
 	eastl::fixed_vector<i32,16> regionNewMaster = {};
 	eastl::fixed_vector<i32,16> eventBanMaster = {};

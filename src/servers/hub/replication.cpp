@@ -8,6 +8,7 @@
 
 #include "config.h"
 #include "coordinator.h" // AccountData
+#include "game.h"
 #include <mxm/game_content.h>
 
 
@@ -832,6 +833,191 @@ void HubReplication::SendSellShopItemResult(ClientHandle clientHd, ErrorType res
 	SendPacket(clientHd, packet);
 }
 
+enum {
+	MAIL_PACKET_CAPACITY = 8000
+};
+
+static i64 MailWireTime(i64 unixTime)
+{
+	return FriendWireTime(unixTime);
+}
+
+static const WideString& MailWireSubject(const ProfileMail& mail)
+{
+	return mail.templateKey.empty() ? mail.subject : mail.templateKey;
+}
+
+static const WideString& MailWireContent(const ProfileMail& mail)
+{
+	return mail.templateKey.empty() ? mail.content : mail.templateArgs;
+}
+
+static i32 MailExWireSize(const ProfileMail& mail)
+{
+	i32 untaken = 0;
+	foreach_const(it, mail.items) {
+		if(!it->taken) untaken++;
+	}
+	return (i32)(sizeof(i64) * 3 + sizeof(u8) * 3 + sizeof(u16) + mail.fromNickname.size() * sizeof(wchar) +
+		sizeof(u16) + MailWireSubject(mail).size() * sizeof(wchar) + sizeof(u16) + untaken * sizeof(u32));
+}
+
+template<typename Packet, u32 CAPACITY>
+static void WriteMailEx(PacketWriter<Packet,CAPACITY>& packet, const ProfileMail& mail)
+{
+	packet.template Write<i64>((i64)mail.mailId);
+	packet.template Write<i64>(MailWireTime(mail.sentAt));
+	packet.template Write<i64>(MailWireTime(mail.expireAt));
+	packet.template Write<u8>(mail.read ? 1 : 0);
+	packet.template Write<u8>(mail.gm ? 1 : 0);
+	packet.template Write<u8>(mail.HasAttachment() ? 1 : 0);
+	packet.WriteStringObj(mail.fromNickname.data(), (i32)mail.fromNickname.size());
+	const WideString& subject = MailWireSubject(mail);
+	packet.WriteStringObj(subject.data(), (i32)subject.size());
+	u16 untaken = 0;
+	foreach_const(it, mail.items) {
+		if(!it->taken) untaken++;
+	}
+	packet.template Write<u16>(untaken);
+	foreach_const(it, mail.items) {
+		if(!it->taken) packet.template Write<u32>((u32)it->docIndex);
+	}
+}
+
+void HubReplication::SendMailUnreadNotice(ClientHandle clientHd, const MailCounts& counts)
+{
+	PacketWriter<Sv::SN_MailUnreadNotice> packet;
+	packet.Write<u16>(counts.unreadInbox);
+	packet.Write<u16>(counts.unreadArchive);
+	packet.Write<u16>(counts.unreadShop);
+	packet.Write<u16>(counts.inbox);
+	packet.Write<u16>(counts.archive);
+	packet.Write<u16>(counts.shop);
+	packet.Write<u16>(0);
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendMailList(ClientHandle clientHd, u8 mailboxType, const eastl::vector<const ProfileMail*>& mails)
+{
+	u8 packetNum = 1;
+	i32 next = 0;
+	do {
+		PacketWriter<Sv::SN_MailList,MAIL_PACKET_CAPACITY> packet;
+		i32 used = (i32)(sizeof(u8) * 2 + sizeof(u16));
+		i32 end = next;
+		while(end < (i32)mails.size() && used + MailExWireSize(*mails[end]) <= MAIL_PACKET_CAPACITY) {
+			used += MailExWireSize(*mails[end]);
+			end++;
+		}
+		ASSERT(end > next || mails.empty());
+
+		const bool last = end >= (i32)mails.size();
+		packet.Write<u8>(last ? (u8)(packetNum | 0x80) : packetNum);
+		packet.Write<u8>(mailboxType);
+		packet.Write<u16>((u16)(end - next));
+		for(i32 i = next; i < end; i++) {
+			WriteMailEx(packet, *mails[i]);
+		}
+		SendPacket(clientHd, packet);
+
+		next = end;
+		packetNum++;
+	} while(next < (i32)mails.size());
+}
+
+void HubReplication::SendMailListNewInbox(ClientHandle clientHd, const eastl::vector<const ProfileMail*>& mails)
+{
+	i32 next = 0;
+	do {
+		PacketWriter<Sv::SN_MailListNewInbox,MAIL_PACKET_CAPACITY> packet;
+		i32 used = (i32)(sizeof(u8) + sizeof(u16));
+		i32 end = next;
+		while(end < (i32)mails.size() && used + MailExWireSize(*mails[end]) <= MAIL_PACKET_CAPACITY) {
+			used += MailExWireSize(*mails[end]);
+			end++;
+		}
+		ASSERT(end > next || mails.empty());
+
+		packet.Write<u8>((u8)MailBox::MAILBOX_INBOX);
+		packet.Write<u16>((u16)(end - next));
+		for(i32 i = next; i < end; i++) {
+			WriteMailEx(packet, *mails[i]);
+		}
+		SendPacket(clientHd, packet);
+		next = end;
+	} while(next < (i32)mails.size());
+}
+
+void HubReplication::SendMailRead(ClientHandle clientHd, const ProfileMail& mail)
+{
+	PacketWriter<Sv::SN_MailRead,MAIL_PACKET_CAPACITY> packet;
+	packet.Write<i64>((i64)mail.mailId);
+	packet.Write<u8>(mail.read ? 1 : 0);
+	packet.Write<u8>(mail.gm ? 1 : 0);
+	packet.WriteStringObj(mail.fromNickname.data(), (i32)mail.fromNickname.size());
+	const WideString& subject = MailWireSubject(mail);
+	packet.WriteStringObj(subject.data(), (i32)subject.size());
+	const WideString& content = MailWireContent(mail);
+	packet.WriteStringObj(content.data(), (i32)content.size());
+	packet.Write<i64>(MailWireTime(mail.sentAt));
+	packet.Write<i64>(MailWireTime(mail.expireAt));
+	packet.Write<i64>(mail.money);
+	packet.Write<i64>(mail.exp);
+	packet.Write<i64>(mail.ccoin);
+	packet.Write<u32>((u32)mail.guildFund);
+	u16 untaken = 0;
+	foreach_const(it, mail.items) {
+		if(!it->taken) untaken++;
+	}
+	packet.Write<u16>(untaken);
+	foreach_const(it, mail.items) {
+		if(it->taken) continue;
+		packet.Write<u32>((u32)it->docIndex);
+		packet.Write<u32>((u32)it->count);
+	}
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendMailWriteResult(ClientHandle clientHd, ErrorType result)
+{
+	Sv::SN_MailWriteResult packet;
+	packet.nErrorType = (u32)result;
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendMailMoveResult(ClientHandle clientHd, ErrorType result)
+{
+	Sv::SN_MailMoveResult packet;
+	packet.nErrorType = (u32)result;
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendMailGetAttachmentResult(ClientHandle clientHd, ErrorType result, u64 mailId, i64 expireAt, const eastl::vector<MailItemWire>& taken, const eastl::vector<MailItemWire>& remain)
+{
+	PacketWriter<Sv::SN_MailGetAttachmentResult,1024> packet;
+	packet.Write<u32>((u32)result);
+	packet.Write<i64>((i64)mailId);
+	packet.Write<i64>(MailWireTime(expireAt));
+	packet.Write<u16>((u16)taken.size());
+	foreach_const(it, taken) {
+		packet.Write<u32>((u32)it->docIndex);
+		packet.Write<u32>((u32)it->count);
+	}
+	packet.Write<u16>((u16)remain.size());
+	foreach_const(it, remain) {
+		packet.Write<u32>((u32)it->docIndex);
+		packet.Write<u32>((u32)it->count);
+	}
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendMailReportResult(ClientHandle clientHd, ErrorType result)
+{
+	Sv::SA_NpReportMail packet;
+	packet.result = (u32)result;
+	SendPacket(clientHd, packet);
+}
+
 void HubReplication::SendAccountDataLobby(ClientHandle clientHd, const Account& account, const SocialWire& social)
 {
 	// SN_RegionServicePolicy
@@ -1187,20 +1373,7 @@ void HubReplication::SendAccountDataLobby(ClientHandle clientHd, const Account& 
 		SendPacket(clientHd, packet);
 	}
 
-	// SN_MailUnreadNotice
-	{
-		PacketWriter<Sv::SN_MailUnreadNotice> packet;
-
-		packet.Write<u16>(1); // unreadInboxMailCount
-		packet.Write<u16>(0); // unreadArchivedMailCount
-		packet.Write<u16>(4); // unreadShopMailCount
-		packet.Write<u16>(3); // inboxMailCount
-		packet.Write<u16>(3); // archivedMailCount
-		packet.Write<u16>(16); // shopMailCount
-		packet.Write<u16>(0); // newAttachmentsPending_count
-
-		SendPacket(clientHd, packet);
-	}
+	SendMailUnreadNotice(clientHd, account.profile.CountMail());
 
 	SendWarehouseItems(clientHd, account.profile);
 

@@ -39,6 +39,12 @@ struct SqliteGameStore: GameStoreBackend
 	bool RemoveBlock(AccountUID accountUID, AccountUID blockedUID, ErrorType* out) override;
 	bool IsBlocked(AccountUID owner, AccountUID other, bool* out) override;
 
+	bool InsertMail(AccountUID owner, i32 inboxCapacity, i64 now, ProfileMail* mail, ErrorType* out) override;
+	bool MarkMailRead(AccountUID owner, u64 mailId) override;
+	bool MoveMail(AccountUID owner, u64 mailId, MailBox to, i64 at) override;
+	bool TakeMailAttachments(AccountUID owner, u64 mailId, const i32* itemSlots, i32 itemSlotCount, i64 money, i64 ccoin) override;
+	bool AddMailReport(AccountUID reporter, u64 mailId, i64 at) override;
+
 private:
 	bool SeedMasters(AccountUID accountUID, i64 now, const ProfileSeed& seed);
 	bool LoadMasters(AccountUID accountUID, PlayerProfile* out);
@@ -55,4 +61,6 @@ private:
 	bool LoadContacts(const char* sql, AccountUID accountUID, eastl::vector<ProfileContact>* out);
 	bool PairExists(const char* sql, AccountUID a, AccountUID b, bool* out);
 	bool CountFor(const char* sql, AccountUID accountUID, i64* out);
+	bool ExpireMail(AccountUID accountUID, i64 now);
+	bool LoadMail(AccountUID accountUID, PlayerProfile* out);
 };

@@ -111,7 +111,45 @@ static const char* const g_GameMigrations[] = {
 	"	created_at BIGINT NOT NULL,"
 	"	PRIMARY KEY(owner_uid, blocked_uid)"
 	");"
-	"CREATE INDEX blocks_blocked ON blocks(blocked_uid);"
+	"CREATE INDEX blocks_blocked ON blocks(blocked_uid);",
+
+	"CREATE TABLE mails("
+	"	mail_id BIGINT PRIMARY KEY,"
+	"	owner_uid INTEGER NOT NULL,"
+	"	mailbox INTEGER NOT NULL,"
+	"	is_read INTEGER NOT NULL DEFAULT 0,"
+	"	kind INTEGER NOT NULL,"
+	"	is_gm INTEGER NOT NULL DEFAULT 0,"
+	"	from_uid INTEGER,"
+	"	from_nickname TEXT NOT NULL,"
+	"	subject TEXT NOT NULL,"
+	"	content TEXT NOT NULL,"
+	"	template_key TEXT,"
+	"	template_args TEXT,"
+	"	money BIGINT NOT NULL DEFAULT 0 CHECK(money >= 0),"
+	"	exp BIGINT NOT NULL DEFAULT 0 CHECK(exp >= 0),"
+	"	ccoin BIGINT NOT NULL DEFAULT 0 CHECK(ccoin >= 0),"
+	"	guild_fund INTEGER NOT NULL DEFAULT 0,"
+	"	sent_at BIGINT NOT NULL,"
+	"	expire_at BIGINT,"
+	"	deleted_at BIGINT"
+	");"
+	"CREATE INDEX mails_owner_box ON mails(owner_uid, mailbox);"
+	"CREATE INDEX mails_expire ON mails(expire_at);"
+	"CREATE TABLE mail_items("
+	"	mail_id BIGINT NOT NULL,"
+	"	slot INTEGER NOT NULL,"
+	"	item_index BIGINT NOT NULL,"
+	"	item_count INTEGER NOT NULL CHECK(item_count > 0),"
+	"	taken INTEGER NOT NULL DEFAULT 0,"
+	"	PRIMARY KEY(mail_id, slot)"
+	");"
+	"CREATE TABLE mail_reports("
+	"	reporter_uid INTEGER NOT NULL,"
+	"	mail_id BIGINT NOT NULL,"
+	"	created_at BIGINT NOT NULL,"
+	"	PRIMARY KEY(reporter_uid, mail_id)"
+	");"
 };
 
 bool SqliteGameStore::Open(const char* path)
@@ -226,7 +264,9 @@ bool SqliteGameStore::LoadProfile(AccountUID accountUID, i64 now, const ProfileS
 	if(!LoadSettings(accountUID, out)) return false;
 	if(!SeedWallet(accountUID, now, seed, out)) return false;
 	if(!LoadWallet(accountUID, out)) return false;
-	return LoadSocial(accountUID, out);
+	if(!LoadSocial(accountUID, out)) return false;
+	if(!ExpireMail(accountUID, now)) return false;
+	return LoadMail(accountUID, out);
 }
 
 bool SqliteGameStore::SeedMasters(AccountUID accountUID, i64 now, const ProfileSeed& seed)

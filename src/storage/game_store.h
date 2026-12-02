@@ -195,6 +195,74 @@ struct ProfileContact
 	SocialPeer peer;
 };
 
+enum {
+	MAIL_NICKNAME_MAX_LEN = 16,
+	MAIL_SUBJECT_MAX_LEN = 25,
+	MAIL_CONTENT_MAX_LEN = 800,
+	MAIL_MAX_ITEMS = 16
+};
+
+enum class MailKind: u8
+{
+	PLAYER = 0,
+	SYSTEM = 1
+};
+
+enum class MailMoveType: u8
+{
+	KEEP = 1,
+	DISCARD = 2
+};
+
+struct MailItem
+{
+	i32 slot = 0;
+	ItemDocIndex docIndex = ItemDocIndex::INVALID;
+	i32 count = 0;
+	bool taken = false;
+};
+
+struct MailItemWire
+{
+	ItemDocIndex docIndex;
+	i32 count;
+};
+
+struct ProfileMail
+{
+	u64 mailId = 0;
+	MailBox mailbox = MailBox::MAILBOX_INBOX;
+	bool read = false;
+	MailKind kind = MailKind::PLAYER;
+	bool gm = false;
+	AccountUID fromUID = AccountUID::INVALID;
+	WideString fromNickname;
+	WideString subject;
+	WideString content;
+	WideString templateKey;
+	WideString templateArgs;
+	i64 sentAt = 0;
+	i64 expireAt = 0;
+	i64 money = 0;
+	i64 exp = 0;
+	i64 ccoin = 0;
+	i32 guildFund = 0;
+	eastl::vector<MailItem> items;
+
+	bool HasUntakenItems() const;
+	bool HasAttachment() const;
+};
+
+struct MailCounts
+{
+	u16 unreadInbox = 0;
+	u16 unreadArchive = 0;
+	u16 unreadShop = 0;
+	u16 inbox = 0;
+	u16 archive = 0;
+	u16 shop = 0;
+};
+
 struct PlayerProfile
 {
 	AccountUID accountUID = AccountUID::INVALID;
@@ -220,6 +288,7 @@ struct PlayerProfile
 	eastl::vector<ProfileContact> requestsIn;
 	eastl::vector<ProfileContact> requestsOut;
 	eastl::vector<ProfileContact> blocks;
+	eastl::vector<ProfileMail> mails;
 
 	ProfileMaster* FindMaster(ClassType classType);
 	const ProfileMaster* FindMaster(ClassType classType) const;
@@ -270,6 +339,13 @@ struct PlayerProfile
 	bool RemoveRequestOut(AccountUID accountUID);
 	void AddBlock(const ProfileContact& entry);
 	bool RemoveBlock(AccountUID accountUID);
+
+	ProfileMail* FindMail(u64 mailId);
+	const ProfileMail* FindMail(u64 mailId) const;
+	void AddMail(const ProfileMail& mail);
+	bool RemoveMail(u64 mailId);
+	i32 MailboxCount(MailBox mailbox) const;
+	MailCounts CountMail() const;
 };
 
 struct ProfileSeed
@@ -339,6 +415,12 @@ struct GameStoreBackend
 	virtual bool AddBlock(AccountUID accountUID, AccountUID blockedUID, i64 at, const SocialLimits& limits, ErrorType* out) = 0;
 	virtual bool RemoveBlock(AccountUID accountUID, AccountUID blockedUID, ErrorType* out) = 0;
 	virtual bool IsBlocked(AccountUID owner, AccountUID other, bool* out) = 0;
+
+	virtual bool InsertMail(AccountUID owner, i32 inboxCapacity, i64 now, ProfileMail* mail, ErrorType* out) = 0;
+	virtual bool MarkMailRead(AccountUID owner, u64 mailId) = 0;
+	virtual bool MoveMail(AccountUID owner, u64 mailId, MailBox to, i64 at) = 0;
+	virtual bool TakeMailAttachments(AccountUID owner, u64 mailId, const i32* itemSlots, i32 itemSlotCount, i64 money, i64 ccoin) = 0;
+	virtual bool AddMailReport(AccountUID reporter, u64 mailId, i64 at) = 0;
 
 	ItemUIDAllocator itemUIDs;
 };

@@ -3,6 +3,7 @@
 #include <storage/game_db.h>
 #include <mxm/item_content.h>
 #include <servers/hub/shop.h>
+#include <servers/hub/mail.h>
 #include <EASTL/vector.h>
 #include <stdio.h>
 #include <string.h>
@@ -1923,6 +1924,515 @@ static void TestNicknameRules()
 	CHECK(!IsNicknameWellFormed(L"ABCDEFGHIJKLMNOPQ", 17));
 }
 
+static ProfileMail PlayerDraft(AccountUID from, const wchar* fromNickname, const wchar* subject, const wchar* content)
+{
+	ProfileMail draft;
+	draft.kind = MailKind::PLAYER;
+	draft.fromUID = from;
+	draft.fromNickname = fromNickname;
+	draft.subject = subject;
+	draft.content = content;
+	return draft;
+}
+
+static ProfileMail SystemDraft(i64 money, u32 itemIndex, i32 count)
+{
+	ProfileMail draft;
+	draft.kind = MailKind::SYSTEM;
+	draft.gm = true;
+	draft.fromNickname = L"System";
+	draft.subject = L"Reward";
+	draft.content = L"Take it";
+	draft.money = money;
+	if(itemIndex != 0) {
+		MailItem item;
+		item.docIndex = (ItemDocIndex)itemIndex;
+		item.count = count;
+		draft.items.push_back(item);
+	}
+	return draft;
+}
+
+static ErrorType SendMailIn(SqliteGameStore& backend, AccountDirectory& directory, AccountUID sender, const wchar* recipient, const ProfileMail& draft, i32 capacity, i64 expireSec, i64 now, MailSendResult* out)
+{
+	if(!InJob(backend, [&]() { return StoreMailSend(backend, directory, sender, WideString(recipient), draft, capacity, expireSec, now, out); })) return ErrorType::MAIL_WRITE_INVALID_NICKNAME;
+	return out->result;
+}
+
+static i64 MailboxOf(SqliteGameStore& backend, u64 mailId)
+{
+	Statement select(backend.db, "SELECT mailbox FROM mails WHERE mail_id=?1");
+	select.BindInt(1, (i64)mailId);
+	if(select.Step() != StepResult::ROW) return -1;
+	return select.ColumnInt(0);
+}
+
+static void TestMailWriteReadAcrossRestart()
+{
+	const char* path = "test_game_store_mail.db";
+	RemoveDatabase(path);
+	FakeDirectory directory;
+	FillDirectory(&directory);
+
+	WideString longContent;
+	for(i32 i = 0; i < MAIL_CONTENT_MAX_LEN; i++) longContent.push_back((wchar)(L'a' + i % 26));
+	u64 mailId = 0;
+
+	{
+		SqliteGameStore backend;
+		OpenSocial(&backend);
+		backend.Close();
+		CHECK(backend.Open(path));
+		PlayerProfile ignored;
+		CHECK(LoadIn(backend, ALICE, RetailSeed(), &ignored));
+		CHECK(LoadIn(backend, BOB, RetailSeed(), &ignored));
+
+		MailSendResult sent;
+		ProfileMail draft = PlayerDraft(ALICE, L"Alice", L"Hello Bob", longContent.data());
+		CHECK(SendMailIn(backend, directory, ALICE, L"bob", draft, 50, 30 * 86400, 5000, &sent) == ErrorType::SUCCESS);
+		CHECK(sent.targetUID == BOB && sent.targetNickname == L"Bob");
+		CHECK(sent.mail.mailId == 1 && sent.mail.sentAt == 5000 && sent.mail.expireAt == 5000 + 30 * 86400);
+		mailId = sent.mail.mailId;
+
+		MailSendResult missing;
+		CHECK(SendMailIn(backend, directory, ALICE, L"Nobody", draft, 50, 0, 5000, &missing) == ErrorType::MAIL_WRITE_INVALID_NICKNAME);
+
+		MailSendResult self;
+		CHECK(SendMailIn(backend, directory, ALICE, L"Alice", draft, 50, 0, 5001, &self) == ErrorType::SUCCESS);
+		CHECK(self.mail.mailId == 2 && self.mail.expireAt == 0);
+		backend.Close();
+	}
+
+	{
+		SqliteGameStore backend;
+		CHECK(backend.Open(path));
+		PlayerProfile bob;
+		CHECK(LoadIn(backend, BOB, RetailSeed(), &bob));
+		CHECK(bob.mails.size() == 1);
+		const ProfileMail* mail = bob.FindMail(mailId);
+		CHECK(mail != nullptr);
+		if(mail) {
+			CHECK(mail->mailbox == MailBox::MAILBOX_INBOX && !mail->read && mail->kind == MailKind::PLAYER && !mail->gm);
+			CHECK(mail->fromUID == ALICE && mail->fromNickname == L"Alice" && mail->subject == L"Hello Bob");
+			CHECK(mail->content.size() == (size_t)MAIL_CONTENT_MAX_LEN && mail->content == longContent);
+			CHECK(mail->sentAt == 5000 && mail->expireAt == 5000 + 30 * 86400 && !mail->HasAttachment());
+		}
+		MailCounts counts = bob.CountMail();
+		CHECK(counts.inbox == 1 && counts.unreadInbox == 1 && counts.archive == 0);
+
+		CHECK(InJob(backend, [&]() { return backend.MarkMailRead(BOB, mailId); }));
+		CHECK(!InJob(backend, [&]() { return backend.MarkMailRead(ALICE, mailId); }));
+		backend.Close();
+	}
+
+	{
+		SqliteGameStore backend;
+		CHECK(backend.Open(path));
+		PlayerProfile bob, alice;
+		CHECK(LoadIn(backend, BOB, RetailSeed(), &bob));
+		CHECK(LoadIn(backend, ALICE, RetailSeed(), &alice));
+		CHECK(bob.mails.size() == 1 && bob.mails[0].read);
+		CHECK(bob.CountMail().unreadInbox == 0 && bob.CountMail().inbox == 1);
+		CHECK(alice.mails.size() == 1 && alice.mails[0].fromUID == ALICE);
+		backend.Close();
+	}
+
+	RemoveDatabase(path);
+}
+
+static void TestMailBlockedSender()
+{
+	SqliteGameStore backend;
+	OpenSocial(&backend);
+	FakeDirectory directory;
+	FillDirectory(&directory);
+
+	CHECK(Block(backend, BOB, ALICE) == ErrorType::SUCCESS);
+	MailSendResult r;
+	CHECK(SendMailIn(backend, directory, ALICE, L"Bob", PlayerDraft(ALICE, L"Alice", L"hi", L"hi"), 50, 0, 5000, &r) == ErrorType::MAIL_WRITE_BLOCKED);
+	CHECK(SendMailIn(backend, directory, BOB, L"Alice", PlayerDraft(BOB, L"Bob", L"hi", L"hi"), 50, 0, 5000, &r) == ErrorType::SUCCESS);
+	CHECK(SendMailIn(backend, directory, AccountUID::INVALID, L"Bob", SystemDraft(10, 0, 0), 0, 0, 5000, &r) == ErrorType::SUCCESS);
+
+	PlayerProfile bob;
+	CHECK(LoadIn(backend, BOB, RetailSeed(), &bob));
+	CHECK(bob.mails.size() == 1 && bob.mails[0].kind == MailKind::SYSTEM && bob.mails[0].fromUID == AccountUID::INVALID);
+
+	directory.failing = true;
+	CHECK(!InJob(backend, [&]() { return StoreMailSend(backend, directory, CAROL, WideString(L"Bob"), PlayerDraft(CAROL, L"Carol", L"a", L"b"), 50, 0, 5000, &r); }));
+	directory.failing = false;
+
+	CHECK(Unblock(backend, BOB, ALICE) == ErrorType::SUCCESS);
+	CHECK(SendMailIn(backend, directory, ALICE, L"Bob", PlayerDraft(ALICE, L"Alice", L"hi", L"hi"), 50, 0, 5000, &r) == ErrorType::SUCCESS);
+	backend.Close();
+}
+
+static void TestMailCapacity()
+{
+	SqliteGameStore backend;
+	OpenSocial(&backend);
+	FakeDirectory directory;
+	FillDirectory(&directory);
+
+	MailSendResult r;
+	CHECK(SendMailIn(backend, directory, ALICE, L"Carol", PlayerDraft(ALICE, L"Alice", L"1", L"1"), 3, 100, 5000, &r) == ErrorType::SUCCESS);
+	const u64 expiring = r.mail.mailId;
+	CHECK(SendMailIn(backend, directory, ALICE, L"Carol", PlayerDraft(ALICE, L"Alice", L"2", L"2"), 3, 0, 5000, &r) == ErrorType::SUCCESS);
+	CHECK(SendMailIn(backend, directory, BOB, L"Carol", PlayerDraft(BOB, L"Bob", L"3", L"3"), 3, 0, 5000, &r) == ErrorType::SUCCESS);
+	CHECK(SendMailIn(backend, directory, BOB, L"Carol", PlayerDraft(BOB, L"Bob", L"4", L"4"), 3, 0, 5000, &r) == ErrorType::MAIL_SEND_ARCHIVE_FAIL_ARCHIVE_FULL);
+	CHECK(SendMailIn(backend, directory, AccountUID::INVALID, L"Carol", SystemDraft(5, 0, 0), 0, 0, 5000, &r) == ErrorType::SUCCESS);
+	CHECK(SendMailIn(backend, directory, BOB, L"Carol", PlayerDraft(BOB, L"Bob", L"5", L"5"), 3, 0, 5200, &r) == ErrorType::MAIL_SEND_ARCHIVE_FAIL_ARCHIVE_FULL);
+
+	CHECK(InJob(backend, [&]() { return backend.MoveMail(CAROL, 2, MailBox::MAILBOX_ARCHIVE, 5300); }));
+	CHECK(SendMailIn(backend, directory, BOB, L"Carol", PlayerDraft(BOB, L"Bob", L"6", L"6"), 3, 0, 5300, &r) == ErrorType::SUCCESS);
+	CHECK(MailboxOf(backend, expiring) == 0);
+
+	PlayerProfile carol;
+	CHECK(InJob(backend, [&]() { return backend.LoadProfile(CAROL, 5300, RetailSeed(), &carol); }));
+	CHECK(MailboxOf(backend, expiring) == 2);
+	CHECK(carol.MailboxCount(MailBox::MAILBOX_INBOX) == 3 && carol.MailboxCount(MailBox::MAILBOX_ARCHIVE) == 1);
+	CHECK(SendMailIn(backend, directory, BOB, L"Carol", PlayerDraft(BOB, L"Bob", L"7", L"7"), 3, 0, 5300, &r) == ErrorType::MAIL_SEND_ARCHIVE_FAIL_ARCHIVE_FULL);
+	backend.Close();
+}
+
+static void TestMailTextRules()
+{
+	CHECK(CheckMailText(3, 1, 1) == ErrorType::SUCCESS);
+	CHECK(CheckMailText(0, 1, 1) == ErrorType::MAIL_EMPTY_NICKNAME);
+	CHECK(CheckMailText(3, 0, 1) == ErrorType::MAIL_EMPTY_SUBJECT);
+	CHECK(CheckMailText(3, 1, 0) == ErrorType::MAIL_EMPTY_CONTENTS);
+	CHECK(CheckMailText(17, 1, 1) == ErrorType::MAIL_EXCESS_NICKNAME);
+	CHECK(CheckMailText(16, 26, 1) == ErrorType::MAIL_EXCESS_SUBJECT);
+	CHECK(CheckMailText(16, 25, 801) == ErrorType::MAIL_EXCESS_CONTENTS);
+	CHECK(CheckMailText(16, 25, 800) == ErrorType::SUCCESS);
+
+	eastl::vector<MailItem> items;
+	CHECK(CheckSystemMailItems(g_Catalogue, items));
+	MailItem gear;
+	gear.docIndex = (ItemDocIndex)NORMAL_ATT_GEAR;
+	gear.count = 1;
+	items.push_back(gear);
+	CHECK(CheckSystemMailItems(g_Catalogue, items));
+	items[0].docIndex = (ItemDocIndex)999999999;
+	CHECK(!CheckSystemMailItems(g_Catalogue, items));
+	items[0].docIndex = (ItemDocIndex)NORMAL_ATT_GEAR;
+	items[0].count = 0;
+	CHECK(!CheckSystemMailItems(g_Catalogue, items));
+}
+
+static void TestMailMoveAndCounters()
+{
+	SqliteGameStore backend;
+	OpenSocial(&backend);
+	FakeDirectory directory;
+	FillDirectory(&directory);
+
+	MailSendResult r;
+	u64 ids[4];
+	for(i32 i = 0; i < 3; i++) {
+		CHECK(SendMailIn(backend, directory, ALICE, L"Dave", PlayerDraft(ALICE, L"Alice", L"m", L"m"), 50, 1000, 5000 + i, &r) == ErrorType::SUCCESS);
+		ids[i] = r.mail.mailId;
+	}
+	CHECK(SendMailIn(backend, directory, AccountUID::INVALID, L"Dave", SystemDraft(100, NORMAL_ATT_GEAR, 1), 0, 1000, 5010, &r) == ErrorType::SUCCESS);
+	ids[3] = r.mail.mailId;
+
+	PlayerProfile dave;
+	CHECK(LoadIn(backend, DAVE, RetailSeed(), &dave));
+	MailCounts counts = dave.CountMail();
+	CHECK(counts.inbox == 4 && counts.unreadInbox == 4 && counts.archive == 0 && counts.unreadArchive == 0 && counts.shop == 0);
+
+	eastl::vector<u64> moved;
+	CHECK(PlanMailMove(dave, MailMoveType::KEEP, &ids[0], 2, 1, &moved) == ErrorType::MAIL_MOVE_ARCHIVE_FAIL_ARCHIVE_FULL);
+	CHECK(moved.empty());
+
+	const u64 keep[3] = { ids[0], ids[0], 999 };
+	CHECK(PlanMailMove(dave, MailMoveType::KEEP, keep, 3, 50, &moved) == ErrorType::SUCCESS);
+	CHECK(moved.size() == 1 && moved[0] == ids[0]);
+	ApplyMailMove(&dave, MailMoveType::KEEP, moved);
+	CHECK(InJob(backend, [&]() { return WriteMailMove(backend, DAVE, MailMoveType::KEEP, moved, 5100); }));
+	CHECK(dave.FindMail(ids[0])->mailbox == MailBox::MAILBOX_ARCHIVE && dave.FindMail(ids[0])->expireAt == 0);
+	counts = dave.CountMail();
+	CHECK(counts.inbox == 3 && counts.unreadInbox == 3 && counts.archive == 1 && counts.unreadArchive == 1);
+
+	CHECK(PlanMailMove(dave, MailMoveType::KEEP, &ids[0], 1, 50, &moved) == ErrorType::MAIL_MOVE_ARCHIVE_FAIL_ALREADY_ARCHIVED);
+	CHECK(PlanMailMove(dave, MailMoveType::DISCARD, &ids[3], 1, 50, &moved) == ErrorType::MAIL_MOVE_DELETE_FAIL_HAS_ITEM);
+
+	const u64 del[2] = { ids[1], ids[0] };
+	CHECK(PlanMailMove(dave, MailMoveType::DISCARD, del, 2, 50, &moved) == ErrorType::SUCCESS);
+	CHECK(moved.size() == 2);
+	ApplyMailMove(&dave, MailMoveType::DISCARD, moved);
+	CHECK(InJob(backend, [&]() { return WriteMailMove(backend, DAVE, MailMoveType::DISCARD, moved, 5200); }));
+	CHECK(!InJob(backend, [&]() { return WriteMailMove(backend, DAVE, MailMoveType::DISCARD, moved, 5200); }));
+
+	dave.FindMail(ids[2])->read = true;
+	CHECK(InJob(backend, [&]() { return backend.MarkMailRead(DAVE, ids[2]); }));
+	counts = dave.CountMail();
+	CHECK(counts.inbox == 2 && counts.unreadInbox == 1 && counts.archive == 0);
+
+	PlayerProfile reloaded;
+	CHECK(LoadIn(backend, DAVE, RetailSeed(), &reloaded));
+	CHECK(reloaded.mails.size() == 2 && reloaded.FindMail(ids[2]) && reloaded.FindMail(ids[3]));
+	CHECK(reloaded.FindMail(ids[2]) && reloaded.FindMail(ids[2])->read);
+	counts = reloaded.CountMail();
+	CHECK(counts.inbox == 2 && counts.unreadInbox == 1);
+	CHECK(MailboxOf(backend, ids[0]) == 2 && MailboxOf(backend, ids[1]) == 2);
+	backend.Close();
+}
+
+static void TestMailExpiry()
+{
+	SqliteGameStore backend;
+	OpenSocial(&backend);
+	FakeDirectory directory;
+	FillDirectory(&directory);
+
+	MailSendResult r;
+	CHECK(SendMailIn(backend, directory, AccountUID::INVALID, L"Alice", SystemDraft(500, NORMAL_ATT_GEAR, 1), 0, 100, 5000, &r) == ErrorType::SUCCESS);
+	const u64 expiring = r.mail.mailId;
+	CHECK(SendMailIn(backend, directory, BOB, L"Alice", PlayerDraft(BOB, L"Bob", L"keep", L"keep"), 50, 100, 5000, &r) == ErrorType::SUCCESS);
+	const u64 kept = r.mail.mailId;
+	CHECK(InJob(backend, [&]() { return backend.MoveMail(ALICE, kept, MailBox::MAILBOX_ARCHIVE, 5050); }));
+	CHECK(SendMailIn(backend, directory, BOB, L"Alice", PlayerDraft(BOB, L"Bob", L"later", L"later"), 50, 1000, 5000, &r) == ErrorType::SUCCESS);
+	const u64 later = r.mail.mailId;
+
+	PlayerProfile alice;
+	CHECK(InJob(backend, [&]() { return backend.LoadProfile(ALICE, 5099, RetailSeed(), &alice); }));
+	CHECK(alice.mails.size() == 3);
+	eastl::vector<u64> expired;
+	CollectExpiredMail(alice, 5099, &expired);
+	CHECK(expired.empty());
+	CollectExpiredMail(alice, 5100, &expired);
+	CHECK(expired.size() == 1 && expired[0] == expiring);
+
+	CHECK(InJob(backend, [&]() { return backend.LoadProfile(ALICE, 5100, RetailSeed(), &alice); }));
+	CHECK(alice.mails.size() == 2 && !alice.FindMail(expiring) && alice.FindMail(kept) && alice.FindMail(later));
+	CHECK(MailboxOf(backend, expiring) == 2 && MailboxOf(backend, kept) == 1 && MailboxOf(backend, later) == 0);
+	CHECK(alice.FindMail(kept)->expireAt == 0);
+
+	CHECK(InJob(backend, [&]() { return backend.LoadProfile(ALICE, 99999, RetailSeed(), &alice); }));
+	CHECK(alice.mails.size() == 1 && alice.FindMail(kept));
+	backend.Close();
+}
+
+static void TestMailTakeAttachments()
+{
+	const char* path = "test_game_store_mail_take.db";
+	RemoveDatabase(path);
+	FakeDirectory directory;
+	FillDirectory(&directory);
+	ProfileItem takenGear;
+
+	{
+		SqliteGameStore backend;
+		GameStore store;
+		CHECK(store.Start(&backend, path, SocialOptions(&directory)));
+
+		PlayerProfile bob;
+		CHECK(LoadVia(store, 1, BOB, &bob));
+		CHECK(bob.gold == 1000 && bob.items.size() == 2);
+
+		ProfileMail draft = SystemDraft(500, NORMAL_ATT_GEAR, 1);
+		MailItem coins;
+		coins.docIndex = (ItemDocIndex)JUKEBOX_COIN;
+		coins.count = 150;
+		draft.items.push_back(coins);
+		draft.ccoin = 7;
+		MailSendResult sent;
+		CHECK(RunTask(store, "SystemMail", [&](GameStoreBackend& b, AccountDirectory& d) { return StoreMailSend(b, d, AccountUID::INVALID, WideString(L"Bob"), draft, 0, 0, 6000, &sent); }));
+		CHECK(sent.result == ErrorType::SUCCESS);
+		bob.AddMail(sent.mail);
+
+		i64 ledgerBefore = -1;
+		store.QueueWrite("Count", [&](GameStoreBackend&) { ledgerBefore = CountLedger(backend, BOB); return true; });
+
+		MailTakePlan plan;
+		CHECK(PlanMailTake(g_Catalogue, bob, sent.mail.mailId, store.ItemUIDs(), &plan) == ErrorType::SUCCESS);
+		CHECK(plan.money == 500 && plan.ccoin == 7 && plan.items.size() == 3 && plan.taken.size() == 2 && plan.remain.empty());
+		CHECK(plan.slots.size() == 2);
+		if(plan.items.size() == 3) {
+			takenGear = plan.items[0];
+			CHECK(takenGear.slot == InventorySlot(0, 2) && takenGear.propertyGroup == 721003101 && takenGear.properties.size() == 1);
+			CHECK(plan.items[1].docIndex == (ItemDocIndex)JUKEBOX_COIN && plan.items[1].count == 99 && plan.items[1].slot == InventorySlot(1, 0));
+			CHECK(plan.items[2].count == 51 && plan.items[2].slot == InventorySlot(1, 1));
+		}
+		ApplyMailTake(&bob, plan);
+		CHECK(bob.gold == 1500 && bob.ccoin == 37 && bob.items.size() == 5 && !bob.FindMail(sent.mail.mailId)->HasAttachment());
+		store.QueueWrite("MailTake", [plan](GameStoreBackend& b) { return WriteMailTake(b, BOB, plan, 6100); });
+
+		LedgerRow last = {};
+		i64 ledgerAfter = -1;
+		store.QueueWrite("Count", [&](GameStoreBackend&) { ledgerAfter = CountLedger(backend, BOB); return LastLedger(backend, BOB, &last); });
+
+		MailTakePlan again;
+		CHECK(PlanMailTake(g_Catalogue, bob, sent.mail.mailId, store.ItemUIDs(), &again) == ErrorType::MAIL_GET_ATTACHMENT_NO_ATTACHMENT);
+		CHECK(PlanMailTake(g_Catalogue, bob, 4242, store.ItemUIDs(), &again) == ErrorType::MAIL_GET_ATTACHMENT_NO_ATTACHMENT);
+
+		store.Shutdown();
+		CHECK(store.FailedJobCount() == 0);
+		CHECK(ledgerAfter == ledgerBefore + 5);
+		CHECK(last.asset == (i64)LedgerAsset::ITEM && last.reason == (i64)AssetChangeReason::MAIL_ATTACHMENT && last.docIndex == JUKEBOX_COIN && last.delta == 51);
+	}
+
+	{
+		SqliteGameStore backend;
+		CHECK(backend.Open(path));
+		PlayerProfile bob;
+		CHECK(LoadIn(backend, BOB, RetailSeed(), &bob));
+		CHECK(bob.gold == 1500 && bob.ccoin == 37 && bob.items.size() == 5);
+		const ProfileItem* gear = bob.FindItem(takenGear.uid);
+		CHECK(gear && gear->docIndex == (ItemDocIndex)NORMAL_ATT_GEAR && gear->properties.size() == 1);
+		CHECK(bob.mails.size() == 1);
+		if(bob.mails.size() == 1) {
+			const ProfileMail& mail = bob.mails[0];
+			CHECK(mail.money == 0 && mail.ccoin == 0 && mail.items.size() == 2 && mail.items[0].taken && mail.items[1].taken && !mail.HasAttachment());
+		}
+		backend.Close();
+	}
+
+	RemoveDatabase(path);
+}
+
+static void TestMailTakePartialAndRefused()
+{
+	SqliteGameStore backend;
+	OpenSocial(&backend);
+	FakeDirectory directory;
+	FillDirectory(&directory);
+
+	PlayerProfile carol;
+	CHECK(LoadIn(backend, CAROL, RetailSeed(), &carol));
+	ItemUIDAllocator& uids = backend.itemUIDs;
+	for(i32 i = 2; i < 24; i++) {
+		const ProfileItem filler = MakeItem(uids.Next(), InvenType::INVENTORY, InventorySlot(0, i), UNIQUE_ATT_GEAR, 1);
+		CHECK(InJob(backend, [&]() { return backend.AddItem(CAROL, filler, Note(AssetChangeReason::UNKNOWN)); }));
+	}
+
+	ProfileMail draft = SystemDraft(0, NORMAL_ATT_GEAR, 1);
+	MailItem coins;
+	coins.docIndex = (ItemDocIndex)JUKEBOX_COIN;
+	coins.count = 3;
+	draft.items.push_back(coins);
+	MailSendResult mixed;
+	CHECK(SendMailIn(backend, directory, AccountUID::INVALID, L"Carol", draft, 0, 0, 7000, &mixed) == ErrorType::SUCCESS);
+	MailSendResult gearOnly;
+	CHECK(SendMailIn(backend, directory, AccountUID::INVALID, L"Carol", SystemDraft(0, NORMAL_ATT_GEAR, 1), 0, 0, 7000, &gearOnly) == ErrorType::SUCCESS);
+
+	CHECK(LoadIn(backend, CAROL, RetailSeed(), &carol));
+	CHECK(carol.FreeSlotCount(0) == 0 && carol.mails.size() == 2);
+
+	const u32 seqBefore = uids.LastSeq();
+	MailTakePlan refused;
+	CHECK(PlanMailTake(g_Catalogue, carol, gearOnly.mail.mailId, uids, &refused) == ErrorType::MAIL_GET_ATTACHMENT_NOT_ENOUGH_INVENTORY);
+	CHECK(refused.taken.empty() && refused.remain.size() == 1 && uids.LastSeq() == seqBefore);
+
+	MailTakePlan partial;
+	CHECK(PlanMailTake(g_Catalogue, carol, mixed.mail.mailId, uids, &partial) == ErrorType::SUCCESS);
+	CHECK(partial.taken.size() == 1 && partial.taken[0].docIndex == (ItemDocIndex)JUKEBOX_COIN && partial.taken[0].count == 3);
+	CHECK(partial.remain.size() == 1 && partial.remain[0].docIndex == (ItemDocIndex)NORMAL_ATT_GEAR);
+	CHECK(partial.slots.size() == 1 && partial.slots[0] == 1);
+	ApplyMailTake(&carol, partial);
+	CHECK(InJob(backend, [&]() { return WriteMailTake(backend, CAROL, partial, 7100); }));
+	CHECK(carol.FindMail(mixed.mail.mailId)->HasAttachment());
+
+	eastl::vector<u64> moved;
+	CHECK(PlanMailMove(carol, MailMoveType::DISCARD, &mixed.mail.mailId, 1, 50, &moved) == ErrorType::MAIL_MOVE_DELETE_FAIL_HAS_ITEM);
+
+	PlayerProfile reloaded;
+	CHECK(LoadIn(backend, CAROL, RetailSeed(), &reloaded));
+	const ProfileMail* mail = reloaded.FindMail(mixed.mail.mailId);
+	CHECK(mail && mail->items.size() == 2 && !mail->items[0].taken && mail->items[1].taken);
+	CHECK(reloaded.items.size() == 25);
+	backend.Close();
+}
+
+static void TestMailTakeTopsUpStacks()
+{
+	SqliteGameStore backend;
+	OpenSocial(&backend);
+	FakeDirectory directory;
+	FillDirectory(&directory);
+
+	const ItemInfo* info = g_Catalogue.FindItem((ItemDocIndex)JUKEBOX_COIN);
+	CHECK(info && info->maxStack == 99 && info->inventoryTab >= 0);
+	if(!info || info->inventoryTab < 0) return;
+	const i32 tab = info->inventoryTab;
+
+	PlayerProfile carol;
+	CHECK(LoadIn(backend, CAROL, RetailSeed(), &carol));
+	ItemUIDAllocator& uids = backend.itemUIDs;
+	const ProfileItem low = MakeItem(uids.Next(), InvenType::INVENTORY, InventorySlot(tab, 0), JUKEBOX_COIN, 90);
+	CHECK(InJob(backend, [&]() { return backend.AddItem(CAROL, low, Note(AssetChangeReason::UNKNOWN)); }));
+
+	ProfileMail draft = SystemDraft(0, JUKEBOX_COIN, 5);
+	MailItem more;
+	more.docIndex = (ItemDocIndex)JUKEBOX_COIN;
+	more.count = 10;
+	draft.items.push_back(more);
+	MailSendResult sent;
+	CHECK(SendMailIn(backend, directory, AccountUID::INVALID, L"Carol", draft, 0, 0, 7000, &sent) == ErrorType::SUCCESS);
+
+	CHECK(LoadIn(backend, CAROL, RetailSeed(), &carol));
+	CHECK(carol.FindItem(low.uid) && carol.FindItem(low.uid)->count == 90);
+
+	MailTakePlan plan;
+	CHECK(PlanMailTake(g_Catalogue, carol, sent.mail.mailId, uids, &plan) == ErrorType::SUCCESS);
+	CHECK(plan.taken.size() == 2 && plan.remain.empty() && plan.slots.size() == 2);
+	CHECK(plan.grown.size() == 1 && plan.grown[0].uid == low.uid && plan.grown[0].count == 9);
+	CHECK(plan.items.size() == 1 && plan.items[0].count == 6 && plan.items[0].slot == InventorySlot(tab, 1));
+	CHECK(carol.FindItem(low.uid)->count == 90);
+
+	ApplyMailTake(&carol, plan);
+	CHECK(carol.FindItem(low.uid)->count == 99 && !carol.FindMail(sent.mail.mailId)->HasAttachment());
+	CHECK(InJob(backend, [&]() { return WriteMailTake(backend, CAROL, plan, 7100); }));
+
+	PlayerProfile reloaded;
+	CHECK(LoadIn(backend, CAROL, RetailSeed(), &reloaded));
+	CHECK(reloaded.FindItem(low.uid) && reloaded.FindItem(low.uid)->count == 99);
+	CHECK(plan.items.size() == 1 && reloaded.FindItem(plan.items[0].uid) && reloaded.FindItem(plan.items[0].uid)->count == 6);
+	const ProfileMail* mail = reloaded.FindMail(sent.mail.mailId);
+	CHECK(mail && !mail->HasAttachment());
+	backend.Close();
+}
+
+static void TestMailTakeRollsBack()
+{
+	SqliteGameStore backend;
+	GameStore store;
+	FakeDirectory directory;
+	FillDirectory(&directory);
+	CHECK(store.Start(&backend, ":memory:", SocialOptions(&directory)));
+
+	PlayerProfile dave;
+	CHECK(LoadVia(store, 1, DAVE, &dave));
+
+	MailSendResult sent;
+	CHECK(RunTask(store, "SystemMail", [&](GameStoreBackend& b, AccountDirectory& d) { return StoreMailSend(b, d, AccountUID::INVALID, WideString(L"Dave"), SystemDraft(300, NORMAL_ATT_GEAR, 1), 0, 0, 8000, &sent); }));
+	dave.AddMail(sent.mail);
+
+	MailTakePlan plan;
+	CHECK(PlanMailTake(g_Catalogue, dave, sent.mail.mailId, store.ItemUIDs(), &plan) == ErrorType::SUCCESS);
+	CHECK(plan.items.size() == 1);
+	if(plan.items.size() != 1) {
+		store.Shutdown();
+		return;
+	}
+
+	const ProfileItem squatter = MakeItem(store.AllocateItemUID(), InvenType::INVENTORY, plan.items[0].slot, UNIQUE_ATT_GEAR, 1);
+	store.QueueWrite("Squat", [squatter](GameStoreBackend& b) { return b.AddItem(DAVE, squatter, Note(AssetChangeReason::UNKNOWN)); });
+	i64 ledgerBefore = -1, ledgerAfter = -1;
+	store.QueueWrite("Count", [&](GameStoreBackend&) { ledgerBefore = CountLedger(backend, DAVE); return true; });
+	store.QueueWrite("MailTake", [plan](GameStoreBackend& b) { return WriteMailTake(b, DAVE, plan, 8100); });
+	store.QueueWrite("Count", [&](GameStoreBackend&) { ledgerAfter = CountLedger(backend, DAVE); return true; });
+
+	PlayerProfile reloaded;
+	CHECK(LoadVia(store, 2, DAVE, &reloaded));
+	CHECK(store.FailedJobCount() == 1);
+	CHECK(ledgerBefore >= 0 && ledgerAfter == ledgerBefore);
+	CHECK(reloaded.gold == 1000 && reloaded.items.size() == 3 && !reloaded.FindItem(plan.items[0].uid));
+	const ProfileMail* mail = reloaded.FindMail(sent.mail.mailId);
+	CHECK(mail && mail->money == 300 && mail->items.size() == 1 && !mail->items[0].taken);
+	store.Shutdown();
+}
+
 int main(int argc, char** argv)
 {
 	PlatformInit();
@@ -1975,6 +2485,16 @@ int main(int argc, char** argv)
 	TestShopBuyAndSellPersist();
 	TestShopBuyRollsBackWhenItemInsertFails();
 	TestShopSellRollsBackWhenGrantFails();
+	TestMailWriteReadAcrossRestart();
+	TestMailBlockedSender();
+	TestMailCapacity();
+	TestMailTextRules();
+	TestMailMoveAndCounters();
+	TestMailExpiry();
+	TestMailTakeAttachments();
+	TestMailTakePartialAndRefused();
+	TestMailTakeTopsUpStacks();
+	TestMailTakeRollsBack();
 
 	if(failures > 0) {
 		LOG("test_game_store: %d check(s) failed", failures);

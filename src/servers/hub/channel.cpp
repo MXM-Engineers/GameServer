@@ -68,6 +68,14 @@ void HubPacketHandler::OnNewPacket(ClientHandle clientHd, const NetHeader& heade
 		HANDLE_CASE(CQ_FriendRemove);
 		HANDLE_CASE(CQ_CommunityBlockAdd);
 		HANDLE_CASE(CQ_CommunityBlockRemove);
+		HANDLE_CASE(CQ_MailShowList);
+		HANDLE_CASE(CQ_MailWrite);
+		HANDLE_CASE(CQ_MailRead);
+		HANDLE_CASE(CQ_MailGetAttachment);
+		HANDLE_CASE(CQ_MailGetAttachmentMulti);
+		HANDLE_CASE(CQ_MailMove);
+		HANDLE_CASE(CQ_MailGetNewMail);
+		HANDLE_CASE(CQ_MailReportSpam);
 		HANDLE_CASE(CQ_ItemDelete);
 		HANDLE_CASE(CQ_WarehouseItemDelete);
 		HANDLE_CASE(CQ_WarehouseItemChange);
@@ -698,6 +706,119 @@ void HubPacketHandler::HandlePacket_CQ_FriendRequest(ClientHandle clientHd, cons
 	const u16 len = buff.Read<u16>();
 	const wchar* nickname = (const wchar*)buff.ReadRaw(len * sizeof(wchar));
 	game->OnPlayerFriendRequest(clientHd, nickname, len);
+}
+
+void HubPacketHandler::HandlePacket_CQ_MailShowList(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CQ_MailShowList>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CQ_MailShowList (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_MailShowList>(packetData, packetSize));
+
+	const Cl::CQ_MailShowList& packet = SafeCast<Cl::CQ_MailShowList>(packetData, packetSize);
+	game->OnPlayerMailShowList(clientHd, packet.mailboxType);
+}
+
+void HubPacketHandler::HandlePacket_CQ_MailWrite(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CQ_MailWrite>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CQ_MailWrite (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_MailWrite>(packetData, packetSize));
+
+	ConstBuffer buff(packetData, packetSize);
+	const u16 nicknameLen = buff.Read<u16>();
+	const wchar* nickname = (const wchar*)buff.ReadRaw(nicknameLen * sizeof(wchar));
+	const u16 subjectLen = buff.Read<u16>();
+	const wchar* subject = (const wchar*)buff.ReadRaw(subjectLen * sizeof(wchar));
+	const u16 contentLen = buff.Read<u16>();
+	const wchar* content = (const wchar*)buff.ReadRaw(contentLen * sizeof(wchar));
+	game->OnPlayerMailWrite(clientHd, nickname, nicknameLen, subject, subjectLen, content, contentLen);
+}
+
+void HubPacketHandler::HandlePacket_CQ_MailRead(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CQ_MailRead>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CQ_MailRead (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_MailRead>(packetData, packetSize));
+
+	const Cl::CQ_MailRead& packet = SafeCast<Cl::CQ_MailRead>(packetData, packetSize);
+	game->OnPlayerMailRead(clientHd, packet.mailUID);
+}
+
+void HubPacketHandler::HandlePacket_CQ_MailGetAttachment(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CQ_MailGetAttachment>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CQ_MailGetAttachment (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_MailGetAttachment>(packetData, packetSize));
+
+	const Cl::CQ_MailGetAttachment& packet = SafeCast<Cl::CQ_MailGetAttachment>(packetData, packetSize);
+	const u64 mailId = packet.mailUID;
+	game->OnPlayerMailGetAttachment(clientHd, &mailId, 1);
+}
+
+static void ReadMailIds(ConstBuffer& buff, eastl::vector<u64>* out)
+{
+	const u16 count = buff.Read<u16>();
+	out->resize(count);
+	if(count > 0) memmove(out->data(), buff.ReadRaw(count * sizeof(u64)), count * sizeof(u64));
+}
+
+void HubPacketHandler::HandlePacket_CQ_MailGetAttachmentMulti(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CQ_MailGetAttachmentMulti>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CQ_MailGetAttachmentMulti (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_MailGetAttachmentMulti>(packetData, packetSize));
+
+	ConstBuffer buff(packetData, packetSize);
+	eastl::vector<u64> mailIds;
+	ReadMailIds(buff, &mailIds);
+	game->OnPlayerMailGetAttachment(clientHd, mailIds.data(), (i32)mailIds.size());
+}
+
+void HubPacketHandler::HandlePacket_CQ_MailMove(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CQ_MailMove>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CQ_MailMove (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_MailMove>(packetData, packetSize));
+
+	ConstBuffer buff(packetData, packetSize);
+	const u8 moveType = buff.Read<u8>();
+	eastl::vector<u64> mailIds;
+	ReadMailIds(buff, &mailIds);
+	game->OnPlayerMailMove(clientHd, moveType, mailIds.data(), (i32)mailIds.size());
+}
+
+void HubPacketHandler::HandlePacket_CQ_MailGetNewMail(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_MailGetNewMail>(packetData, packetSize));
+	game->OnPlayerMailGetNewMail(clientHd);
+}
+
+void HubPacketHandler::HandlePacket_CQ_MailReportSpam(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CQ_MailReportSpam>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CQ_MailReportSpam (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_MailReportSpam>(packetData, packetSize));
+
+	ConstBuffer buff(packetData, packetSize);
+	const u16 senderLen = buff.Read<u16>();
+	const wchar* sender = (const wchar*)buff.ReadRaw(senderLen * sizeof(wchar));
+	u64 mailId = 0;
+	memmove(&mailId, buff.ReadRaw(sizeof(u64)), sizeof(u64));
+	game->OnPlayerMailReportSpam(clientHd, sender, senderLen, mailId);
 }
 
 void HubPacketHandler::HandlePacket_CQ_FriendRequestRespond(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)

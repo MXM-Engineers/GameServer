@@ -70,6 +70,36 @@ enum class GroundItemUID: u32
 	INVALID = 0
 };
 
+enum class InvenType: u8
+{
+	INVENTORY = 0,
+	WAREHOUSE = 1
+};
+
+enum class MailBox : i32
+{
+	MAILBOX_INVALID = -1, //default case is UKNOWN_MAILBOX_TYPE
+	MAILBOX_INBOX = 0,
+	MAILBOX_ARCHIVE,
+	MAILBOX_DELETED,
+	MAILBOX_BLOCKED,
+	MAILBOX_SHOP,
+	MAILBOX_MAX
+};
+
+enum class AssetChangeReason: i32
+{
+	UNKNOWN = 0,
+	INITIALIZE = 1,
+	BUILDER_COMMAND = 2,
+	SHOP_BUY_ITEM = 7,
+	SHOP_SELL_ITEM = 8,
+	INVENTORY_EXPAND = 13,
+	MAIL_ATTACHMENT = 14,
+	TRADE = 32,
+	PLAY_JUKEBOX = 45
+};
+
 enum class ClassType: i32
 {
 	NONE = -1,
@@ -176,6 +206,92 @@ enum class EChatType : i32
 enum class ErrorType: u32
 {
 	SUCCESS = 0,
+	INVENFULL = 14,
+	INVALID_DATA = 28,
+	LOGIN_SUCCESS = 51,
+	LOGIN_DATABASE_FAILURE = 52,
+	LOGIN_NOT_REGISTERED = 57,
+	LOGIN_INCORRECT_PASSWORD = 58,
+	LOGIN_BANNED = 73,
+	AUTH_SUCCESS = 91,
+	AUTH_NOT_LOGIN = 93,
+	AUTH_WRONG_KEY = 95,
+	AUTH_WRONG_CONNECTION = 96,
+	INVENTORY_EXPAND_ALREADY_FULL = 121,
+	INVENTORY_EXPAND_NOT_ENOUGH_C_COIN = 123,
+	INVENTORY_EXPAND_NOT_ENOUGH_RON = 124,
+	INVENTORY_EXPAND_UNKNOWN = 125,
+	ITEM_BUY_INVALID_ITEM = 138,
+	ITEM_BUY_CANNOT_BUY = 139,
+	ITEM_BUY_INVEN_FULL = 140,
+	ITEM_BUY_PROGRESS = 141,
+	ITEM_BUY_NOT_ENOUGH_MONEY = 142,
+	ITEM_SELL_DONOT_HAVE = 143,
+	ITEM_SELL_INVALID_ITEM = 144,
+	ITEM_SELL_CANNOT_SELL = 145,
+	ITEM_SELL_FAIL_TO_DELETE = 146,
+	WAREHOUSE_EXPAND_ALREADY_FULL = 320,
+	WAREHOUSE_EXPAND_NOT_ENOUGH_C_COIN = 322,
+	WAREHOUSE_EXPAND_UNKNOWN = 324,
+	NICKNAME_USES_INVALID_FORMAT = 369,
+	NICKNAME_OVERLAP = 371,
+	NICKNAME_SYSTEM_ERROR = 375,
+	STATUS_MESSAGE_TOO_LONG = 378,
+	STATUS_MESSAGE_TOO_OFTEN = 379,
+	SET_LEADER_INVALID = 380,
+	INVENTORY_NOT_FOUND = 384,
+	BLOCK_USER_YOURSELF = 267,
+	BLOCK_USER_NOT_FOUND = 268,
+	BLOCK_USER_DB_ERROR = 269,
+	BLOCK_USER_ALREADY_BLOCKED = 270,
+	BLOCK_USER_NOT_BLOCKED = 272,
+	BLOCK_USER_FRIEND_REQUESTED = 273,
+	BLOCK_USER_MAX_LIMIT = 274,
+	FRIEND_REQUEST_NOT_FOUND = 275,
+	FRIEND_REQUEST_YOURSELF = 276,
+	FRIEND_REQUEST_ALREADY_FRIEND = 277,
+	FRIEND_REQUEST_ALREADY_SENT = 278,
+	FRIEND_REQUEST_DB_ERROR = 279,
+	FRIEND_REQUEST_ALREADY_BLOCKED = 280,
+	FRIEND_REQUEST_OVERFLOW = 281,
+	FRIEND_RESPONSE_MY_LIST_IS_FULL = 282,
+	FRIEND_RESPONSE_TARGET_LIST_IS_FULL = 283,
+	FRIEND_RESPONSE_ALREADY_BLOCKED = 284,
+	FRIEND_RESPONSE_NOT_FOUND = 285,
+	FRIEND_RESPONSE_DB_ERROR = 286,
+	FRIEND_REMOVE_NOT_FOUND = 287,
+	FRIEND_REMOVE_DB_ERROR = 288,
+	FRIEND_FAVORITE_PARAMETER = 289,
+	FRIEND_FAVORITE_NOT_FOUND = 290,
+	FRIEND_FAVORITE_DB_ERROR = 291,
+	WHISPER_SEND_BLOCKED = 298,
+	MAIL_WRITE_INVALID_NICKNAME = 331,
+	MAIL_WRITE_BLOCKED = 332,
+	MAIL_GET_ATTACHMENT_NOT_ENOUGH_INVENTORY = 333,
+	MAIL_GET_ATTACHMENT_NO_ATTACHMENT = 334,
+	MAIL_MOVE_ARCHIVE_FAIL_ARCHIVE_FULL = 335,
+	MAIL_MOVE_DELETE_FAIL_HAS_ITEM = 336,
+	MAIL_MOVE_ARCHIVE_FAIL_ALREADY_ARCHIVED = 337,
+	MAIL_EMPTY_NICKNAME = 338,
+	MAIL_EMPTY_SUBJECT = 339,
+	MAIL_EMPTY_CONTENTS = 340,
+	MAIL_EXCESS_NICKNAME = 341,
+	MAIL_EXCESS_SUBJECT = 342,
+	MAIL_EXCESS_CONTENTS = 343,
+	MAIL_SEND_ARCHIVE_FAIL_ARCHIVE_FULL = 345,
+	FRIEND_COMRADE_YOURSELF = 349,
+	FRIEND_COMRADE_NOT_FOUND = 350,
+	FRIEND_COMRADE_NOT_FRIEND = 351,
+	FRIEND_COMRADE_DB_ERROR = 353,
+	TRADE_NOT_ENOUGH_ITEMS = 412,
+	TRADE_NOT_ENOUGH_GOLD = 413,
+	TRADE_NOT_ENOUGH_INVENTORY = 416,
+	TRADE_TRADER_NOT_SPAWNED = 417,
+	TRADE_INVALID_DATA = 418,
+	JUKEBOX_NOT_IN_TOWN = 607,
+	JUKEBOX_ALREADY_ENQUEUED = 608,
+	JUKEBOX_QUEUE_FULL = 609,
+	JUKEBOX_NOT_ENOUGH_COIN = 610,
 	WHISPER_SEND_NOT_FOUND = 0x126,
 };
 
@@ -1019,9 +1135,9 @@ PUSH_PACKED
 struct CQ_ItemMerge
 {
 	enum { NET_ID = 60012 };
-	u32 field1_id_id; // 4 bytes
-	u32 field2_id_id; // 4 bytes
-	u32 computedCount; // 4 bytes
+	ItemUID srcUID;
+	ItemUID dstUID;
+	u32 remainder; // max(0, src + dst - max stack), as the client computes it
 };
 POP_PACKED
 ASSERT_SIZE(CQ_ItemMerge, 12);
@@ -1046,13 +1162,18 @@ PUSH_PACKED
 struct CQ_SellShopItem
 {
 	enum { NET_ID = 60017 };
-	u32 shopRef;
-	// u16 count + count x {u32,u32}
-	VEC(u32, sellEntries); // 8 bytes per element
-
-
+	PUSH_PACKED
+	struct Entry
+	{
+		ItemUID itemUID;
+		u32 count;
+	};
+	POP_PACKED
+	LocalActorID localActorID;
+	VEC(Entry, sellItems);
 };
 POP_PACKED
+ASSERT_SIZE(CQ_SellShopItem::Entry, 8);
 
 PUSH_PACKED
 struct CA_PrepareHandoverToChannel
@@ -1108,9 +1229,9 @@ PUSH_PACKED
 struct CQ_BuyShopItem
 {
 	enum { NET_ID = 60029 };
-	u32 playerId; // 4 bytes
-	u32 itemId; // 4 bytes
-	u32 opFlag; // 4 bytes
+	LocalActorID localActorID;
+	ItemDocIndex itemDocIndex;
+	u32 count;
 };
 POP_PACKED
 ASSERT_SIZE(CQ_BuyShopItem, 12);
@@ -1129,7 +1250,7 @@ PUSH_PACKED
 struct CQ_ItemDelete
 {
 	enum { NET_ID = 60031 };
-	u32 itemId; // 4 bytes
+	ItemUID itemUID; // 4 bytes
 	u32 count; // 4 bytes
 };
 POP_PACKED
@@ -1139,7 +1260,7 @@ PUSH_PACKED
 struct CN_RequestShopItemList
 {
 	enum { NET_ID = 60036 };
-	u32 npcId; // 4 bytes
+	u32 creatureDocIndex;
 };
 POP_PACKED
 ASSERT_SIZE(CN_RequestShopItemList, 4);
@@ -1148,8 +1269,8 @@ PUSH_PACKED
 struct CQ_ItemChange
 {
 	enum { NET_ID = 60037 };
-	u32 itemIdA; // 4 bytes
-	u32 itemIdB; // 4 bytes
+	ItemUID itemUID;
+	u32 dstSlot; // (tab+1)*100 + index, in the item's own tab
 };
 POP_PACKED
 ASSERT_SIZE(CQ_ItemChange, 8);
@@ -1585,20 +1706,19 @@ PUSH_PACKED
 struct CQ_InventoryExpand
 {
 	enum { NET_ID = 60105 };
-	u32 field1_id_id; // 4 bytes
+	u32 invenTab; // 4 bytes
 };
 POP_PACKED
 ASSERT_SIZE(CQ_InventoryExpand, 4);
 
 PUSH_PACKED
-struct CQ_InventoryRearrange
+struct CN_InventoryRearrange
 {
 	enum { NET_ID = 60106 };
-	u32 roomTypeOrStageId; // 4 bytes
-	u32 option; // 4 bytes
+	u32 invenTab; // 4 bytes
 };
 POP_PACKED
-ASSERT_SIZE(CQ_InventoryRearrange, 8);
+ASSERT_SIZE(CN_InventoryRearrange, 4);
 
 PUSH_PACKED
 struct CN_UNKNOWN_60107
@@ -1699,35 +1819,35 @@ struct CQ_SelectSkin
 POP_PACKED
 
 PUSH_PACKED
-struct CQ_UNKNOWN_60116
+struct CQ_FriendRequest
 {
 	enum { NET_ID = 60116 };
-	u32 roomOrHostId; // 4 bytes
-	u32 joinRole; // 4 bytes
-	u32 password; // 4 bytes (unclassified writer wstring)
+	u16 nickname_len;
+	wchar nickname[1];
 };
 POP_PACKED
 
 PUSH_PACKED
 struct CQ_FriendRequestRespond
-{	u16 playerNameLen;
-	wchar playerName[1]; // length is playerNameLen
-	u8 accepted;
-
+{
+	enum { NET_ID = 60117 };
+	u16 nickname_len;
+	wchar nickname[1];
+	u8 accept;
 };
 POP_PACKED
 
 PUSH_PACKED
-struct CQ_UNKNOWN_60118
+struct CQ_FriendStateChange
 {
 	enum { NET_ID = 60118 };
-	u32 percentValue; // 4 bytes
+	u32 state;
 };
 POP_PACKED
-ASSERT_SIZE(CQ_UNKNOWN_60118, 4);
+ASSERT_SIZE(CQ_FriendStateChange, 4);
 
 PUSH_PACKED
-struct CQ_UNKNOWN_60119
+struct CQ_FriendRequestLeaderInfo
 {
 	enum { NET_ID = 60119 };
 	u16 textField_len; // 2 bytes
@@ -1808,7 +1928,7 @@ struct CQ_CommunityBlockAdd
 POP_PACKED
 
 PUSH_PACKED
-struct CN_UNKNOWN_60128
+struct CQ_CommunityBlockRemove
 {
 	enum { NET_ID = 60128 };
 	u16 textField_len; // 2 bytes
@@ -2593,17 +2713,17 @@ POP_PACKED
 ASSERT_SIZE(CN_UNKNOWN_60206, 52);
 
 PUSH_PACKED
-struct CQ_UNKNOWN_60207
+struct CQ_WarehouseItemChange
 {
 	enum { NET_ID = 60207 };
-	u32 itemId; // 4 bytes
-	u32 destSlot; // 4 bytes
-	u32 srcSlot; // 4 bytes
-	u32 slotExtra; // 4 bytes
-	u32 itemCount; // 4 bytes
+	ItemUID itemUID; // 4 bytes
+	i32 srcInvenType; // 4 bytes
+	i32 dstInvenType; // 4 bytes
+	u32 dstSlot; // 4 bytes
+	i32 count; // 4 bytes
 };
 POP_PACKED
-ASSERT_SIZE(CQ_UNKNOWN_60207, 20);
+ASSERT_SIZE(CQ_WarehouseItemChange, 20);
 
 PUSH_PACKED
 // NOTE: old-version ID mapping called this CQ_RewardSelectSlot, but that packet is
@@ -2618,13 +2738,13 @@ POP_PACKED
 ASSERT_SIZE(CN_UNKNOWN_60208, 4);
 
 PUSH_PACKED
-struct CN_UNKNOWN_60209
+struct CQ_WarehouseExpand
 {
 	enum { NET_ID = 60209 };
-	u32 unkBoxID; // 4 bytes
+	u32 one; // always 1
 };
 POP_PACKED
-ASSERT_SIZE(CN_UNKNOWN_60209, 4);
+ASSERT_SIZE(CQ_WarehouseExpand, 4);
 
 PUSH_PACKED
 struct CQ_UNKNOWN_60211
@@ -2694,12 +2814,12 @@ PUSH_PACKED
 struct CQ_MailWrite
 {
 	enum { NET_ID = 60219 };
-	u16 wstring_1_len;
-	wchar wstring_1[1];
-	u16 wstring_2_len;
-	wchar wstring_2[1];
-	u16 wstring_3_len;
-	wchar wstring_3[1];
+	u16 nickname_len;
+	wchar nickname[1];
+	u16 subject_len;
+	wchar subject[1];
+	u16 content_len;
+	wchar content[1];
 };
 POP_PACKED
 
@@ -2707,7 +2827,7 @@ PUSH_PACKED
 struct CQ_MailRead
 {
 	enum { NET_ID = 60220 };
-	u64 target_user_id_u64; // 8 bytes
+	u64 mailUID;
 };
 POP_PACKED
 ASSERT_SIZE(CQ_MailRead, 8);
@@ -2725,7 +2845,7 @@ PUSH_PACKED
 struct CQ_MailGetAttachmentMulti
 {
 	enum { NET_ID = 60222 };
-	VEC(u64, attachmentUIDs);
+	VEC(u64, mailUIDs);
 
 
 };
@@ -2742,7 +2862,7 @@ struct CQ_MailMove
 POP_PACKED
 
 PUSH_PACKED
-struct CQ_UNKNOWN_60224
+struct CQ_MailGetNewMail
 {
 	enum { NET_ID = 60224 };
 };
@@ -2756,13 +2876,13 @@ struct CQ_RequestMissionList
 POP_PACKED
 
 PUSH_PACKED
-struct CQ_WarehouseItemDelete
+struct CQ_UNKNOWN_60226
 {
 	enum { NET_ID = 60226 };
-	u32 amount_u32; // 4 bytes
+	u32 value_u32; // 4 bytes
 };
 POP_PACKED
-ASSERT_SIZE(CQ_WarehouseItemDelete, 4);
+ASSERT_SIZE(CQ_UNKNOWN_60226, 4);
 
 PUSH_PACKED
 struct CQ_UNKNOWN_60227
@@ -2793,14 +2913,14 @@ ASSERT_SIZE(CQ_PvpDetailRecord, 5);
 
 
 PUSH_PACKED
-struct CQ_UNKNOWN_60230
+struct CQ_WarehouseItemDelete
 {
 	enum { NET_ID = 60230 };
-	u32 slot_id_u32; // 4 bytes
-	u32 flag_u32; // 4 bytes
+	ItemUID itemUID; // 4 bytes
+	u32 count; // 4 bytes
 };
 POP_PACKED
-ASSERT_SIZE(CQ_UNKNOWN_60230, 8);
+ASSERT_SIZE(CQ_WarehouseItemDelete, 8);
 
 PUSH_PACKED
 struct CN_RewardStageReady
@@ -2970,7 +3090,7 @@ PUSH_PACKED
 struct CQ_SaveSettings
 {
 	enum { NET_ID = 60250 };
-	u8 unkFlag;
+	u8 settingType;
 	VEC(u8, settingsData); // blob
 
 
@@ -2988,9 +3108,9 @@ PUSH_PACKED
 struct CQ_ItemTrade
 {
 	enum { NET_ID = 60252 };
-	u32 unkContextId; // 4 bytes: game-state singleton +0xA88, gated on TIREDNESS_NOT_AVAILABLE; observed 5007
-	u32 itemDocId; // 4 bytes: item doc index (e.g. 241020015), family of server-echoed itemIndex 136020015
-	u8 count; // 1 byte: quantity or flag, observed 1
+	LocalActorID traderActorID;
+	u32 tradeItemID; // TRADEITEM _Index
+	u8 count; // 1..99
 };
 POP_PACKED
 ASSERT_SIZE(CQ_ItemTrade, 9);
@@ -3725,18 +3845,18 @@ struct CA_UNKNOWN_60312
 POP_PACKED
 
 PUSH_PACKED
-struct CQ_UNKNOWN_60313
+struct CQ_MailReportSpam
 {
 	enum { NET_ID = 60313 };
-	u16 text0_wstring_len;
-	wchar text0_wstring[1];
-	u64 value_u64;
-	u16 text1_wstring_len;
-	wchar text1_wstring[1];
-	u16 text2_wstring_len;
-	wchar text2_wstring[1];
-	u16 ansi_string_len;
-	char ansi_string[1];
+	u16 senderNickname_len;
+	wchar senderNickname[1];
+	u64 mailUID;
+	u16 text1_len;
+	wchar text1[1];
+	u16 text2_len;
+	wchar text2[1];
+	u16 dateText_len;
+	char dateText[1];
 };
 POP_PACKED
 
@@ -5096,6 +5216,7 @@ POP_PACKED
 ASSERT_SIZE(SN_ChatChannelMessage, 13);
 ;
 
+PUSH_PACKED
 struct SN_FriendList
 {
 	enum { NET_ID = 62257 };
@@ -5104,7 +5225,7 @@ struct SN_FriendList
 	{
 		u16 name_len;
 		wchar name[1];
-		i32 leaderCreatureIndex;
+		u32 leaderCreatureIndex;
 		u8 state;
 		u16 level;
 		u8 isFavorite;
@@ -5114,7 +5235,7 @@ struct SN_FriendList
 	};
 
 	u16 friendList_count;
-	Friend friendList;
+	Friend friendList[1];
 };
 
 struct SN_FriendRequestList
@@ -5125,11 +5246,13 @@ struct SN_FriendRequestList
 	{
 		u16 name_len;
 		wchar name[1];
+		u32 leaderCreatureIndex;
 	};
 
 	u16 friendRequestList_count;
 	FriendRequest friendRequestList[1];
 };
+POP_PACKED
 
 struct SN_MutualFriendList
 {

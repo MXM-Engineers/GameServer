@@ -129,6 +129,7 @@ struct HQ_RoomCreateGame
 		eastl::array<i32,2> weaponGrades;
 		eastl::array<u8,2> masterGearNo;
 		eastl::array<i32,2> characterType;
+		u8 staffType; // 0 normal, 1 GM, 2 NC (players.staff_type)
 	};
 
 	SortieUID sortieUID;
@@ -218,6 +219,7 @@ struct MQ_CreateGame
 		eastl::array<i32,2> weaponGrades;
 		eastl::array<u8,2> masterGearNo;
 		eastl::array<i32,2> characterType;
+		u8 staffType; // 0 normal, 1 GM, 2 NC (players.staff_type)
 	};
 
 	SortieUID sortieUID;

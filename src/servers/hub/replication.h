@@ -11,8 +11,33 @@
 #include <EASTL/fixed_map.h>
 #include <EASTL/fixed_list.h>
 #include <mxm/core.h>
+#include <storage/game_store.h>
+#include <mxm/item_content.h>
 
 struct Account;
+
+struct FriendWire
+{
+	WideString nickname;
+	u32 leaderCreatureIndex = 0;
+	u8 state = FRIEND_STATE_OFFLINE;
+	u8 isFavorite = 0;
+	u8 isComrade = 0;
+	i64 lastLogoutDate = 0;
+};
+
+struct RequestWire
+{
+	WideString nickname;
+	u32 leaderCreatureIndex = 0;
+};
+
+struct SocialWire
+{
+	eastl::vector<FriendWire> friends;
+	eastl::vector<RequestWire> requests;
+	eastl::vector<WideString> blocks;
+};
 
 struct MatchingParty
 {
@@ -221,13 +246,58 @@ struct HubReplication
 	void SetPlayerAsInGame(ClientHandle clientHd);
 	void SendCharacterInfo(ClientHandle clientHd, ActorUID actorUID, CreatureIndex docID, ClassType classType, i32 health, i32 healthMax);
 	void SendPlayerSetLeaderMaster(ClientHandle clientHd, ActorUID masterActorUID, ClassType classType, SkinIndex skinIndex);
+	void SendSetLeaderRefused(ClientHandle clientHd, ErrorType error, ClassType currentClass, SkinIndex currentSkin);
 
-	void SendChatMessageToAll(const wchar* senderName, i32 chatType, const wchar* msg, i32 msgLen);
+	void SendChatMessageToAll(const wchar* senderName, u8 senderStaffType, i32 chatType, const wchar* msg, i32 msgLen);
 	void SendChatMessageToClient(ClientHandle toClientID, const wchar* senderName, i32 chatType, const wchar* msg, i32 msgLen = -1);
 	void SendChatWhisperConfirmToClient(ClientHandle senderClientHd, const wchar* destNick, const wchar* msg, ErrorType retval);
-	void SendChatWhisperToClient(ClientHandle destClientHd, const wchar* destNick, const wchar* msg);
+	void SendChatWhisperToClient(ClientHandle destClientHd, const wchar* senderName, u8 senderStaffType, const wchar* msg);
 
-	void SendAccountDataLobby(ClientHandle clientHd, const Account& account);
+	void SendDoConnectChannel(ClientHandle clientHd, const wchar* nickname, const i32 ip[4], u16 port);
+	void SendSoloMasterPickStart(ClientHandle clientHd, UserID userID);
+	void SendAccountInfo(ClientHandle clientHd, const Account& account);
+	void SendAccountDataLobby(ClientHandle clientHd, const Account& account, const SocialWire& social);
+	void SendFriendRequestResult(ClientHandle clientHd, ErrorType result, const wchar* nickname, i32 len);
+	void SendFriendRequested(ClientHandle clientHd, const RequestWire& request);
+	void SendFriendRespondResult(ClientHandle clientHd, ErrorType result, const wchar* nickname, i32 len, bool accept);
+	void SendFriendResponded(ClientHandle clientHd, const WideString& nickname, bool accept);
+	void SendFriendAdded(ClientHandle clientHd, const FriendWire& entry);
+	void SendFriendRemoveResult(ClientHandle clientHd, ErrorType result, const wchar* nickname, i32 len);
+	void SendFriendRemoved(ClientHandle clientHd, const WideString& nickname);
+	void SendFriendFlagResult(ClientHandle clientHd, FriendFlag flag, bool on, ErrorType result, const wchar* nickname, i32 len);
+	void SendBlockAddResult(ClientHandle clientHd, ErrorType result, const wchar* nickname, i32 len);
+	void SendBlockRemoveResult(ClientHandle clientHd, ErrorType result, const wchar* nickname, i32 len);
+	void SendFriendStateChangeResult(ClientHandle clientHd, ErrorType result);
+	void SendFriendStateChanged(ClientHandle clientHd, const WideString& nickname, u8 state, i64 stateUpdatedTime);
+	void SendCommunityStatusMessage(ClientHandle clientHd, const WideString& nickname, const WideString& msg);
+	void SendCommunityStatusMessageResult(ClientHandle clientHd, ErrorType result);
+	void SendCommunityStatusMessage(ClientHandle clientHd, const wchar* nickname, const wchar* msg, i32 msgLen);
+	void SendMoney(ClientHandle clientHd, i64 gold, AssetChangeReason reason);
+	void SendCCoin(ClientHandle clientHd, i64 ccoin, AssetChangeReason reason);
+	void SendProfileItems(ClientHandle clientHd, const PlayerProfile& profile);
+	void SendWarehouseItems(ClientHandle clientHd, const PlayerProfile& profile);
+	void SendItemUpdate(ClientHandle clientHd, const ProfileItem* items, i32 count, u32 context);
+	void SendItemChangeResult(ClientHandle clientHd, ItemUID uid, u32 slot, ErrorType result);
+	void SendItemMergeResult(ClientHandle clientHd, ItemUID srcUID, i32 srcCount, ItemUID dstUID, i32 dstCount, ErrorType result);
+	void SendWarehouseExpandResult(ClientHandle clientHd, ErrorType result, i32 lineCount);
+	void SendItemTradeResult(ClientHandle clientHd, ErrorType result, const ProfileItem* received, i32 count);
+	void SendWarehouseItemUpdate(ClientHandle clientHd, const ProfileItem* items, i32 count);
+	void SendItemNotices(ClientHandle clientHd, const ProfileItem* items, i32 count);
+	void SendItemDeleteResult(ClientHandle clientHd, InvenType invenType, ErrorType result);
+	void SendWarehouseItemChangeResult(ClientHandle clientHd, ItemUID uid, i32 orgInvenType, i32 targetInvenType, u32 targetSlot, ErrorType result);
+	void SendJukeboxEnqueueResult(ClientHandle clientHd, ErrorType result);
+	void SendInventoryExpandResult(ClientHandle clientHd, ErrorType result, u32 invenTab, i32 lineCount);
+	void SendShopItemList(ClientHandle clientHd, const ShopInfo& shop, const ItemCatalogue& catalogue);
+	void SendBuyShopItemResult(ClientHandle clientHd, ErrorType result, ItemDocIndex docIndex);
+	void SendSellShopItemResult(ClientHandle clientHd, ErrorType result, const ItemDocIndex* docIndexes, i32 count, i64 amount);
+	void SendMailUnreadNotice(ClientHandle clientHd, const MailCounts& counts);
+	void SendMailList(ClientHandle clientHd, u8 mailboxType, const eastl::vector<const ProfileMail*>& mails);
+	void SendMailListNewInbox(ClientHandle clientHd, const eastl::vector<const ProfileMail*>& mails);
+	void SendMailRead(ClientHandle clientHd, const ProfileMail& mail);
+	void SendMailWriteResult(ClientHandle clientHd, ErrorType result);
+	void SendMailMoveResult(ClientHandle clientHd, ErrorType result);
+	void SendMailGetAttachmentResult(ClientHandle clientHd, ErrorType result, u64 mailId, i64 expireAt, const eastl::vector<MailItemWire>& taken, const eastl::vector<MailItemWire>& remain);
+	void SendMailReportResult(ClientHandle clientHd, ErrorType result);
 
 	void SendGameReady(ClientHandle clientHd);
 

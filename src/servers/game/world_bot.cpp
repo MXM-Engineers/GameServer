@@ -21,7 +21,7 @@ void World::UpdateBotSkills()
 		Player* target = nullptr;
 		f32 best = 1e9f;
 		foreach(e, players) {
-			if(e->dead || e->untargetable || e->team == bot.team) continue;
+			if(e->dead || e->untargetable || e->aiExcluded || e->team == bot.team) continue;
 			const f32 d = glm::length(vec2(e->body->GetWorldPos()) - vec2(pos));
 			if(d < best) { best = d; target = &*e; }
 		}
@@ -71,7 +71,7 @@ void World::UpdateBotCombat()
 		Player* target = nullptr;
 		f32 best = range;
 		foreach(e, players) {
-			if(e->dead || e->untargetable || e->team == bot.team) continue;
+			if(e->dead || e->untargetable || e->aiExcluded || e->team == bot.team) continue;
 			const f32 d = glm::length(vec2(e->body->GetWorldPos()) - vec2(pos));
 			if(d < best) { best = d; target = &*e; }
 		}

@@ -106,6 +106,7 @@ void MatchmakerConnector::Update()
 							player.weaponGrades = rp.weaponGrades;
 							player.masterGearNo = rp.masterGearNo;
 							player.characterType = rp.characterType;
+							player.staffType = rp.staffType;
 							packet.players[packet.playerCount++] = player;
 						}
 					}

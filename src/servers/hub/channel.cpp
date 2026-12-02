@@ -14,7 +14,7 @@ bool HubPacketHandler::Init(HubGame* game_)
 	return true;
 }
 
-void HubPacketHandler::OnClientsConnected(const eastl::pair<ClientHandle, const Account*>* clientList, const i32 count)
+void HubPacketHandler::OnClientsConnected(const eastl::pair<ClientHandle, Account*>* clientList, const i32 count)
 {
 	for(int i = 0; i < count; i++) {
 		auto& it = clientList[i];
@@ -55,6 +55,38 @@ void HubPacketHandler::OnNewPacket(ClientHandle clientHd, const NetHeader& heade
 		HANDLE_CASE(CN_GamePlayerSyncActionStateOnly);
 		HANDLE_CASE(CQ_JukeboxQueueSong);
 		HANDLE_CASE(CQ_WhisperSend);
+		HANDLE_CASE(CN_CommunityChat);
+		HANDLE_CASE(CQ_SaveSettings);
+		HANDLE_CASE(CQ_CommunityStatusMessage);
+		HANDLE_CASE(CQ_FriendRequest);
+		HANDLE_CASE(CQ_FriendRequestRespond);
+		HANDLE_CASE(CQ_FriendStateChange);
+		HANDLE_CASE(CQ_FriendSetComrade);
+		HANDLE_CASE(CQ_FriendUnsetComrade);
+		HANDLE_CASE(CQ_FriendSetFavorite);
+		HANDLE_CASE(CQ_FriendUnsetFavorite);
+		HANDLE_CASE(CQ_FriendRemove);
+		HANDLE_CASE(CQ_CommunityBlockAdd);
+		HANDLE_CASE(CQ_CommunityBlockRemove);
+		HANDLE_CASE(CQ_MailShowList);
+		HANDLE_CASE(CQ_MailWrite);
+		HANDLE_CASE(CQ_MailRead);
+		HANDLE_CASE(CQ_MailGetAttachment);
+		HANDLE_CASE(CQ_MailGetAttachmentMulti);
+		HANDLE_CASE(CQ_MailMove);
+		HANDLE_CASE(CQ_MailGetNewMail);
+		HANDLE_CASE(CQ_MailReportSpam);
+		HANDLE_CASE(CQ_ItemDelete);
+		HANDLE_CASE(CQ_WarehouseItemDelete);
+		HANDLE_CASE(CQ_WarehouseItemChange);
+		HANDLE_CASE(CQ_InventoryExpand);
+		HANDLE_CASE(CN_RequestShopItemList);
+		HANDLE_CASE(CQ_BuyShopItem);
+		HANDLE_CASE(CQ_ItemTrade);
+		HANDLE_CASE(CQ_WarehouseExpand);
+		HANDLE_CASE(CQ_ItemChange);
+		HANDLE_CASE(CQ_ItemMerge);
+		HANDLE_CASE(CQ_SellShopItem);
 		HANDLE_CASE(CQ_PartyCreate);
 		HANDLE_CASE(CQ_RTT_Time);
 		HANDLE_CASE(CQ_LoadingProgressData);
@@ -455,6 +487,27 @@ void HubPacketHandler::HandlePacket_CQ_JukeboxQueueSong(ClientHandle clientHd, c
 	game->OnPlayerJukeboxQueueSong(clientHd, queue.songID);
 }
 
+void HubPacketHandler::HandlePacket_CN_CommunityChat(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CN_CommunityChat>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CN_CommunityChat (size=%d)", clientHd, packetSize);
+		return;
+	}
+	ConstBuffer buff(packetData, packetSize);
+	const u32 cmdType = buff.Read<u32>();
+	const u16 textLen = buff.Read<u16>();
+	const wchar* text = (wchar*)buff.ReadRaw(textLen * sizeof(wchar));
+	eastl::fixed_string<wchar,256,true> textBuff;
+	textBuff.assign(text, textLen);
+	NT_LOG("[client%x] Client :: CN_CommunityChat :: { cmdType=%u text='%ls' }", clientHd, cmdType, textBuff.data());
+
+	if(cmdType != 4) {
+		WARN("[client%x] WARNING: CN_CommunityChat with unknown cmdType %u ignored", clientHd, cmdType);
+		return;
+	}
+	game->OnPlayerGmCommand(clientHd, textBuff.data(), (i32)textBuff.size());
+}
+
 void HubPacketHandler::HandlePacket_CQ_WhisperSend(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
 {
 	if(!ValidatePacket<Cl::CQ_WhisperSend>(packetData, packetSize)) {
@@ -475,6 +528,422 @@ void HubPacketHandler::HandlePacket_CQ_WhisperSend(ClientHandle clientHd, const 
 	msg.assign(msg_str, msg_len);
 
 	game->OnPlayerChatWhisper(clientHd, destNick.data(), msg.data());
+}
+
+void HubPacketHandler::HandlePacket_CQ_SaveSettings(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CQ_SaveSettings>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CQ_SaveSettings (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_SaveSettings>(packetData, packetSize));
+
+	ConstBuffer buff(packetData, packetSize);
+	const u8 settingType = buff.Read<u8>();
+	const u16 len = buff.Read<u16>();
+	const u8* data = (const u8*)buff.ReadRaw(len);
+
+	game->OnPlayerSaveSettings(clientHd, settingType, data, len);
+}
+
+void HubPacketHandler::HandlePacket_CQ_ItemDelete(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CQ_ItemDelete>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CQ_ItemDelete (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_ItemDelete>(packetData, packetSize));
+
+	const Cl::CQ_ItemDelete& packet = SafeCast<Cl::CQ_ItemDelete>(packetData, packetSize);
+	game->OnPlayerItemDelete(clientHd, InvenType::INVENTORY, packet.itemUID, packet.count);
+}
+
+void HubPacketHandler::HandlePacket_CQ_WarehouseItemDelete(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CQ_WarehouseItemDelete>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CQ_WarehouseItemDelete (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_WarehouseItemDelete>(packetData, packetSize));
+
+	const Cl::CQ_WarehouseItemDelete& packet = SafeCast<Cl::CQ_WarehouseItemDelete>(packetData, packetSize);
+	game->OnPlayerItemDelete(clientHd, InvenType::WAREHOUSE, packet.itemUID, packet.count);
+}
+
+void HubPacketHandler::HandlePacket_CQ_WarehouseItemChange(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CQ_WarehouseItemChange>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CQ_WarehouseItemChange (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_WarehouseItemChange>(packetData, packetSize));
+
+	const Cl::CQ_WarehouseItemChange& packet = SafeCast<Cl::CQ_WarehouseItemChange>(packetData, packetSize);
+	game->OnPlayerWarehouseItemChange(clientHd, packet.itemUID, packet.srcInvenType, packet.dstInvenType, packet.dstSlot, packet.count);
+}
+
+void HubPacketHandler::HandlePacket_CQ_InventoryExpand(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CQ_InventoryExpand>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CQ_InventoryExpand (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_InventoryExpand>(packetData, packetSize));
+
+	const Cl::CQ_InventoryExpand& packet = SafeCast<Cl::CQ_InventoryExpand>(packetData, packetSize);
+	game->OnPlayerInventoryExpand(clientHd, packet.invenTab);
+}
+
+void HubPacketHandler::HandlePacket_CN_RequestShopItemList(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CN_RequestShopItemList>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CN_RequestShopItemList (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CN_RequestShopItemList>(packetData, packetSize));
+
+	const Cl::CN_RequestShopItemList& packet = SafeCast<Cl::CN_RequestShopItemList>(packetData, packetSize);
+	game->OnPlayerRequestShopItemList(clientHd, packet.creatureDocIndex);
+}
+
+void HubPacketHandler::HandlePacket_CQ_BuyShopItem(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CQ_BuyShopItem>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CQ_BuyShopItem (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_BuyShopItem>(packetData, packetSize));
+
+	const Cl::CQ_BuyShopItem& packet = SafeCast<Cl::CQ_BuyShopItem>(packetData, packetSize);
+	game->OnPlayerBuyShopItem(clientHd, packet.localActorID, packet.itemDocIndex, packet.count);
+}
+
+void HubPacketHandler::HandlePacket_CQ_ItemChange(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CQ_ItemChange>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CQ_ItemChange (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_ItemChange>(packetData, packetSize));
+
+	const Cl::CQ_ItemChange& packet = SafeCast<Cl::CQ_ItemChange>(packetData, packetSize);
+	game->OnPlayerItemChange(clientHd, packet.itemUID, packet.dstSlot);
+}
+
+void HubPacketHandler::HandlePacket_CQ_ItemMerge(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CQ_ItemMerge>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CQ_ItemMerge (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_ItemMerge>(packetData, packetSize));
+
+	const Cl::CQ_ItemMerge& packet = SafeCast<Cl::CQ_ItemMerge>(packetData, packetSize);
+	game->OnPlayerItemMerge(clientHd, packet.srcUID, packet.dstUID, packet.remainder);
+}
+
+void HubPacketHandler::HandlePacket_CQ_WarehouseExpand(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CQ_WarehouseExpand>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CQ_WarehouseExpand (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_WarehouseExpand>(packetData, packetSize));
+	game->OnPlayerWarehouseExpand(clientHd);
+}
+
+void HubPacketHandler::HandlePacket_CQ_ItemTrade(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CQ_ItemTrade>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CQ_ItemTrade (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_ItemTrade>(packetData, packetSize));
+
+	const Cl::CQ_ItemTrade& packet = SafeCast<Cl::CQ_ItemTrade>(packetData, packetSize);
+	game->OnPlayerItemTrade(clientHd, packet.traderActorID, packet.tradeItemID, packet.count);
+}
+
+void HubPacketHandler::HandlePacket_CQ_SellShopItem(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CQ_SellShopItem>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CQ_SellShopItem (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_SellShopItem>(packetData, packetSize));
+
+	ConstBuffer buff(packetData, packetSize);
+	const LocalActorID npcActorID = buff.Read<LocalActorID>();
+	const u16 count = buff.Read<u16>();
+	const Cl::CQ_SellShopItem::Entry* entries = (const Cl::CQ_SellShopItem::Entry*)buff.ReadRaw(count * sizeof(Cl::CQ_SellShopItem::Entry));
+	game->OnPlayerSellShopItem(clientHd, npcActorID, entries, count);
+}
+
+void HubPacketHandler::HandlePacket_CQ_CommunityStatusMessage(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CQ_CommunityStatusMessage>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CQ_CommunityStatusMessage (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_CommunityStatusMessage>(packetData, packetSize));
+
+	ConstBuffer buff(packetData, packetSize);
+	const u16 len = buff.Read<u16>();
+	const wchar* msg = (const wchar*)buff.ReadRaw(len * sizeof(wchar));
+
+	game->OnPlayerCommunityStatusMessage(clientHd, msg, len);
+}
+
+void HubPacketHandler::HandlePacket_CQ_FriendRequest(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CQ_FriendRequest>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CQ_FriendRequest (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_FriendRequest>(packetData, packetSize));
+
+	ConstBuffer buff(packetData, packetSize);
+	const u16 len = buff.Read<u16>();
+	const wchar* nickname = (const wchar*)buff.ReadRaw(len * sizeof(wchar));
+	game->OnPlayerFriendRequest(clientHd, nickname, len);
+}
+
+void HubPacketHandler::HandlePacket_CQ_MailShowList(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CQ_MailShowList>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CQ_MailShowList (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_MailShowList>(packetData, packetSize));
+
+	const Cl::CQ_MailShowList& packet = SafeCast<Cl::CQ_MailShowList>(packetData, packetSize);
+	game->OnPlayerMailShowList(clientHd, packet.mailboxType);
+}
+
+void HubPacketHandler::HandlePacket_CQ_MailWrite(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CQ_MailWrite>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CQ_MailWrite (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_MailWrite>(packetData, packetSize));
+
+	ConstBuffer buff(packetData, packetSize);
+	const u16 nicknameLen = buff.Read<u16>();
+	const wchar* nickname = (const wchar*)buff.ReadRaw(nicknameLen * sizeof(wchar));
+	const u16 subjectLen = buff.Read<u16>();
+	const wchar* subject = (const wchar*)buff.ReadRaw(subjectLen * sizeof(wchar));
+	const u16 contentLen = buff.Read<u16>();
+	const wchar* content = (const wchar*)buff.ReadRaw(contentLen * sizeof(wchar));
+	game->OnPlayerMailWrite(clientHd, nickname, nicknameLen, subject, subjectLen, content, contentLen);
+}
+
+void HubPacketHandler::HandlePacket_CQ_MailRead(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CQ_MailRead>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CQ_MailRead (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_MailRead>(packetData, packetSize));
+
+	const Cl::CQ_MailRead& packet = SafeCast<Cl::CQ_MailRead>(packetData, packetSize);
+	game->OnPlayerMailRead(clientHd, packet.mailUID);
+}
+
+void HubPacketHandler::HandlePacket_CQ_MailGetAttachment(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CQ_MailGetAttachment>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CQ_MailGetAttachment (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_MailGetAttachment>(packetData, packetSize));
+
+	const Cl::CQ_MailGetAttachment& packet = SafeCast<Cl::CQ_MailGetAttachment>(packetData, packetSize);
+	const u64 mailId = packet.mailUID;
+	game->OnPlayerMailGetAttachment(clientHd, &mailId, 1);
+}
+
+static void ReadMailIds(ConstBuffer& buff, eastl::vector<u64>* out)
+{
+	const u16 count = buff.Read<u16>();
+	out->resize(count);
+	if(count > 0) memmove(out->data(), buff.ReadRaw(count * sizeof(u64)), count * sizeof(u64));
+}
+
+void HubPacketHandler::HandlePacket_CQ_MailGetAttachmentMulti(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CQ_MailGetAttachmentMulti>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CQ_MailGetAttachmentMulti (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_MailGetAttachmentMulti>(packetData, packetSize));
+
+	ConstBuffer buff(packetData, packetSize);
+	eastl::vector<u64> mailIds;
+	ReadMailIds(buff, &mailIds);
+	game->OnPlayerMailGetAttachment(clientHd, mailIds.data(), (i32)mailIds.size());
+}
+
+void HubPacketHandler::HandlePacket_CQ_MailMove(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CQ_MailMove>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CQ_MailMove (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_MailMove>(packetData, packetSize));
+
+	ConstBuffer buff(packetData, packetSize);
+	const u8 moveType = buff.Read<u8>();
+	eastl::vector<u64> mailIds;
+	ReadMailIds(buff, &mailIds);
+	game->OnPlayerMailMove(clientHd, moveType, mailIds.data(), (i32)mailIds.size());
+}
+
+void HubPacketHandler::HandlePacket_CQ_MailGetNewMail(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_MailGetNewMail>(packetData, packetSize));
+	game->OnPlayerMailGetNewMail(clientHd);
+}
+
+void HubPacketHandler::HandlePacket_CQ_MailReportSpam(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CQ_MailReportSpam>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CQ_MailReportSpam (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_MailReportSpam>(packetData, packetSize));
+
+	ConstBuffer buff(packetData, packetSize);
+	const u16 senderLen = buff.Read<u16>();
+	const wchar* sender = (const wchar*)buff.ReadRaw(senderLen * sizeof(wchar));
+	u64 mailId = 0;
+	memmove(&mailId, buff.ReadRaw(sizeof(u64)), sizeof(u64));
+	game->OnPlayerMailReportSpam(clientHd, sender, senderLen, mailId);
+}
+
+void HubPacketHandler::HandlePacket_CQ_FriendRequestRespond(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CQ_FriendRequestRespond>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CQ_FriendRequestRespond (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_FriendRequestRespond>(packetData, packetSize));
+
+	ConstBuffer buff(packetData, packetSize);
+	const u16 len = buff.Read<u16>();
+	const wchar* nickname = (const wchar*)buff.ReadRaw(len * sizeof(wchar));
+	const u8 accept = buff.Read<u8>();
+	game->OnPlayerFriendRespond(clientHd, nickname, len, accept != 0);
+}
+
+void HubPacketHandler::HandlePacket_CQ_FriendStateChange(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CQ_FriendStateChange>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CQ_FriendStateChange (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_FriendStateChange>(packetData, packetSize));
+
+	const Cl::CQ_FriendStateChange& packet = SafeCast<Cl::CQ_FriendStateChange>(packetData, packetSize);
+	game->OnPlayerFriendStateChange(clientHd, packet.state);
+}
+
+void HubPacketHandler::HandlePacket_CQ_FriendSetComrade(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CQ_FriendSetComrade>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CQ_FriendSetComrade (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_FriendSetComrade>(packetData, packetSize));
+
+	ConstBuffer buff(packetData, packetSize);
+	const u16 len = buff.Read<u16>();
+	const wchar* nickname = (const wchar*)buff.ReadRaw(len * sizeof(wchar));
+	game->OnPlayerFriendFlag(clientHd, nickname, len, FriendFlag::COMRADE, true);
+}
+
+void HubPacketHandler::HandlePacket_CQ_FriendUnsetComrade(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CQ_FriendUnsetComrade>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CQ_FriendUnsetComrade (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_FriendUnsetComrade>(packetData, packetSize));
+
+	ConstBuffer buff(packetData, packetSize);
+	const u16 len = buff.Read<u16>();
+	const wchar* nickname = (const wchar*)buff.ReadRaw(len * sizeof(wchar));
+	game->OnPlayerFriendFlag(clientHd, nickname, len, FriendFlag::COMRADE, false);
+}
+
+void HubPacketHandler::HandlePacket_CQ_FriendSetFavorite(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CQ_FriendSetFavorite>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CQ_FriendSetFavorite (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_FriendSetFavorite>(packetData, packetSize));
+
+	ConstBuffer buff(packetData, packetSize);
+	const u16 len = buff.Read<u16>();
+	const wchar* nickname = (const wchar*)buff.ReadRaw(len * sizeof(wchar));
+	game->OnPlayerFriendFlag(clientHd, nickname, len, FriendFlag::FAVORITE, true);
+}
+
+void HubPacketHandler::HandlePacket_CQ_FriendUnsetFavorite(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CQ_FriendUnsetFavorite>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CQ_FriendUnsetFavorite (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_FriendUnsetFavorite>(packetData, packetSize));
+
+	ConstBuffer buff(packetData, packetSize);
+	const u16 len = buff.Read<u16>();
+	const wchar* nickname = (const wchar*)buff.ReadRaw(len * sizeof(wchar));
+	game->OnPlayerFriendFlag(clientHd, nickname, len, FriendFlag::FAVORITE, false);
+}
+
+void HubPacketHandler::HandlePacket_CQ_FriendRemove(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CQ_FriendRemove>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CQ_FriendRemove (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_FriendRemove>(packetData, packetSize));
+
+	ConstBuffer buff(packetData, packetSize);
+	const u16 len = buff.Read<u16>();
+	const wchar* nickname = (const wchar*)buff.ReadRaw(len * sizeof(wchar));
+	game->OnPlayerFriendRemove(clientHd, nickname, len);
+}
+
+void HubPacketHandler::HandlePacket_CQ_CommunityBlockAdd(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CQ_CommunityBlockAdd>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CQ_CommunityBlockAdd (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_CommunityBlockAdd>(packetData, packetSize));
+
+	ConstBuffer buff(packetData, packetSize);
+	const u16 len = buff.Read<u16>();
+	const wchar* nickname = (const wchar*)buff.ReadRaw(len * sizeof(wchar));
+	game->OnPlayerBlockAdd(clientHd, nickname, len);
+}
+
+void HubPacketHandler::HandlePacket_CQ_CommunityBlockRemove(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CQ_CommunityBlockRemove>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CQ_CommunityBlockRemove (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_CommunityBlockRemove>(packetData, packetSize));
+
+	ConstBuffer buff(packetData, packetSize);
+	const u16 len = buff.Read<u16>();
+	const wchar* nickname = (const wchar*)buff.ReadRaw(len * sizeof(wchar));
+	game->OnPlayerBlockRemove(clientHd, nickname, len);
 }
 
 void HubPacketHandler::HandlePacket_CQ_RTT_Time(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)

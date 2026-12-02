@@ -783,3 +783,30 @@ void World::UpdateStatuses()
 		}
 	}
 }
+
+World::GmResult World::GmApplyStatus(u32 casterIndex, ActorUID targetUID, i32 statusID)
+{
+	const ActorMaster* master = FindMasterActor(targetUID);
+	if(!master || !master->parent) return GmResult::NO_ACTOR;
+	if(!GetGameXmlContent().FindStatus(statusID)) return GmResult::NO_STATUS;
+	Player& target = *master->parent;
+	ApplyStatus(GetPlayer(casterIndex), target, statusID);
+	return FindActiveStatus(target.index, statusID) ? GmResult::OK : GmResult::REFUSED;
+}
+
+World::GmResult World::GmRemoveStatus(ActorUID targetUID, i32 statusID)
+{
+	const ActorMaster* master = FindMasterActor(targetUID);
+	if(!master || !master->parent) return GmResult::NO_ACTOR;
+	if(!FindActiveStatus(master->parent->index, statusID)) return GmResult::NO_STATUS;
+	ConsumeStatus(master->parent->index, statusID);
+	return GmResult::OK;
+}
+
+World::GmResult World::GmSetAiExcluded(ActorUID targetUID, bool excluded)
+{
+	const ActorMaster* master = FindMasterActor(targetUID);
+	if(!master || !master->parent) return GmResult::NO_ACTOR;
+	master->parent->aiExcluded = excluded;
+	return GmResult::OK;
+}

@@ -124,6 +124,7 @@ struct World
 		i32 hitsTaken = 0;
 		i32 statusesTaken = 0;
 		bool untargetable = false;
+		bool aiExcluded = false; // #ai.exclude: bots do not pick this player as a target
 		i32 carriedBy = -1;
 		u8 carrierCharaID = 0;
 		Time nextCarrySync = Time::ZERO;
@@ -612,6 +613,12 @@ struct World
 	ActorDynamic& SpawnDynamic(CreatureIndex docID, i32 localID);
 
 	Player& GetPlayer(u32 playerIndex);
+
+	// GM '#' commands; the target is a player master actor
+	enum class GmResult { OK, NO_ACTOR, NO_STATUS, REFUSED };
+	GmResult GmApplyStatus(u32 casterIndex, ActorUID targetUID, i32 statusID);
+	GmResult GmRemoveStatus(ActorUID targetUID, i32 statusID);
+	GmResult GmSetAiExcluded(ActorUID targetUID, bool excluded);
 	u32 PlayerCount() const { return (u32)players.size(); }
 	bool PlayerPaySkillCost(Player& player, i32 skillID, bool pay = true);
 	void UpdateWeaponHeat(Player& player);

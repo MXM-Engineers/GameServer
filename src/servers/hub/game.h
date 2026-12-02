@@ -6,6 +6,8 @@
 #include <common/utils.h>
 #include <EASTL/fixed_list.h>
 #include <EASTL/fixed_hash_map.h>
+#include <EASTL/deque.h>
+#include <EASTL/functional.h>
 
 #include "world.h"
 #include "matchmaker_connector.h"
@@ -26,6 +28,9 @@ struct HubGame
 		const ClientHandle clientHd;
 		PartyUID partyUID = PartyUID::INVALID;
 		SortieUID sortieUID = SortieUID::INVALID;
+		u8 friendState = FRIEND_STATE_ONLINE;
+		i64 friendStateAt = 0;
+		u64 mailListedUpTo = 0;
 
 		Player(): clientHd(ClientHandle::INVALID) {}
 
@@ -54,9 +59,7 @@ struct HubGame
 	};
 
 	const ClientLocalMapping* plidMap;
-	struct LastLeader { WideString nickname; LocalActorID characterID; SkinIndex skin; };
-	eastl::fixed_vector<LastLeader,64,true> lastLeaders;
-	eastl::array<const Account*,MAX_PLAYERS> playerAccountData;
+	eastl::array<Account*,MAX_PLAYERS> playerAccountData;
 
 	WorldHub world;
 	HubReplication replication;
@@ -75,27 +78,79 @@ struct HubGame
 
 	eastl::fixed_vector<SpawnPoint,128> mapSpawnPoints;
 
+	struct SocialEvent
+	{
+		u64 seq;
+		AccountUID accountUID;
+		i64 at;
+		eastl::function<void(Account&)> apply;
+	};
+
+	typedef eastl::function<void(Account&)> SocialApply;
+	typedef eastl::function<void(Account&, ClientHandle)> SocialNotify;
+
+	SocialLimits socialLimits;
+	i64 friendStateIntervalSec = 10;
+	eastl::deque<SocialEvent> socialEvents;
+
+	i32 mailCapacity = 50;
+	i64 mailExpireSec = 0;
+	i64 mailSweepIntervalSec = 60;
+	i64 nextMailSweepAt = 0;
+
 	Time localTime;
 	MatchmakerConnector* matchmaker;
 
 	void Init(Server* server_, const ClientLocalMapping* plidMap_);
 	void Update(Time localTime_);
 
-	bool JukeboxQueueSong(i32 userID, SongID songID);
+	ErrorType JukeboxQueueSong(i32 userID, SongID songID);
+	void DevJukeboxQueueSong(i32 userID, SongID songID);
 
 	bool LoadMap();
 
-	void OnPlayerConnect(ClientHandle clientHd, const Account* accountData);
+	void OnPlayerConnect(ClientHandle clientHd, Account* accountData);
 	void OnPlayerDisconnect(ClientHandle clientHd);
 	void OnPlayerGetCharacterInfo(ClientHandle clientHd, ActorUID actorUID);
 	void OnPlayerUpdatePosition(ClientHandle clientHd, ActorUID characterActorUID, const vec3& pos, const vec3& dir, const vec3& eye, f32 rotate, f32 speed, ActionStateID state, i32 actionID);
 	void OnPlayerChatMessage(ClientHandle clientHd, i32 chatType, const wchar* msg, i32 msglen);
 	void OnPlayerChatWhisper(ClientHandle clientHd, const wchar* destNick, const wchar* msg);
+	void OnPlayerGmCommand(ClientHandle clientHd, const wchar* text, i32 len);
 	void OnPlayerEnterCity(ClientHandle clientHd);
 	void OnPlayerSetLeaderCharacter(ClientHandle clientHd, LocalActorID characterID, SkinIndex skinIndex);
+	void SpawnLeader(ClientHandle clientHd, ClassType classType, SkinIndex skinIndex);
+	void OnPlayerSaveSettings(ClientHandle clientHd, u8 settingType, const u8* data, i32 size);
+	void OnPlayerCommunityStatusMessage(ClientHandle clientHd, const wchar* msg, i32 len);
+	void OnPlayerItemDelete(ClientHandle clientHd, InvenType invenType, ItemUID uid, u32 count);
+	void OnPlayerWarehouseItemChange(ClientHandle clientHd, ItemUID uid, i32 srcInvenType, i32 dstInvenType, u32 dstSlot, i32 count);
+	void OnPlayerInventoryExpand(ClientHandle clientHd, u32 invenTab);
+	void OnPlayerRequestShopItemList(ClientHandle clientHd, u32 creatureDocIndex);
+	void OnPlayerBuyShopItem(ClientHandle clientHd, LocalActorID npcActorID, ItemDocIndex docIndex, u32 count);
+	void OnPlayerSellShopItem(ClientHandle clientHd, LocalActorID npcActorID, const Cl::CQ_SellShopItem::Entry* entries, i32 count);
+	i32 ShopOfNpcActor(ClientHandle clientHd, LocalActorID npcActorID);
+	void WarehouseDropOnItem(ClientHandle clientHd, Account* account, ItemUID uid, ItemUID occupantUID, i32 count);
+	void OnPlayerItemTrade(ClientHandle clientHd, LocalActorID traderActorID, u32 tradeItemID, u8 count);
+	void OnPlayerWarehouseExpand(ClientHandle clientHd);
+	void OnPlayerItemChange(ClientHandle clientHd, ItemUID uid, u32 dstSlot);
+	void OnPlayerItemMerge(ClientHandle clientHd, ItemUID srcUID, ItemUID dstUID, u32 remainder);
+	void OnPlayerFriendRequest(ClientHandle clientHd, const wchar* nickname, i32 len);
+	void OnPlayerFriendRespond(ClientHandle clientHd, const wchar* nickname, i32 len, bool accept);
+	void OnPlayerFriendRemove(ClientHandle clientHd, const wchar* nickname, i32 len);
+	void OnPlayerFriendFlag(ClientHandle clientHd, const wchar* nickname, i32 len, FriendFlag flag, bool on);
+	void OnPlayerBlockAdd(ClientHandle clientHd, const wchar* nickname, i32 len);
+	void OnPlayerBlockRemove(ClientHandle clientHd, const wchar* nickname, i32 len);
+	void OnPlayerFriendStateChange(ClientHandle clientHd, u32 state);
+	void OnPlayerMailShowList(ClientHandle clientHd, u8 mailboxType);
+	void OnPlayerMailWrite(ClientHandle clientHd, const wchar* nickname, i32 nicknameLen, const wchar* subject, i32 subjectLen, const wchar* content, i32 contentLen);
+	void OnPlayerMailRead(ClientHandle clientHd, u64 mailId);
+	void OnPlayerMailGetAttachment(ClientHandle clientHd, const u64* mailIds, i32 count);
+	void OnPlayerMailMove(ClientHandle clientHd, u8 moveType, const u64* mailIds, i32 count);
+	void OnPlayerMailGetNewMail(ClientHandle clientHd);
+	void OnPlayerMailReportSpam(ClientHandle clientHd, const wchar* senderNickname, i32 senderNicknameLen, u64 mailId);
 	void OnPlayerSyncActionState(ClientHandle clientHd, ActorUID actorUID, ActionStateID state, i32 param1, i32 param2, f32 rotate, f32 upperRotate);
 	void OnPlayerJukeboxQueueSong(ClientHandle clientHd, SongID songID);
 	void OnPlayerReadyToLoad(ClientHandle clientHd);
+	void SkipTutorialToTown(ClientHandle clientHd);
 	void OnCreateParty(ClientHandle clientHd, EntrySystemID entry, StageType stageType);
 	void OnEnqueueGame(ClientHandle clientHd);
 	void OnSortieRoomFound(ClientHandle clientHd, SortieUID sortieID);
@@ -109,4 +164,24 @@ struct HubGame
 	void SendDbgMsg(ClientHandle clientHd, const wchar* msg);
 
 	void SpawnNPC(CreatureIndex docID, i32 localID, const vec3& pos, const vec3& dir);
+
+	Account* FindOnlineAccount(AccountUID accountUID, ClientHandle* outClientHd);
+	Player* FindPlayer(ClientHandle clientHd);
+	u8 PresenceOf(AccountUID accountUID);
+	FriendWire MakeFriendWire(const ProfileFriend& entry);
+	void BuildSocialWire(const PlayerProfile& profile, SocialWire* out);
+	void ApplySocial(u64 seq, AccountUID accountUID, SocialApply apply, SocialNotify notify);
+	void ReplaySocialEvents(Account& account);
+	void PruneSocialEvents(i64 now);
+	void FriendsOnConnect(ClientHandle clientHd, Account& account);
+	void FriendsOnDisconnect(Account& account);
+	void BroadcastFriendState(const Account& account, u8 state, i64 at);
+	void BroadcastStatusMessage(const Account& account);
+	bool SendSystemMail(const WideString& recipientNickname, const ProfileMail& draft, AccountUID replyTo);
+	void SweepExpiredMail(i64 now);
+	bool ParseMailCommand(ClientHandle clientHd, const wchar* args, i32 len);
 };
+
+SocialPeer PeerOf(const Account& account);
+u32 LeaderCreatureIndex(ClassType classType);
+i64 FriendWireTime(i64 unixTime);

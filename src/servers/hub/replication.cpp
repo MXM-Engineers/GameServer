@@ -8,6 +8,7 @@
 
 #include "config.h"
 #include "coordinator.h" // AccountData
+#include "game.h"
 #include <mxm/game_content.h>
 
 
@@ -299,7 +300,16 @@ void HubReplication::SendPlayerSetLeaderMaster(ClientHandle clientHd, ActorUID m
 	}
 }
 
-void HubReplication::SendChatMessageToAll(const wchar* senderName, i32 chatType, const wchar* msg, i32 msgLen)
+void HubReplication::SendSetLeaderRefused(ClientHandle clientHd, ErrorType error, ClassType currentClass, SkinIndex currentSkin)
+{
+	Sv::SA_SetLeader leader;
+	leader.result = (i32)error;
+	leader.leaderID = (LocalActorID)((u32)LocalActorID::FIRST_SELF_MASTER + (i32)currentClass);
+	leader.skinIndex = currentSkin;
+	SendPacket(clientHd, leader);
+}
+
+void HubReplication::SendChatMessageToAll(const wchar* senderName, u8 senderStaffType, i32 chatType, const wchar* msg, i32 msgLen)
 {
 	// TODO: restrict message length
 
@@ -307,7 +317,7 @@ void HubReplication::SendChatMessageToAll(const wchar* senderName, i32 chatType,
 
 	packet.Write<i32>(chatType); // chatType
 	packet.WriteStringObj(senderName);
-	packet.Write<u8>(0); // senderStaffType
+	packet.Write<u8>(senderStaffType); // 0 normal, 1 [GM], 2 [NC]
 	packet.WriteStringObj(msg, msgLen);
 
 	for(int clientID= 0; clientID < MAX_CLIENTS; clientID++) {
@@ -345,18 +355,670 @@ void HubReplication::SendChatWhisperConfirmToClient(ClientHandle senderClientHd,
 	SendPacket(senderClientHd, packet);
 }
 
-void HubReplication::SendChatWhisperToClient(ClientHandle destClientHd, const wchar* senderName, const wchar* msg)
+void HubReplication::SendChatWhisperToClient(ClientHandle destClientHd, const wchar* senderName, u8 senderStaffType, const wchar* msg)
 {
 	PacketWriter<Sv::SN_WhisperReceived> packet;
 
 	packet.WriteStringObj(senderName); // senderNick
-	packet.Write<u8>(0); // staffType
+	packet.Write<u8>(senderStaffType); // 0 normal, 1 [GM], 2 [NC]
 	packet.WriteStringObj(msg); // msg
 
 	SendPacket(destClientHd, packet);
 }
 
-void HubReplication::SendAccountDataLobby(ClientHandle clientHd, const Account& account)
+void HubReplication::SendCommunityStatusMessageResult(ClientHandle clientHd, ErrorType result)
+{
+	Sv::SA_CommunityStatusMessage packet;
+	packet.retval = (u32)result;
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendCommunityStatusMessage(ClientHandle clientHd, const wchar* nickname, const wchar* msg, i32 msgLen)
+{
+	PacketWriter<Sv::SN_CommunityStatusMessage> packet;
+	packet.WriteStringObj(nickname);
+	packet.WriteStringObj(msg, msgLen);
+	SendPacket(clientHd, packet);
+}
+
+template<typename Packet>
+static void WriteResultAndName(PacketWriter<Packet>& packet, ErrorType result, const wchar* nickname, i32 len)
+{
+	packet.template Write<u32>((u32)result);
+	packet.WriteStringObj(nickname, len);
+}
+
+void HubReplication::SendFriendRequestResult(ClientHandle clientHd, ErrorType result, const wchar* nickname, i32 len)
+{
+	PacketWriter<Sv::SA_FriendRequest> packet;
+	WriteResultAndName(packet, result, nickname, len);
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendFriendRequested(ClientHandle clientHd, const RequestWire& request)
+{
+	PacketWriter<Sv::SN_FriendRequested> packet;
+	packet.WriteStringObj(request.nickname.data(), (i32)request.nickname.size());
+	packet.Write<u32>(request.leaderCreatureIndex);
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendFriendRespondResult(ClientHandle clientHd, ErrorType result, const wchar* nickname, i32 len, bool accept)
+{
+	PacketWriter<Sv::SA_FriendRespond> packet;
+	WriteResultAndName(packet, result, nickname, len);
+	packet.Write<u8>(accept ? 1 : 0);
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendFriendResponded(ClientHandle clientHd, const WideString& nickname, bool accept)
+{
+	PacketWriter<Sv::SN_FriendResponded> packet;
+	packet.WriteStringObj(nickname.data(), (i32)nickname.size());
+	packet.Write<u8>(accept ? 1 : 0);
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendFriendAdded(ClientHandle clientHd, const FriendWire& entry)
+{
+	PacketWriter<Sv::SN_FriendAdded> packet;
+	packet.WriteStringObj(entry.nickname.data(), (i32)entry.nickname.size());
+	packet.Write<u32>(entry.leaderCreatureIndex);
+	packet.Write<u8>(entry.state);
+	packet.Write<u16>(1);
+	packet.Write<u8>(entry.isFavorite);
+	packet.Write<u8>(entry.isComrade);
+	packet.Write<u8>(0);
+	packet.Write<i64>(entry.lastLogoutDate);
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendFriendRemoveResult(ClientHandle clientHd, ErrorType result, const wchar* nickname, i32 len)
+{
+	PacketWriter<Sv::SA_FriendRemove> packet;
+	WriteResultAndName(packet, result, nickname, len);
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendFriendRemoved(ClientHandle clientHd, const WideString& nickname)
+{
+	PacketWriter<Sv::SN_FriendRemoved> packet;
+	packet.WriteStringObj(nickname.data(), (i32)nickname.size());
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendFriendFlagResult(ClientHandle clientHd, FriendFlag flag, bool on, ErrorType result, const wchar* nickname, i32 len)
+{
+	switch(flag) {
+		case FriendFlag::FAVORITE: {
+			if(on) {
+				PacketWriter<Sv::SA_FriendSetFavorite> packet;
+				WriteResultAndName(packet, result, nickname, len);
+				SendPacket(clientHd, packet);
+			}
+			else {
+				PacketWriter<Sv::SA_FriendUnsetFavorite> packet;
+				WriteResultAndName(packet, result, nickname, len);
+				SendPacket(clientHd, packet);
+			}
+		} break;
+
+		case FriendFlag::COMRADE: {
+			if(on) {
+				PacketWriter<Sv::SA_FriendSetComrade> packet;
+				WriteResultAndName(packet, result, nickname, len);
+				SendPacket(clientHd, packet);
+			}
+			else {
+				PacketWriter<Sv::SA_FriendUnsetComrade> packet;
+				WriteResultAndName(packet, result, nickname, len);
+				SendPacket(clientHd, packet);
+			}
+		} break;
+	}
+}
+
+void HubReplication::SendBlockAddResult(ClientHandle clientHd, ErrorType result, const wchar* nickname, i32 len)
+{
+	PacketWriter<Sv::SA_CommunityBlockAdd> packet;
+	WriteResultAndName(packet, result, nickname, len);
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendBlockRemoveResult(ClientHandle clientHd, ErrorType result, const wchar* nickname, i32 len)
+{
+	PacketWriter<Sv::SA_CommunityBlockRemove> packet;
+	WriteResultAndName(packet, result, nickname, len);
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendFriendStateChangeResult(ClientHandle clientHd, ErrorType result)
+{
+	Sv::SA_FriendStateChange packet;
+	packet.retval = (u32)result;
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendFriendStateChanged(ClientHandle clientHd, const WideString& nickname, u8 state, i64 stateUpdatedTime)
+{
+	PacketWriter<Sv::SN_FriendStateChanged> packet;
+	packet.WriteStringObj(nickname.data(), (i32)nickname.size());
+	packet.Write<u8>(state);
+	packet.Write<u8>(0);
+	packet.Write<i64>(stateUpdatedTime);
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendCommunityStatusMessage(ClientHandle clientHd, const WideString& nickname, const WideString& msg)
+{
+	PacketWriter<Sv::SN_CommunityStatusMessage> packet;
+	packet.WriteStringObj(nickname.data(), (i32)nickname.size());
+	packet.WriteStringObj(msg.data(), (i32)msg.size());
+	SendPacket(clientHd, packet);
+}
+
+enum {
+	ITEM_PACKET_CAPACITY = 8000
+};
+
+static i32 ProfileItemWireSize(const ProfileItem& item)
+{
+	return (i32)(sizeof(Sv::PST_ProfileItem) - sizeof(Sv::PST_Property)) + (i32)item.properties.size() * (i32)sizeof(Sv::PST_Property);
+}
+
+template<typename Packet, u32 CAPACITY>
+static void WriteProfileItem(PacketWriter<Packet,CAPACITY>& packet, const ProfileItem& item)
+{
+	packet.template Write<u32>((u32)item.uid);
+	packet.template Write<u8>((u8)item.invenType);
+	packet.template Write<i32>(item.slot);
+	packet.template Write<u32>((u32)item.docIndex);
+	packet.template Write<i32>(item.count);
+	packet.template Write<i32>(item.propertyGroup);
+	packet.template Write<u8>(item.lifeAbsolute);
+	packet.template Write<i64>(item.lifeEndUTC);
+	packet.template Write<u16>((u16)item.properties.size());
+	foreach_const(p, item.properties) {
+		packet.template Write<u8>(p->type);
+		packet.template Write<i32>(p->typeDetail);
+		packet.template Write<u8>(p->valueType);
+		packet.template Write<f32>(p->value);
+		packet.template Write<u8>(p->fixed);
+	}
+}
+
+void HubReplication::SendMoney(ClientHandle clientHd, i64 gold, AssetChangeReason reason)
+{
+	Sv::SN_Money packet;
+	packet.nMoney = gold;
+	packet.nReason = (i32)reason;
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendCCoin(ClientHandle clientHd, i64 ccoin, AssetChangeReason reason)
+{
+	Sv::SN_CCoin packet;
+	packet.amount = ccoin;
+	packet.nReason = (u32)reason;
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendProfileItems(ClientHandle clientHd, const PlayerProfile& profile)
+{
+	eastl::fixed_vector<const ProfileItem*,512,true> list;
+	foreach_const(it, profile.items) {
+		if(it->invenType == InvenType::INVENTORY) list.push_back(&*it);
+	}
+
+	u8 packetNum = 1;
+	i32 next = 0;
+	do {
+		PacketWriter<Sv::SN_ProfileItems,ITEM_PACKET_CAPACITY> packet;
+		i32 used = (i32)(sizeof(u8) + sizeof(u16));
+		i32 end = next;
+		while(end < (i32)list.size() && used + ProfileItemWireSize(*list[end]) <= ITEM_PACKET_CAPACITY) {
+			used += ProfileItemWireSize(*list[end]);
+			end++;
+		}
+		ASSERT(end > next || list.empty());
+
+		packet.Write<u8>(packetNum);
+		packet.Write<u16>((u16)(end - next));
+		for(i32 i = next; i < end; i++) {
+			WriteProfileItem(packet, *list[i]);
+		}
+		SendPacket(clientHd, packet);
+
+		next = end;
+		packetNum++;
+	} while(next < (i32)list.size());
+}
+
+void HubReplication::SendWarehouseItems(ClientHandle clientHd, const PlayerProfile& profile)
+{
+	PacketWriter<Sv::SN_WarehouseItems,ITEM_PACKET_CAPACITY> packet;
+
+	u16 count = 0;
+	foreach_const(it, profile.items) {
+		if(it->invenType == InvenType::WAREHOUSE) count++;
+	}
+	packet.Write<u16>(count);
+	foreach_const(it, profile.items) {
+		if(it->invenType == InvenType::WAREHOUSE) WriteProfileItem(packet, *it);
+	}
+
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendItemUpdate(ClientHandle clientHd, const ProfileItem* items, i32 count, u32 context)
+{
+	PacketWriter<Sv::SN_ItemUpdate,ITEM_PACKET_CAPACITY> packet;
+
+	ASSERT(count >= 0 && count <= 0xFFFF);
+	packet.Write<u16>((u16)count);
+	for(i32 i = 0; i < count; i++) {
+		WriteProfileItem(packet, items[i]);
+	}
+	packet.Write<u32>(context);
+
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendWarehouseItemUpdate(ClientHandle clientHd, const ProfileItem* items, i32 count)
+{
+	PacketWriter<Sv::SN_WarehouseItemUpdate,ITEM_PACKET_CAPACITY> packet;
+
+	ASSERT(count >= 0 && count <= 0xFFFF);
+	packet.Write<u16>((u16)count);
+	for(i32 i = 0; i < count; i++) {
+		ASSERT(items[i].invenType == InvenType::WAREHOUSE);
+		WriteProfileItem(packet, items[i]);
+	}
+
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendItemNotices(ClientHandle clientHd, const ProfileItem* items, i32 count)
+{
+	i32 start = 0;
+	while(start < count) {
+		const InvenType invenType = items[start].invenType;
+		i32 end = start + 1;
+		while(end < count && items[end].invenType == invenType) end++;
+
+		if(invenType == InvenType::WAREHOUSE) SendWarehouseItemUpdate(clientHd, items + start, end - start);
+		else {
+			ASSERT(invenType == InvenType::INVENTORY);
+			SendItemUpdate(clientHd, items + start, end - start, 0);
+		}
+		start = end;
+	}
+}
+
+void HubReplication::SendItemDeleteResult(ClientHandle clientHd, InvenType invenType, ErrorType result)
+{
+	if(invenType == InvenType::WAREHOUSE) {
+		Sv::SA_WarehouseItemDelete packet;
+		packet.result = (u32)result;
+		SendPacket(clientHd, packet);
+		return;
+	}
+	Sv::SA_ItemDelete packet;
+	packet.result = (u32)result;
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendWarehouseItemChangeResult(ClientHandle clientHd, ItemUID uid, i32 orgInvenType, i32 targetInvenType, u32 targetSlot, ErrorType result)
+{
+	Sv::SA_WarehouseItemChange packet;
+	packet.orgItemID = uid;
+	packet.orgInvenType = (u32)orgInvenType;
+	packet.targetInvenType = (u32)targetInvenType;
+	packet.targetSlot = targetSlot;
+	packet.nErrorType = (u32)result;
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendJukeboxEnqueueResult(ClientHandle clientHd, ErrorType result)
+{
+	Sv::SA_JukeboxEnqueue packet;
+	packet.result = (u32)result;
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendInventoryExpandResult(ClientHandle clientHd, ErrorType result, u32 invenTab, i32 lineCount)
+{
+	Sv::SA_InventoryExpand packet;
+	packet.result = (u32)result;
+	packet.invenTab = invenTab;
+	packet.lineCount = (u32)lineCount;
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendDoConnectChannel(ClientHandle clientHd, const wchar* nickname, const i32 ip[4], u16 port)
+{
+	PacketWriter<Sv::SN_DoConnectChannelServer,256> packet;
+	packet.Write<u16>(1);
+	const u8 addr[4] = { (u8)ip[0], (u8)ip[1], (u8)ip[2], (u8)ip[3] };
+	packet.Write<u8[4]>(addr);
+	packet.Write<u16>(port);
+	const wchar* serverName = L"XMX_SERVER";
+	packet.Write<u16>(10);
+	packet.WriteRaw(serverName, 10 * sizeof(wchar));
+	packet.WriteStringObj(nickname, (i32)EA::StdC::Strlen(nickname));
+	packet.Write<i32>(536);
+	packet.Write<i32>(1);
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendSoloMasterPickStart(ClientHandle clientHd, UserID userID)
+{
+	PacketWriter<Sv::SN_SortieMasterPickPhaseStepStart> packet;
+	packet.Write<i32>(0); // timeSec
+	packet.Write<u16>(1); // alliesTeamUserIds_count
+	packet.Write(userID);
+	packet.Write<u16>(0); // enemiesTeamUserIds_count
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendAccountInfo(ClientHandle clientHd, const Account& account)
+{
+	PacketWriter<Sv::SN_AccountInfo> packet;
+
+	packet.WriteStringObj(account.nickname.data()); // nick
+	packet.Write<i32>(account.profile.lines[0]); // inventoryLineCountTab0
+	packet.Write<i32>(account.profile.lines[1]); // inventoryLineCountTab1
+	packet.Write<i32>(account.profile.lines[2]); // inventoryLineCountTab2
+#if 0
+	packet.Write<i32>(320080005);
+	packet.Write<i32>(320080005);
+#else
+	packet.Write<i32>(-1);
+	packet.Write<i32>(-1);
+#endif
+	packet.Write<i32>(account.profile.lines[CONTAINER_WAREHOUSE]); // warehouseLineCount
+	packet.Write<i32>(account.profile.tutorialState); // tutorialState
+	packet.Write<i32>(3600); // masterGearDurability
+	packet.Write<u8>(0); // badgeType
+
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendShopItemList(ClientHandle clientHd, const ShopInfo& shop, const ItemCatalogue& catalogue)
+{
+	PacketWriter<Sv::SN_ShopItemList,ITEM_PACKET_CAPACITY> packet;
+
+	ASSERT(shop.items.size() <= 0xFFFF);
+	packet.Write<u16>((u16)shop.items.size());
+	for(i32 i = 0; i < (i32)shop.items.size(); i++) {
+		const ItemInfo* info = catalogue.FindItem(shop.items[i]);
+		ASSERT(info);
+		Sv::SN_ShopItemList::Item item;
+		item.m_ItemKey = (u32)i;
+		item.m_IDX = (u32)info->docIndex;
+		item.m_Count = 1;
+		item.m_Price = (u32)info->buyValue;
+		item.UpgradeIndex = 0;
+		packet.Write(item);
+	}
+
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendItemChangeResult(ClientHandle clientHd, ItemUID uid, u32 slot, ErrorType result)
+{
+	Sv::SA_ItemChange packet;
+	packet.nEquipKey = (u32)uid;
+	packet.nESlot = slot;
+	packet.nErrorType = (u32)result;
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendItemMergeResult(ClientHandle clientHd, ItemUID srcUID, i32 srcCount, ItemUID dstUID, i32 dstCount, ErrorType result)
+{
+	Sv::SA_ItemMerge packet;
+	packet.nEquipKey = (u32)srcUID;
+	packet.nCount = (u32)srcCount;
+	packet.nEquipKey2 = (u32)dstUID;
+	packet.nCount2 = (u32)dstCount;
+	packet.nErrorType = (u32)result;
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendWarehouseExpandResult(ClientHandle clientHd, ErrorType result, i32 lineCount)
+{
+	Sv::SA_WarehouseExpand packet;
+	packet.result = (u32)result;
+	packet.lineCount = (u32)lineCount;
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendItemTradeResult(ClientHandle clientHd, ErrorType result, const ProfileItem* received, i32 count)
+{
+	PacketWriter<Sv::SA_ItemTrade,ITEM_PACKET_CAPACITY> packet;
+
+	ASSERT(count >= 0 && count <= 0xFFFF);
+	packet.Write<u32>((u32)result);
+	packet.Write<i64>(0);
+	packet.Write<u16>((u16)count);
+	for(i32 i = 0; i < count; i++) {
+		packet.Write<ItemUID>(received[i].uid);
+		packet.Write<ItemDocIndex>(received[i].docIndex);
+		packet.Write<u32>((u32)received[i].count);
+	}
+
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendBuyShopItemResult(ClientHandle clientHd, ErrorType result, ItemDocIndex docIndex)
+{
+	Sv::SA_BuyShopItem packet;
+	packet.Result = (u32)result;
+	packet.m_IDX = (u32)docIndex;
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendSellShopItemResult(ClientHandle clientHd, ErrorType result, const ItemDocIndex* docIndexes, i32 count, i64 amount)
+{
+	PacketWriter<Sv::SA_SellShopItem,ITEM_PACKET_CAPACITY> packet;
+
+	ASSERT(count >= 0 && count <= 0xFFFF);
+	packet.Write<u32>((u32)result);
+	packet.Write<u16>((u16)count);
+	for(i32 i = 0; i < count; i++) {
+		packet.Write<u32>((u32)docIndexes[i]);
+	}
+	packet.Write<i64>(amount);
+
+	SendPacket(clientHd, packet);
+}
+
+enum {
+	MAIL_PACKET_CAPACITY = 8000
+};
+
+static i64 MailWireTime(i64 unixTime)
+{
+	return FriendWireTime(unixTime);
+}
+
+static const WideString& MailWireSubject(const ProfileMail& mail)
+{
+	return mail.templateKey.empty() ? mail.subject : mail.templateKey;
+}
+
+static const WideString& MailWireContent(const ProfileMail& mail)
+{
+	return mail.templateKey.empty() ? mail.content : mail.templateArgs;
+}
+
+static i32 MailExWireSize(const ProfileMail& mail)
+{
+	i32 untaken = 0;
+	foreach_const(it, mail.items) {
+		if(!it->taken) untaken++;
+	}
+	return (i32)(sizeof(i64) * 3 + sizeof(u8) * 3 + sizeof(u16) + mail.fromNickname.size() * sizeof(wchar) +
+		sizeof(u16) + MailWireSubject(mail).size() * sizeof(wchar) + sizeof(u16) + untaken * sizeof(u32));
+}
+
+template<typename Packet, u32 CAPACITY>
+static void WriteMailEx(PacketWriter<Packet,CAPACITY>& packet, const ProfileMail& mail)
+{
+	packet.template Write<i64>((i64)mail.mailId);
+	packet.template Write<i64>(MailWireTime(mail.sentAt));
+	packet.template Write<i64>(MailWireTime(mail.expireAt));
+	packet.template Write<u8>(mail.read ? 1 : 0);
+	packet.template Write<u8>(mail.gm ? 1 : 0);
+	packet.template Write<u8>(mail.HasAttachment() ? 1 : 0);
+	packet.WriteStringObj(mail.fromNickname.data(), (i32)mail.fromNickname.size());
+	const WideString& subject = MailWireSubject(mail);
+	packet.WriteStringObj(subject.data(), (i32)subject.size());
+	u16 untaken = 0;
+	foreach_const(it, mail.items) {
+		if(!it->taken) untaken++;
+	}
+	packet.template Write<u16>(untaken);
+	foreach_const(it, mail.items) {
+		if(!it->taken) packet.template Write<u32>((u32)it->docIndex);
+	}
+}
+
+void HubReplication::SendMailUnreadNotice(ClientHandle clientHd, const MailCounts& counts)
+{
+	PacketWriter<Sv::SN_MailUnreadNotice> packet;
+	packet.Write<u16>(counts.unreadInbox);
+	packet.Write<u16>(counts.unreadArchive);
+	packet.Write<u16>(counts.unreadShop);
+	packet.Write<u16>(counts.inbox);
+	packet.Write<u16>(counts.archive);
+	packet.Write<u16>(counts.shop);
+	packet.Write<u16>(0);
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendMailList(ClientHandle clientHd, u8 mailboxType, const eastl::vector<const ProfileMail*>& mails)
+{
+	u8 packetNum = 1;
+	i32 next = 0;
+	do {
+		PacketWriter<Sv::SN_MailList,MAIL_PACKET_CAPACITY> packet;
+		i32 used = (i32)(sizeof(u8) * 2 + sizeof(u16));
+		i32 end = next;
+		while(end < (i32)mails.size() && used + MailExWireSize(*mails[end]) <= MAIL_PACKET_CAPACITY) {
+			used += MailExWireSize(*mails[end]);
+			end++;
+		}
+		ASSERT(end > next || mails.empty());
+
+		const bool last = end >= (i32)mails.size();
+		packet.Write<u8>(last ? (u8)(packetNum | 0x80) : packetNum);
+		packet.Write<u8>(mailboxType);
+		packet.Write<u16>((u16)(end - next));
+		for(i32 i = next; i < end; i++) {
+			WriteMailEx(packet, *mails[i]);
+		}
+		SendPacket(clientHd, packet);
+
+		next = end;
+		packetNum++;
+	} while(next < (i32)mails.size());
+}
+
+void HubReplication::SendMailListNewInbox(ClientHandle clientHd, const eastl::vector<const ProfileMail*>& mails)
+{
+	i32 next = 0;
+	do {
+		PacketWriter<Sv::SN_MailListNewInbox,MAIL_PACKET_CAPACITY> packet;
+		i32 used = (i32)(sizeof(u8) + sizeof(u16));
+		i32 end = next;
+		while(end < (i32)mails.size() && used + MailExWireSize(*mails[end]) <= MAIL_PACKET_CAPACITY) {
+			used += MailExWireSize(*mails[end]);
+			end++;
+		}
+		ASSERT(end > next || mails.empty());
+
+		packet.Write<u8>((u8)MailBox::MAILBOX_INBOX);
+		packet.Write<u16>((u16)(end - next));
+		for(i32 i = next; i < end; i++) {
+			WriteMailEx(packet, *mails[i]);
+		}
+		SendPacket(clientHd, packet);
+		next = end;
+	} while(next < (i32)mails.size());
+}
+
+void HubReplication::SendMailRead(ClientHandle clientHd, const ProfileMail& mail)
+{
+	PacketWriter<Sv::SN_MailRead,MAIL_PACKET_CAPACITY> packet;
+	packet.Write<i64>((i64)mail.mailId);
+	packet.Write<u8>(mail.read ? 1 : 0);
+	packet.Write<u8>(mail.gm ? 1 : 0);
+	packet.WriteStringObj(mail.fromNickname.data(), (i32)mail.fromNickname.size());
+	const WideString& subject = MailWireSubject(mail);
+	packet.WriteStringObj(subject.data(), (i32)subject.size());
+	const WideString& content = MailWireContent(mail);
+	packet.WriteStringObj(content.data(), (i32)content.size());
+	packet.Write<i64>(MailWireTime(mail.sentAt));
+	packet.Write<i64>(MailWireTime(mail.expireAt));
+	packet.Write<i64>(mail.money);
+	packet.Write<i64>(mail.exp);
+	packet.Write<i64>(mail.ccoin);
+	packet.Write<u32>((u32)mail.guildFund);
+	u16 untaken = 0;
+	foreach_const(it, mail.items) {
+		if(!it->taken) untaken++;
+	}
+	packet.Write<u16>(untaken);
+	foreach_const(it, mail.items) {
+		if(it->taken) continue;
+		packet.Write<u32>((u32)it->docIndex);
+		packet.Write<u32>((u32)it->count);
+	}
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendMailWriteResult(ClientHandle clientHd, ErrorType result)
+{
+	Sv::SN_MailWriteResult packet;
+	packet.nErrorType = (u32)result;
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendMailMoveResult(ClientHandle clientHd, ErrorType result)
+{
+	Sv::SN_MailMoveResult packet;
+	packet.nErrorType = (u32)result;
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendMailGetAttachmentResult(ClientHandle clientHd, ErrorType result, u64 mailId, i64 expireAt, const eastl::vector<MailItemWire>& taken, const eastl::vector<MailItemWire>& remain)
+{
+	PacketWriter<Sv::SN_MailGetAttachmentResult,1024> packet;
+	packet.Write<u32>((u32)result);
+	packet.Write<i64>((i64)mailId);
+	packet.Write<i64>(MailWireTime(expireAt));
+	packet.Write<u16>((u16)taken.size());
+	foreach_const(it, taken) {
+		packet.Write<u32>((u32)it->docIndex);
+		packet.Write<u32>((u32)it->count);
+	}
+	packet.Write<u16>((u16)remain.size());
+	foreach_const(it, remain) {
+		packet.Write<u32>((u32)it->docIndex);
+		packet.Write<u32>((u32)it->count);
+	}
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendMailReportResult(ClientHandle clientHd, ErrorType result)
+{
+	Sv::SA_NpReportMail packet;
+	packet.result = (u32)result;
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendAccountDataLobby(ClientHandle clientHd, const Account& account, const SocialWire& social)
 {
 	// SN_RegionServicePolicy
 	{
@@ -454,9 +1116,17 @@ void HubReplication::SendAccountDataLobby(ClientHandle clientHd, const Account& 
 	{
 		PacketWriter<Sv::SN_ProfileCharacters,2048> packet;
 
-		packet.Write<u16>(content.masters.size()); // charaList_count
+		u16 masterCount = 0;
+		foreach_const(it, account.profile.masters) {
+			if(content.masterClassTypeMap.find(it->classType) != content.masterClassTypeMap.end()) masterCount++;
+		}
+		packet.Write<u16>(masterCount);
 
-		foreach(it, content.masters) {
+		foreach_const(owned, account.profile.masters) {
+			const auto found = content.masterClassTypeMap.find(owned->classType);
+			if(found == content.masterClassTypeMap.end()) continue;
+			const GameXmlContent::Master* it = found->second;
+
 			Sv::SN_ProfileCharacters::Character chara;
 			chara.characterID = (LocalActorID)((u32)LocalActorID::FIRST_SELF_MASTER + (i32)it->classType);
 			chara.creatureIndex = it->ID;
@@ -467,7 +1137,7 @@ void HubReplication::SendAccountDataLobby(ClientHandle clientHd, const Account& 
 			chara.y = 0;
 			chara.z = 0;
 			chara.characterType = 1;
-			chara.skinIndex = SkinIndex::DEFAULT;
+			chara.skinIndex = owned->skinIndex;
 			chara.weaponIndex = it->defaultWeaponIDs[0];
 			chara.masterGearNo = 1;
 			packet.Write(chara);
@@ -525,26 +1195,7 @@ void HubReplication::SendAccountDataLobby(ClientHandle clientHd, const Account& 
 		SendPacket(clientHd, packet);
 	}
 
-	// SN_ProfileItems
-	{
-		PacketWriter<Sv::SN_ProfileItems> packet;
-
-		packet.Write<u8>(1); // packetNum
-		packet.Write<u16>(1); // items_count
-
-		// jukebox coins
-		packet.Write<i32>(1073741864); // itemID
-		packet.Write<u8>(0); // invenType
-		packet.Write<i32>(200); // slot
-		packet.Write<i32>(137120001); // itemIndex -> actual jukebox coin identifier
-		packet.Write<i32>(1337); // count
-		packet.Write<i32>(-1); // propertyGroupIndex
-		packet.Write<u8>(0); // isLifeTimeAbsolute
-		packet.Write<i64>(0); // lifeEndTimeUTC
-		packet.Write<u16>(0); // properties_count
-
-		SendPacket(clientHd, packet);
-	}
+	SendProfileItems(clientHd, account.profile);
 
 	// SN_ProfileSkills
 	{
@@ -589,49 +1240,19 @@ void HubReplication::SendAccountDataLobby(ClientHandle clientHd, const Account& 
 	{
 		PacketWriter<Sv::SN_ProfileCharacterSkinList,4096> packet;
 
-		i32 skinCount = 0;
-		foreach(it, content.masters) {
-			skinCount += it->skinIDs.size();
-		}
+		packet.Write<u16>((u16)account.profile.skins.size());
 
-		packet.Write<u16>(skinCount); // skins_count
-
-		foreach(it, content.masters) {
-			const ClassType classType = it->classType;
-
-			foreach(s, it->skinIDs) {
-				packet.Write<ClassType>(classType); // classType
-				packet.Write<SkinIndex>(*s); // skinIndex
-				packet.Write<i32>(0); // bufCount
-				packet.Write<i64>(0); // expireDateTime
-			}
+		foreach_const(it, account.profile.skins) {
+			packet.Write<ClassType>(it->classType);
+			packet.Write<SkinIndex>(it->skinIndex);
+			packet.Write<i32>(0);
+			packet.Write<i64>(it->expireAt);
 		}
 
 		SendPacket(clientHd, packet);
 	}
 
-	// SN_AccountInfo
-	{
-		PacketWriter<Sv::SN_AccountInfo> packet;
-
-		packet.WriteStringObj(account.nickname.data()); // nick
-		packet.Write<i32>(4); // inventoryLineCountTab0
-		packet.Write<i32>(4); // inventoryLineCountTab1
-		packet.Write<i32>(4); // inventoryLineCountTab2
-#if 0
-		packet.Write<i32>(320080005);
-		packet.Write<i32>(320080005);
-#else
-		packet.Write<i32>(-1);
-		packet.Write<i32>(-1);
-#endif
-		packet.Write<i32>(1); // warehouseLineCount
-		packet.Write<i32>(-1); // tutorialState
-		packet.Write<i32>(3600); // masterGearDurability
-		packet.Write<u8>(0); // badgeType
-
-		SendPacket(clientHd, packet);
-	}
+	SendAccountInfo(clientHd, account);
 
 	// SN_AccountExtraInfo
 	{
@@ -685,9 +1306,19 @@ void HubReplication::SendAccountDataLobby(ClientHandle clientHd, const Account& 
 
 	// SN_FriendList
 	{
-		PacketWriter<Sv::SN_FriendList> packet;
+		PacketWriter<Sv::SN_FriendList,8192> packet;
 
-		packet.Write<u16>(0); // friendList_count
+		packet.Write<u16>((u16)social.friends.size());
+		foreach_const(it, social.friends) {
+			packet.WriteStringObj(it->nickname.data(), (i32)it->nickname.size());
+			packet.Write<u32>(it->leaderCreatureIndex);
+			packet.Write<u8>(it->state);
+			packet.Write<u16>(1);
+			packet.Write<u8>(it->isFavorite);
+			packet.Write<u8>(it->isComrade);
+			packet.Write<u8>(0);
+			packet.Write<i64>(it->lastLogoutDate);
+		}
 
 		SendPacket(clientHd, packet);
 	}
@@ -719,45 +1350,32 @@ void HubReplication::SendAccountDataLobby(ClientHandle clientHd, const Account& 
 
 	// SN_FriendRequestList
 	{
-		PacketWriter<Sv::SN_FriendRequestList> packet;
+		PacketWriter<Sv::SN_FriendRequestList,8192> packet;
 
-		packet.Write<u16>(0); // friendRequestList_count
+		packet.Write<u16>((u16)social.requests.size());
+		foreach_const(it, social.requests) {
+			packet.WriteStringObj(it->nickname.data(), (i32)it->nickname.size());
+			packet.Write<u32>(it->leaderCreatureIndex);
+		}
 
 		SendPacket(clientHd, packet);
 	}
 
 	// SN_BlockList
 	{
-		PacketWriter<Sv::SN_BlockList> packet;
+		PacketWriter<Sv::SN_BlockList,8192> packet;
 
-		packet.Write<u16>(0); // blocks_count
-
-		SendPacket(clientHd, packet);
-	}
-
-	// SN_MailUnreadNotice
-	{
-		PacketWriter<Sv::SN_MailUnreadNotice> packet;
-
-		packet.Write<u16>(1); // unreadInboxMailCount
-		packet.Write<u16>(0); // unreadArchivedMailCount
-		packet.Write<u16>(4); // unreadShopMailCount
-		packet.Write<u16>(3); // inboxMailCount
-		packet.Write<u16>(3); // archivedMailCount
-		packet.Write<u16>(16); // shopMailCount
-		packet.Write<u16>(0); // newAttachmentsPending_count
+		packet.Write<u16>((u16)social.blocks.size());
+		foreach_const(it, social.blocks) {
+			packet.WriteStringObj(it->data(), (i32)it->size());
+		}
 
 		SendPacket(clientHd, packet);
 	}
 
-	// SN_WarehouseItems
-	{
-		PacketWriter<Sv::SN_WarehouseItems> packet;
+	SendMailUnreadNotice(clientHd, account.profile.CountMail());
 
-		packet.Write<u16>(0); // items_count
-
-		SendPacket(clientHd, packet);
-	}
+	SendWarehouseItems(clientHd, account.profile);
 
 	// SN_MutualFriendList
 	{
@@ -777,11 +1395,8 @@ void HubReplication::SendAccountDataLobby(ClientHandle clientHd, const Account& 
 		SendPacket(clientHd, packet);
 	}
 
-	// SN_Money
-	Sv::SN_Money money;
-	money.nMoney = 116472;
-	money.nReason = 1;
-	SendPacket(clientHd, money);
+	SendMoney(clientHd, account.profile.gold, AssetChangeReason::INITIALIZE);
+	SendCCoin(clientHd, account.profile.ccoin, AssetChangeReason::INITIALIZE);
 
 	// SN_UpdateEntrySystem
 	{

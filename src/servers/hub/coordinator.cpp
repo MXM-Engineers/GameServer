@@ -3,6 +3,7 @@
 #include <common/inner_protocol.h>
 #include <mxm/game_content.h>
 #include <zlib.h>
+#include <time.h>
 #include <EAStdC/EAString.h>
 #include <EAStdC/EASprintf.h>
 
@@ -10,6 +11,9 @@
 #include "config.h"
 #include "channel.h"
 #include "instance.h"
+#include "default_settings.h"
+
+static GameStore* g_GameStore = nullptr;
 
 intptr_t ThreadLane(void* pData)
 {
@@ -102,29 +106,35 @@ void InstancePool::Lane::Update()
 		clientDisconnectQueue.clear();
 	}
 
+	eastl::fixed_vector<ClientHandle,128> notPushedYet;
 	foreach_const(tr, disconnectedList) {
-		auto client = clientMap.at(*tr);
+		auto found = clientMap.find(*tr);
+		if(found == clientMap.end()) {
+			notPushedYet.push_back(*tr);
+			continue;
+		}
+		auto client = found->second;
 
-		switch(client->instanceType) {
-			case InstanceType::HUB: {
-				HubInstance& instance = *instanceHubMap.at(client->instanceUID);
-				instance.OnClientsDisconnected(&client->clientHd, 1); // TODO: group client handles by instance
-			} break;
-
-			case InstanceType::ROOM: {
-				// TODO: we can probably transfer out of a room when a match is canceled (someone leaves)
-				ASSERT_MSG(0, "can't transfer out from room");
-			} break;
-
-			default: {
-				ASSERT_MSG(0, "case not handled");
-			}
+		if(client->instanceType == InstanceType::HUB) {
+			HubInstance& instance = *instanceHubMap.at(client->instanceUID);
+			instance.OnClientsDisconnected(&client->clientHd, 1);
+		}
+		else if(client->instanceType == InstanceType::ROOM && instanceRoomMap.find(client->instanceUID) != instanceRoomMap.end()) {
+			LOG("[Lane_%d][client%x] client left a room that still runs, entry kept", laneIndex, *tr);
+			continue;
 		}
 
 		clientList.erase(client);
 		clientMap.erase(*tr);
 		clientHandleSet.erase(*tr);
 		LOG("[Lane_%d][client%x] client disconnected", laneIndex, *tr);
+	}
+
+	if(!notPushedYet.empty()) {
+		LOCK_MUTEX(mutexClientDisconnectQueue);
+		foreach_const(it, notPushedYet) {
+			clientDisconnectQueue.push_back(*it);
+		}
 	}
 
 	// transfer clients out of instances
@@ -135,7 +145,12 @@ void InstancePool::Lane::Update()
 	}
 
 	foreach_const(tr, transferOutList) {
-		auto client = clientMap.at(*tr);
+		auto found = clientMap.find(*tr);
+		if(found == clientMap.end()) {
+			LOG("[Lane_%d][client%x] client disconnected before its transfer out", laneIndex, *tr);
+			continue;
+		}
+		auto client = found->second;
 
 		switch(client->instanceType) {
 			case InstanceType::HUB: {
@@ -173,7 +188,12 @@ void InstancePool::Lane::Update()
 
 		foreach_const(u, cr->users) {
 			if(u->clientHd != ClientHandle::INVALID) {
-				Client& client = *clientMap.at(u->clientHd);
+				auto found = clientMap.find(u->clientHd);
+				if(found == clientMap.end()) {
+					LOG("[Lane_%d][client%x] client disconnected before its room was created", laneIndex, u->clientHd);
+					continue;
+				}
+				Client& client = *found->second;
 				client.instanceType = InstanceType::ROOM;
 				client.instanceUID = instUID;
 			}
@@ -207,15 +227,17 @@ void InstancePool::Lane::Update()
 		clientList.push_back();
 		Client& client = *(--clientList.end());
 		client.clientHd = hp->clientHd;
-		client.accountUID = hp->accountUID;
+		client.accountUID = hp->account->UID;
 		client.instanceType = InstanceType::HUB;
 		client.instanceUID = hub.UID;
 		clientMap.emplace(client.clientHd, --clientList.end());
 		clientHandleSet.insert(client.clientHd);
 
+		hp->account->ApplyLogin(hp->login);
+
 		HubInstance::NewUser nu;
 		nu.clientHd = hp->clientHd;
-		nu.accountUID = hp->accountUID;
+		nu.account = hp->account;
 		hubNewUsers.push_back(nu);
 
 		LOG("[Lande_%d][client%x] client joins hub", laneIndex, client.clientHd);
@@ -378,7 +400,7 @@ void InstancePool::Cleanup()
 	}
 }
 
-void InstancePool::QueuePushPlayerToHub(ClientHandle clientHd, AccountUID accountUID)
+void InstancePool::QueuePushPlayerToHub(ClientHandle clientHd, Account* account, const AccountLogin& login)
 {
 	// TODO: choose a lane based on capacity
 	Lane& l = lanes.front();
@@ -389,7 +411,8 @@ void InstancePool::QueuePushPlayerToHub(ClientHandle clientHd, AccountUID accoun
 
 	Lane::HubPlayerEntry player;
 	player.clientHd = clientHd;
-	player.accountUID = accountUID;
+	player.account = account;
+	player.login = login;
 
 	LOCK_MUTEX(l.mutexHubPushPlayerQueue);
 	l.hubPushPlayerQueue.push_back(player);
@@ -489,15 +512,164 @@ bool Coordinator::Init(Server* server_)
 	recvDataBuff.Init(10 * (1024*1024)); // 10 MB
 
 	clientHandle.fill(ClientHandle::INVALID);
+	clientLoadingProfile.fill(false);
 
 	bool r = matchmaker.Init();
 	if(!r) return false;
 
+	if(!BuildProfileSeed(&profileSeed)) return false;
+	if(!BuildWalletSeed(&profileSeed)) return false;
+
+	if(Config().ServiceRuleMaxFriendCount < 1 || Config().ServiceRuleMaxBlockCount < 1 || Config().FriendRequestMaxPending < 1 || Config().ServiceRuleCommunityChangeStateIntervalMS < 0) {
+		LOG("ERROR: ServiceRuleMaxFriendCount, ServiceRuleMaxBlockCount and FriendRequestMaxPending must be at least 1, ServiceRuleCommunityChangeStateIntervalMS not negative");
+		return false;
+	}
+
+	accountDirectory.SetPath(Config().AccountsDatabasePath);
+
+	GameStoreOptions storeOptions;
+	storeOptions.seed = profileSeed;
+	storeOptions.directory = &accountDirectory;
+	if(!gameStore.Start(&gameStoreBackend, Config().GameDatabasePath, storeOptions)) {
+		LOG("ERROR: failed to open game database '%s'", Config().GameDatabasePath);
+		return false;
+	}
+	g_GameStore = &gameStore;
+
 	r = instancePool.Init(server);
-	if(!r) return false;
+	if(!r) {
+		gameStore.Shutdown();
+		return false;
+	}
 
 	thread.Begin(ThreadCoordinator, this);
 	return true;
+}
+
+bool Coordinator::BuildProfileSeed(ProfileSeed* out)
+{
+	const GameXmlContent& content = GetGameXmlContent();
+	*out = ProfileSeed();
+	out->dev = Config().DevSeedProfile != 0;
+
+	if(Config().NewAccountTutorialState < TUTORIAL_STATE_TOWN || Config().NewAccountTutorialState > TUTORIAL_STATE_TITAN_PENDING) {
+		LOG("ERROR: NewAccountTutorialState=%d must be -1 (town), 0 (PvE tutorial pending) or 1 (Titan tutorial pending)", Config().NewAccountTutorialState);
+		return false;
+	}
+	out->tutorialState = Config().NewAccountTutorialState;
+	LOG("Coordinator :: new profiles start with tutorial state %d", out->tutorialState);
+
+	if(out->dev) {
+		foreach_const(it, content.masters) {
+			out->masters.push_back(it->classType);
+			foreach_const(s, it->skinIDs) {
+				out->skins.push_back(ProfileSeed::Skin{ it->classType, *s });
+			}
+		}
+		out->leaderClass = content.masterClassTypeMap.find(ClassType::LAUNCHER) != content.masterClassTypeMap.end() ? ClassType::LAUNCHER : out->masters.front();
+		LOG("Coordinator :: new profiles own every master (%d) and skin (%d) (DevSeedProfile=1)", (i32)out->masters.size(), (i32)out->skins.size());
+		return true;
+	}
+
+	foreach_const(it, Config().serviceRuleDefaultUnlockClass) {
+		const ClassType classType = (ClassType)*it;
+		if(content.masterClassTypeMap.find(classType) == content.masterClassTypeMap.end()) {
+			LOG("ERROR: ServiceRuleDefaultUnlockClass names class %d, which is not a known master", *it);
+			return false;
+		}
+		out->masters.push_back(classType);
+		out->skins.push_back(ProfileSeed::Skin{ classType, SkinIndex::DEFAULT });
+	}
+
+	if(out->masters.empty()) {
+		LOG("ERROR: ServiceRuleDefaultUnlockClass is empty, new profiles would own no master");
+		return false;
+	}
+
+	out->leaderClass = out->masters.front();
+	LOG("Coordinator :: new profiles own %d starter master(s), leader class %d", (i32)out->masters.size(), (i32)out->leaderClass);
+	return true;
+}
+
+bool Coordinator::BuildWalletSeed(ProfileSeed* out)
+{
+	const CConfigHub& cfg = Config();
+
+	if(cfg.ServiceRuleDefaultMoney < 0 || cfg.ServiceRuleDefaultMoneyBM < 0) {
+		LOG("ERROR: ServiceRuleDefaultMoney and ServiceRuleDefaultMoneyBM must not be negative");
+		return false;
+	}
+	if(cfg.serviceRuleDefaultLineCount.size() != INVENTORY_TABS) {
+		LOG("ERROR: ServiceRuleDefaultLineCount needs %d values (E_INVEN_TAB_0..2)", (i32)INVENTORY_TABS);
+		return false;
+	}
+	for(i32 t = 0; t < INVENTORY_TABS; t++) {
+		out->lines[t] = cfg.serviceRuleDefaultLineCount[t];
+	}
+	out->lines[CONTAINER_WAREHOUSE] = cfg.ServiceRuleWarehouseDefaultLineCount;
+	for(i32 c = 0; c < INVENTORY_CONTAINERS; c++) {
+		if(out->lines[c] < 1 || out->lines[c] > ContainerMaxLines(c)) {
+			LOG("ERROR: default line count %d of container %d is outside 1..%d", out->lines[c], c, ContainerMaxLines(c));
+			return false;
+		}
+	}
+	foreach_const(it, cfg.servicePriceInvenUnlockGold) {
+		if(*it <= 0) {
+			LOG("ERROR: ServicePriceInvenUnlockGold has a price %d, prices must be positive", *it);
+			return false;
+		}
+	}
+	foreach_const(it, cfg.servicePriceWarehouseUnlockCCoin) {
+		if(*it <= 0) {
+			LOG("ERROR: ServicePriceWarehouseUnlockCCoin has a price %d, prices must be positive", *it);
+			return false;
+		}
+	}
+	foreach_const(it, cfg.servicePriceInvenUnlockCCoin) {
+		if(*it <= 0) {
+			LOG("ERROR: ServicePriceInvenUnlockCCoin has a price %d, prices must be positive", *it);
+			return false;
+		}
+	}
+	if(cfg.FixedDataJukeboxCoinIndex <= 0) {
+		LOG("ERROR: FixedDataJukeboxCoinIndex=%d is not an item index", cfg.FixedDataJukeboxCoinIndex);
+		return false;
+	}
+
+	out->gold = cfg.ServiceRuleDefaultMoney;
+	out->ccoin = cfg.ServiceRuleDefaultMoneyBM;
+
+	if(out->dev) {
+		out->gold = 10000000;
+		out->ccoin = 1000000;
+		for(i32 c = 0; c < INVENTORY_CONTAINERS; c++) {
+			out->lines[c] = ContainerMaxLines(c);
+		}
+	}
+
+	out->items.clear();
+	if(cfg.ServiceRuleDefaultGearCount < 0 || cfg.ServiceRuleDefaultGearCount > out->lines[0] * INVENTORY_SLOTS_PER_LINE) {
+		LOG("ERROR: ServiceRuleDefaultGearCount=%d does not fit the gear tab", cfg.ServiceRuleDefaultGearCount);
+		return false;
+	}
+	if(cfg.ServiceRuleDefaultGearCount > 0 && cfg.ServiceRuleDefaultGearIndex <= 0) {
+		LOG("ERROR: ServiceRuleDefaultGearIndex must name an item");
+		return false;
+	}
+	for(i32 i = 0; i < cfg.ServiceRuleDefaultGearCount; i++) {
+		out->items.push_back(ProfileSeed::Item{ (ItemDocIndex)cfg.ServiceRuleDefaultGearIndex, 1, cfg.ItemBasicDefaultGearOptionGroup, 0 });
+	}
+
+	LOG("Coordinator :: new profiles start with %lld gold, %lld ccoin, %d x item %d, lines %d/%d/%d warehouse %d%s",
+		(long long)out->gold, (long long)out->ccoin, (i32)out->items.size(), cfg.ServiceRuleDefaultGearIndex,
+		out->lines[0], out->lines[1], out->lines[2], out->lines[CONTAINER_WAREHOUSE], out->dev ? " (DevSeedProfile=1)" : "");
+	return true;
+}
+
+GameStore& GetGameStore()
+{
+	ASSERT(g_GameStore);
+	return *g_GameStore;
 }
 
 void Coordinator::Cleanup()
@@ -506,6 +678,9 @@ void Coordinator::Cleanup()
 
 	instancePool.Cleanup();
 	thread.WaitForEnd();
+	gameStore.Shutdown();
+	accountDirectory.Close();
+	accountDB.Close();
 }
 
 void Coordinator::Update(f64 delta)
@@ -558,6 +733,7 @@ void Coordinator::Update(f64 delta)
 					ru.team = pl.team;
 					ru.userID = i;
 					ru.isBot = false;
+					if(clientHd != ClientHandle::INVALID) ru.staffType = (u8)clientLogin[plidMap.Get(clientHd)].profile.staffType;
 					roomClientList.push_back(ru);
 				}
 			}
@@ -575,6 +751,8 @@ void Coordinator::Update(f64 delta)
 		const i32 clientID = plidMap.Push(*cl);
 		clientHandle[clientID] = *cl;
 		clientAccountUID[clientID] = AccountUID::INVALID;
+		clientLoadingProfile[clientID] = false;
+		clientLogin[clientID] = AccountLogin();
 	}
 
 	// handle client disconnections
@@ -588,9 +766,18 @@ void Coordinator::Update(f64 delta)
 		clientHandle[clientID] = ClientHandle::INVALID;
 		if(clientAccountUID[clientID] != AccountUID::INVALID) {
 			accChdMap.erase(clientAccountUID[clientID]);
+			RecordLogout(*cl, clientAccountUID[clientID], clientLogin[clientID]);
+		}
+		if(instancePool.IsClientInsideAnInstance(*cl)) {
+			instancePool.QueuePopPlayers(&*cl, 1);
 		}
 		clientAccountUID[clientID] = AccountUID::INVALID;
+		clientLoadingProfile[clientID] = false;
+		clientLogin[clientID] = AccountLogin();
 	}
+
+	RetryPendingReturns();
+	HandleLoadedProfiles();
 
 	// handle received data
 	eastl::fixed_vector<ClientHandle,MAX_CLIENTS> clientList;
@@ -620,7 +807,7 @@ void Coordinator::ClientHandlePacket(ClientHandle clientHd, const NetHeader& hea
 
 		default: {
 			WARN("Unhandled packet (netID=%d size=%d)", header.netID, header.size);
-			ASSERT(instancePool.IsClientInsideAnInstance(clientHd));
+			if(!instancePool.IsClientInsideAnInstance(clientHd)) break;
 			instancePool.QueueRogueCoordinatorPacket(clientHd, header, packetData);
 		} break;
 	}
@@ -631,7 +818,7 @@ void Coordinator::ClientHandlePacket(ClientHandle clientHd, const NetHeader& hea
 void Coordinator::PushClientToHubInstance(ClientHandle clientHd)
 {
 	const i32 clientID = plidMap.Get(clientHd);
-	instancePool.QueuePushPlayerToHub(clientHd, clientAccountUID[clientID]);
+	instancePool.QueuePushPlayerToHub(clientHd, &FindOrAddAccount(clientAccountUID[clientID]), clientLogin[clientID]);
 }
 
 void Coordinator::HandlePacket_CQ_FirstHello(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
@@ -665,403 +852,246 @@ void Coordinator::HandlePacket_CQ_Authenticate(ClientHandle clientHd, const NetH
 		WARN("WARNING: invalid CQ_Authenticate (size=%d)", packetSize);
 		return;
 	}
-	ConstBuffer request(packetData, packetSize);
-	const u16 nickLen = request.Read<u16>();
-	const wchar* nick = (wchar*)request.ReadRaw(nickLen * sizeof(wchar));
 	NT_LOG("[client%x] Client :: %s", clientHd, PacketSerialize<Cl::CQ_Authenticate>(packetData, packetSize));
 
+	ConstBuffer request(packetData, packetSize);
+	const u16 nickStrLen = request.Read<u16>();
+	const wchar* nick = (wchar*)request.ReadRaw(nickStrLen * sizeof(wchar));
+	const u32 instantKey = request.Read<u32>();
+
 	const i32 clientID = plidMap.Get(clientHd);
-	const Server::ClientInfo& info = server->clientInfo[clientID];
-
-	// TODO: check authentication
-
-	// send authentication result
-	Sv::SA_AuthResult auth;
-	auth.nResult = 91;
-	SendPacket(clientHd, auth);
-
-	// TODO: fetch account data
-	AccountManager& am = GetAccountManager();
-	AccountUID accountUID = AccountUID((u32)clientHd); // FIXME: hack, actually get the accountID
-
-	if(Config().DevMode && Config().DevQuickConnect) accountUID = AccountUID(0x1337);
-
-	am.accountList.emplace_back(accountUID);
-	am.accountMap.emplace(accountUID, --am.accountList.end());
-
-	Account& account = *(--am.accountList.end());
-	account.nickname.assign(nick, nickLen);
-	account.guildTag = L"Alpha";
-	account.leaderMasterID = 0; // Lua
-
-	// remove the @plaync... part
-	i64 f = account.nickname.find(L'@');
-	if(f != -1) {
-		account.nickname = account.nickname.left(f);
+	if(clientAccountUID[clientID] != AccountUID::INVALID) {
+		WARN("client %x is already authenticated", clientHd);
+		return;
 	}
+
+	i32 nickLen = 0;
+	while(nickLen < nickStrLen && nick[nickLen] != L'@') nickLen++;
+	if(nickLen < 1 || nickLen > AccountDB::MAX_LOGIN_NAME_LEN) {
+		RefuseClient(clientHd, ErrorType::AUTH_NOT_LOGIN);
+		return;
+	}
+
+	Authenticate(clientHd, nick, nickLen, instantKey);
+}
+
+void Coordinator::Authenticate(ClientHandle clientHd, const wchar* nick, i32 nickLen, u32 instantKey)
+{
+	const i32 clientID = plidMap.Get(clientHd);
+
+	LoginSession session;
+	ErrorType error = ErrorType::AUTH_NOT_LOGIN;
+	const bool hasSession = ResolveLogin(nick, nickLen, instantKey, &session, &error);
+	if(!hasSession && Config().RequireLoginSession) {
+		RefuseClient(clientHd, error);
+		return;
+	}
+
+	AccountUID accountUID = session.accountUID;
+	if(!hasSession) {
+		accountUID = AccountUID((u32)clientHd);
+		if(Config().DevMode && Config().DevQuickConnect) accountUID = AccountUID(0x1337);
+	}
+
+	auto connected = accChdMap.find(accountUID);
+	if(connected != accChdMap.end()) {
+		const ClientHandle oldClientHd = connected->second;
+		if(!hasSession || !IsAccountSentToGame(session.nickname) || oldClientHd == clientHd) {
+			RefuseClient(clientHd, ErrorType::AUTH_WRONG_CONNECTION);
+			return;
+		}
+
+		// sent back to this hub while the old connection is still open: close it, authenticate after
+		LOG("[client%x] account %u reconnects to the hub, closing its old connection client%x", (u32)clientHd, (u32)accountUID, (u32)oldClientHd);
+		if(instancePool.IsClientInsideAnInstance(oldClientHd)) instancePool.QueuePopPlayers(&oldClientHd, 1);
+		server->DisconnectClient(oldClientHd);
+		PendingReturn pending;
+		pending.clientHd = clientHd;
+		pending.accountUID = accountUID;
+		pending.nickname.assign(nick, nickLen);
+		pending.instantKey = instantKey;
+		pending.since = TimeRelNow();
+		pendingReturns.push_back(pending);
+		return;
+	}
+
+	FindOrAddAccount(accountUID);
+	AccountLogin& login = clientLogin[clientID];
+	login = AccountLogin();
+	login.guildTag = L"Alpha";
+	login.profile.accountUID = accountUID;
+	if(hasSession) login.nickname = session.nickname;
+	else login.nickname.assign(nick, nickLen);
 
 	accChdMap.emplace(accountUID, clientHd);
 	clientAccountUID[clientID] = accountUID;
 
-	// send account data
-	ClientSendAccountData(clientHd); // TODO: move this to hub instance
+	if(hasSession) {
+		clientLoadingProfile[clientID] = true;
+		gameStore.QueueLoadProfile((u32)clientHd, accountUID);
+		return;
+	}
 
+	SeedProfileInMemory(profileSeed, gameStore.ItemUIDs(), &login.profile);
+
+	Sv::SA_AuthResult auth;
+	auth.nResult = (i32)ErrorType::AUTH_SUCCESS;
+	SendPacket(clientHd, auth);
+
+	EnterHub(clientHd);
+}
+
+void Coordinator::RecordLogout(ClientHandle clientHd, AccountUID accountUID, const AccountLogin& login)
+{
+	if(!login.profileStored) return;
+	if(IsAccountSentToGame(login.nickname)) {
+		LOG("[client%x] account %u left for a game server, last logout not written", (u32)clientHd, (u32)accountUID);
+		return;
+	}
+
+	const i64 now = (i64)time(nullptr);
+	gameStore.QueueWrite("SetLastLogout", [accountUID, now](GameStoreBackend& b) {
+		return b.SetLastLogout(accountUID, now);
+	});
+}
+
+Account& Coordinator::FindOrAddAccount(AccountUID accountUID)
+{
+	AccountManager& am = GetAccountManager();
+	auto found = am.accountMap.find(accountUID);
+	if(found == am.accountMap.end()) {
+		am.accountList.emplace_back(accountUID);
+		found = am.accountMap.emplace(accountUID, --am.accountList.end()).first;
+	}
+	return *found->second;
+}
+
+void Coordinator::HandleLoadedProfiles()
+{
+	gameStore.TransferLoaded(&loadedProfiles);
+
+	foreach_const(it, loadedProfiles) {
+		const ClientHandle clientHd = (ClientHandle)it->tag;
+		const AccountUID accountUID = it->profile.accountUID;
+
+		const i32 clientID = plidMap.TryGet(clientHd);
+		if(clientID == -1 || !clientLoadingProfile[clientID] || clientAccountUID[clientID] != accountUID) {
+			LOG("[client%x] profile of account %u loaded after the client left, dropped", (u32)clientHd, (u32)accountUID);
+			continue;
+		}
+		clientLoadingProfile[clientID] = false;
+
+		clientLogin[clientID].profile = it->profile;
+		clientLogin[clientID].profileStored = true;
+		if(it->profile.firstEntry) LOG("[client%x] account %u enters this server for the first time", (u32)clientHd, (u32)accountUID);
+
+		Sv::SA_AuthResult auth;
+		auth.nResult = (i32)ErrorType::AUTH_SUCCESS;
+		SendPacket(clientHd, auth);
+
+		EnterHub(clientHd);
+	}
+}
+
+bool Coordinator::ResolveLogin(const wchar* name, i32 nameLen, u32 instantKey, LoginSession* outSession, ErrorType* outError)
+{
+	*outSession = LoginSession();
+	*outError = ErrorType::AUTH_NOT_LOGIN;
+
+	if(!accountDBOpen) accountDBOpen = accountDB.OpenReadOnly(Config().AccountsDatabasePath);
+	if(!accountDBOpen) return false;
+
+	const WideString asNickname(name, nameLen);
+	if(IsAccountSentToGame(asNickname)) {
+		return accountDB.FindSessionByNickname(name, nameLen, outSession);
+	}
+
+	LoginSession session;
+	if(!accountDB.FindSession(name, nameLen, &session)) return false;
+	if(session.instantKey != instantKey) {
+		*outError = ErrorType::AUTH_WRONG_KEY;
+		return false;
+	}
+	if(session.nickname.empty()) return false;
+
+	*outSession = session;
+	return true;
+}
+
+void Coordinator::RetryPendingReturns()
+{
+	const f64 PENDING_RETURN_TIMEOUT_SEC = 10.0;
+	const Time now = TimeRelNow();
+
+	eastl::fixed_vector<PendingReturn,16> ready;
+	for(auto it = pendingReturns.begin(); it != pendingReturns.end();) {
+		if(plidMap.TryGet(it->clientHd) == -1) {
+			LOG("[client%x] left before its old connection closed", (u32)it->clientHd);
+			it = pendingReturns.erase(it);
+		}
+		else if(accChdMap.find(it->accountUID) == accChdMap.end()) {
+			ready.push_back(*it);
+			it = pendingReturns.erase(it);
+		}
+		else if(TimeDiffSec(TimeDiff(it->since, now)) > PENDING_RETURN_TIMEOUT_SEC) {
+			RefuseClient(it->clientHd, ErrorType::AUTH_WRONG_CONNECTION);
+			it = pendingReturns.erase(it);
+		}
+		else ++it;
+	}
+
+	foreach_const(it, ready) {
+		Authenticate(it->clientHd, it->nickname.data(), (i32)it->nickname.size(), it->instantKey);
+	}
+}
+
+void Coordinator::RefuseClient(ClientHandle clientHd, ErrorType error)
+{
+	LOG("[client%x] authentication refused (%u)", clientHd, (u32)error);
+	Sv::SA_AuthResult auth;
+	auth.nResult = (i32)error;
+	SendPacket(clientHd, auth);
+	server->DisconnectClient(clientHd);
+}
+
+void Coordinator::EnterHub(ClientHandle clientHd)
+{
+	ClientSendAccountData(clientHd);
 	PushClientToHubInstance(clientHd);
+}
+
+void Coordinator::SendClientSettings(ClientHandle clientHd, u8 settingType, const u8* data, i32 size)
+{
+	ASSERT(size > 0 && size <= PROFILE_SETTINGS_MAX_SIZE);
+	PacketWriter<Sv::SN_ClientSettings,3 + PROFILE_SETTINGS_MAX_SIZE> packet;
+	packet.Write<u8>(settingType);
+	packet.Write<u16>((u16)size);
+	packet.WriteRaw(data, size);
+	SendPacket(clientHd, packet);
 }
 
 void Coordinator::ClientSendAccountData(ClientHandle clientHd)
 {
-	// SN_ClientSettings
-	{
-		PacketWriter<Sv::SN_ClientSettings,2048> packet;
+	const PlayerProfile& profile = clientLogin[plidMap.Get(clientHd)].profile;
 
-		const char* src = R"foo(
-						  <?xml version="1.0" encoding="utf-8"?>
-						  <KEY_DATA highDateTime="30633031" lowDateTime="3986680182" isCustom="0" keyboardLayoutName="00000813">
-						  <data input="INPUT_UIEDITMODE" key="MKC_NOKEY" modifier="MKC_CONTROL" isaddkey="0" />
-						  <data input="INPUT_PING" key="MKC_NOKEY" modifier="MKC_MENU" isaddkey="0" />
-						  <data input="INPUT_LATTACK" key="MKC_LBUTTON" modifier="MKC_NOKEY" isaddkey="0" />
-						  <data input="INPUT_GAMEPING" key="MKC_LBUTTON" modifier="MKC_MENU" isaddkey="0" />
-						  <data input="INPUT_SHIRK" key="MKC_RBUTTON" modifier="MKC_NOKEY" isaddkey="0" />
-						  <data input="INPUT_RATTACK" key="MKC_RBUTTON" modifier="MKC_CONTROL" isaddkey="0" />
-						  <data input="INPUT_BACKPING" key="MKC_RBUTTON" modifier="MKC_MENU" isaddkey="0" />
-						  <data input="INPUT_DASHBOARD" key="MKC_TAB" modifier="MKC_NOKEY" isaddkey="0" />
-						  <data input="INPUT_CHATON" key="MKC_RETURN" modifier="MKC_NOKEY" isaddkey="0" />
-						  <data input="INPUT_CHAT_ALLPLAYER_ONCE" key="MKC_RETURN" modifier="MKC_SHIFT" isaddkey="0" />
-						  <data input="INPUT_ESC" key="MKC_ESCAPE" modifier="MKC_NOKEY" isaddkey="0" />
-						  <data input="INPUT_JUMP_SAFEFALL" key="MKC_SPACE" modifier="MKC_NOKEY" isaddkey="0" />
-						  <data input="INPUT_REPLAY_GOTO_LIVE" key="MKC_0" modifier="MKC_NOKEY" isaddkey="0" />
-						  <data input="INPUT_CHATMACRO_0" key="MKC_0" modifier="MKC_CONTROL" isaddkey="0" />
-						  <data input="INPUT_WARFOGMODE_1" key="MKC_1" modifier="MKC_NOKEY" isaddkey="0" />
-						  <data input="INPUT_CHATMACRO_1" key="MKC_1" modifier="MKC_CONTROL" isaddkey="0" />
-						  <data input="INPUT_EMOTION_0" key="MKC_1" modifier="MKC_MENU" isaddkey="0" />
-						  <data input="INPUT_WARFOGMODE_2" key="MKC_2" modifier="MKC_NOKEY" isaddkey="0" />
-						  <data input="INPUT_CHATMACRO_2" key="MKC_2" modifier="MKC_CONTROL" isaddkey="0" />
-						  <data input="INPUT_EMOTION_1" key="MKC_2" modifier="MKC_MENU" isaddkey="0" />
-						  <data input="INPUT_WARFOGMODE_3" key="MKC_3" modifier="MKC_NOKEY" isaddkey="0" />
-						  <data input="INPUT_CHATMACRO_3" key="MKC_3" modifier="MKC_CONTROL" isaddkey="0" />
-						  <data input="INPUT_EMOTION_2" key="MKC_3" modifier="MKC_MENU" isaddkey="0" />
-						  <data input="INPUT_WARFOGMODE_4" key="MKC_4" modifier="MKC_NOKEY" isaddkey="0" />
-						  <data input="INPUT_CHATMACRO_4" key="MKC_4" modifier="MKC_CONTROL" isaddkey="0" />
-						  <data input="INPUT_CHATMACRO_5" key="MKC_5" modifier="MKC_CONTROL" isaddkey="0" />
-						  <data input="INPUT_TOGGLE_TIME_CONTROLLER" key="MKC_6" modifier="MKC_NOKEY" isaddkey="0" />
-						  <data input="INPUT_CHATMACRO_6" key="MKC_6" modifier="MKC_CONTROL" isaddkey="0" />
-						  <data input="INPUT_CHATMACRO_7" key="MKC_7" modifier="MKC_CONTROL" isaddkey="0" />
-						  <data input="INPUT_REPLAY_MOVEBACK" key="MKC_8" modifier="MKC_NOKEY" isaddkey="0" />
-						  <data input="INPUT_CHATMACRO_8" key="MKC_8" modifier="MKC_CONTROL" isaddkey="0" />
-						  <data input="INPUT_REPLAY_PAUSE_RESUME" key="MKC_9" modifier="MKC_NOKEY" isaddkey="0" />
-						  <data input="INPUT_CHATMACRO_9" key="MKC_9" modifier="MKC_CONTROL" isaddkey="0" />
-						  <data input="INPUT_QUICKSLOT_1" key="MKC_A" modifier="MKC_NOKEY" isaddkey="0" />
-						  <data input="INPUT_SKILLUP_1" key="MKC_A" modifier="MKC_CONTROL" isaddkey="0" />
-						  <data input="INPUT_QUICKSLOT_1_NOTIFY" key="MKC_A" modifier="MKC_MENU" isaddkey="0" />
-						  <data input="INPUT_QUICKSLOT_OPT" key="MKC_B" modifier="MKC_NOKEY" isaddkey="0" />
-						  <data input="INPUT_QUICKSLOT_3" key="MKC_C" modifier="MKC_NOKEY" isaddkey="0" />
-						  <data input="INPUT_CSHOP" key="MKC_C" modifier="MKC_SHIFT" isaddkey="0" />
-						  <data input="INPUT_STAGE_SKILL_NOTIFY" key="MKC_C" modifier="MKC_MENU" isaddkey="0" />
-						  <data input="INPUT_RIGHT" key="MKC_D" modifier="MKC_NOKEY" isaddkey="0" />
-						  <data input="INPUT_QUICKSLOT_2" key="MKC_E" modifier="MKC_NOKEY" isaddkey="0" />
-						  <data input="INPUT_SKILLUP_2" key="MKC_E" modifier="MKC_CONTROL" isaddkey="0" />
-						  <data input="INPUT_QUICKSLOT_2_NOTIFY" key="MKC_E" modifier="MKC_MENU" isaddkey="0" />
-						  <data input="INPUT_ACTION" key="MKC_F" modifier="MKC_NOKEY" isaddkey="0" />
-						  <data input="INPUT_GUILD" key="MKC_G" modifier="MKC_NOKEY" isaddkey="0" />
-						  <data input="INPUT_TUTORIAL" key="MKC_H" modifier="MKC_NOKEY" isaddkey="0" />
-						  <data input="INPUT_INVENTORY" key="MKC_I" modifier="MKC_NOKEY" isaddkey="0" />
-						  <data input="INPUT_MISSIONLIST" key="MKC_J" modifier="MKC_NOKEY" isaddkey="0" />
-						  <data input="INPUT_NAME_DECO" key="MKC_K" modifier="MKC_NOKEY" isaddkey="0" />
-						  <data input="INPUT_FRIENDLIST" key="MKC_L" modifier="MKC_NOKEY" isaddkey="0" />
-						  <data input="INPUT_SCHEDULE" key="MKC_M" modifier="MKC_NOKEY" isaddkey="0" />
-						  <data input="INPUT_NO" key="MKC_N" modifier="MKC_NOKEY" isaddkey="0" />
-						  <data input="INPUT_OPTIONWINDOW" key="MKC_O" modifier="MKC_NOKEY" isaddkey="0" />
-						  <data input="INPUT_CHARACTER" key="MKC_P" modifier="MKC_NOKEY" isaddkey="0" />
-						  <data input="INPUT_POST" key="MKC_P" modifier="MKC_SHIFT" isaddkey="0" />
-						  <data input="INPUT_LEFT" key="MKC_Q" modifier="MKC_NOKEY" isaddkey="0" />
-						  <data input="INPUT_QUICKSLOT_UG" key="MKC_R" modifier="MKC_NOKEY" isaddkey="0" />
-						  <data input="INPUT_SKILLUP_UG" key="MKC_R" modifier="MKC_CONTROL" isaddkey="0" />
-						  <data input="INPUT_QUICKSLOT_UG_NOTIFY" key="MKC_R" modifier="MKC_MENU" isaddkey="0" />
-						  <data input="INPUT_BACK" key="MKC_S" modifier="MKC_NOKEY" isaddkey="0" />
-						  <data input="INPUT_ATTRIBUTE" key="MKC_T" modifier="MKC_NOKEY" isaddkey="0" />
-						  <data input="INPUT_TITAN_AVATAR_NOTIFY" key="MKC_T" modifier="MKC_MENU" isaddkey="0" />
-						  <data input="INPUT_SUMMARY" key="MKC_U" modifier="MKC_NOKEY" isaddkey="0" />
-						  <data input="INPUT_PASSIVE_NOTIFY" key="MKC_V" modifier="MKC_MENU" isaddkey="0" />
-						  <data input="INPUT_TITAN_AVATAR" key="MKC_W" modifier="MKC_NOKEY" isaddkey="0" />
-						  <data input="INPUT_UI_TOGGLE" key="MKC_X" modifier="MKC_CONTROL" isaddkey="0" />
-						  <data input="INPUT_YES" key="MKC_Y" modifier="MKC_NOKEY" isaddkey="0" />
-						  <data input="INPUT_FRONT" key="MKC_Z" modifier="MKC_NOKEY" isaddkey="0" />
-						  <data input="INPUT_GUARDIAN_CAM" key="MKC_NUMPAD0" modifier="MKC_NOKEY" isaddkey="0" />
-						  <data input="INPUT_WIZARD_CAM" key="MKC_NUMPAD1" modifier="MKC_NOKEY" isaddkey="0" />
-						  <data input="INPUT_ADAMAN_CAM" key="MKC_NUMPAD2" modifier="MKC_NOKEY" isaddkey="0" />
-						  <data input="INPUT_RUAK_CAM" key="MKC_NUMPAD3" modifier="MKC_NOKEY" isaddkey="0" />
-						  <data input="INPUT_TITAN_BLUE_CAM_1" key="MKC_NUMPAD4" modifier="MKC_NOKEY" isaddkey="0" />
-						  <data input="INPUT_TITAN_BLUE_CAM_2" key="MKC_NUMPAD5" modifier="MKC_NOKEY" isaddkey="0" />
-						  <data input="INPUT_TITAN_BLUE_CAM_3" key="MKC_NUMPAD6" modifier="MKC_NOKEY" isaddkey="0" />
-						  <data input="INPUT_TITAN_RED_CAM_1" key="MKC_NUMPAD7" modifier="MKC_NOKEY" isaddkey="0" />
-						  <data input="INPUT_TITAN_RED_CAM_2" key="MKC_NUMPAD8" modifier="MKC_NOKEY" isaddkey="0" />
-						  <data input="INPUT_TITAN_RED_CAM_3" key="MKC_NUMPAD9" modifier="MKC_NOKEY" isaddkey="0" />
-						  <data input="INPUT_FRIENDLY_CAM_1" key="MKC_F1" modifier="MKC_NOKEY" isaddkey="0" />
-						  <data input="INPUT_FRIENDLY_CAM_2" key="MKC_F2" modifier="MKC_NOKEY" isaddkey="0" />
-						  <data input="INPUT_FRIENDLY_CAM_3" key="MKC_F3" modifier="MKC_NOKEY" isaddkey="0" />
-						  <data input="INPUT_FRIENDLY_CAM_4" key="MKC_F4" modifier="MKC_NOKEY" isaddkey="0" />
-						  <data input="INPUT_FRIENDLY_CAM_5" key="MKC_F5" modifier="MKC_NOKEY" isaddkey="0" />
-						  <data input="INPUT_ENEMY_CAM_1" key="MKC_F6" modifier="MKC_NOKEY" isaddkey="0" />
-						  <data input="INPUT_ENEMY_CAM_2" key="MKC_F7" modifier="MKC_NOKEY" isaddkey="0" />
-						  <data input="INPUT_ENEMY_CAM_3" key="MKC_F8" modifier="MKC_NOKEY" isaddkey="0" />
-						  <data input="INPUT_ENEMY_CAM_4" key="MKC_F9" modifier="MKC_NOKEY" isaddkey="0" />
-						  <data input="INPUT_ENEMY_CAM_5" key="MKC_F10" modifier="MKC_NOKEY" isaddkey="0" />
-						  <data input="INPUT_CAM_MANUAL" key="MKC_F11" modifier="MKC_NOKEY" isaddkey="0" />
-						  <data input="INPUT_CAM_AUTO" key="MKC_F12" modifier="MKC_NOKEY" isaddkey="0" />
-						  <data input="INPUT_VIDEO_RECORDING" key="MKC_F12" modifier="MKC_CONTROL" isaddkey="0" />
-						  <data input="INPUT_CAM_ZOOM_TOGGLE" key="MKC_OEM_1" modifier="MKC_NOKEY" isaddkey="0" />
-						  <data input="INPUT_TRADER_INGREDIENT" key="MKC_OEM_PLUS" modifier="MKC_NOKEY" isaddkey="0" />
-						  <data input="INPUT_TRADER_SKIN" key="MKC_OEM_PERIOD" modifier="MKC_NOKEY" isaddkey="0" />
-						  <data input="INPUT_TRADER_MEDAL" key="MKC_OEM_2" modifier="MKC_NOKEY" isaddkey="0" />
-						  <data input="INPUT_TAG" key="MKC_WHEELDOWN" modifier="MKC_NOKEY" isaddkey="0" />
-						  <data input="INPUT_TAG_NOTIFY" key="MKC_WHEELDOWN" modifier="MKC_MENU" isaddkey="0" />
-						  <data input="INPUT_BATTLELOG" key="MKC_OEM_6" modifier="MKC_NOKEY" isaddkey="0" />
-						  <data input="INPUT_TOGGLE_INGAME_INFORMATION" key="MKC_OEM_7" modifier="MKC_NOKEY" isaddkey="0" />
-						  <data input="INPUT_ATTRIBUTE" key="MKC_NOKEY" modifier="MKC_NOKEY" isaddkey="1" />
-						  <data input="INPUT_TAG" key="MKC_WHEELUP" modifier="MKC_NOKEY" isaddkey="1" />
-						  </KEY_DATA>
-						  )foo";
+	for(i32 settingType = 0; settingType < PROFILE_SETTINGS_SLOTS; settingType++) {
+		const ProfileSettings& stored = profile.settings[settingType];
+		if(stored.present) {
+			SendClientSettings(clientHd, (u8)settingType, stored.data.data(), (i32)stored.data.size());
+			continue;
+		}
 
-		u8 dest[2048];
+		const char* src = DefaultClientSettingsXml((u8)settingType);
+		if(!src) continue;
+
+		u8 dest[PROFILE_SETTINGS_MAX_SIZE];
 		uLongf destLen = sizeof(dest);
-		int r = compress((Bytef*)dest, &destLen, (Bytef*)src, strlen(src));
+		const int r = compress((Bytef*)dest, &destLen, (const Bytef*)src, strlen(src));
 		if(r != Z_OK) {
 			if(r == Z_MEM_ERROR) LOG("ERROR(compress) not enough memory");
 			else if(r == Z_BUF_ERROR) LOG("ERROR(compress) not enough room in the output buffer");
 			ASSERT_MSG(0, "compress failed");
 		}
-
-		packet.Write<u8>(0); // settingType
-		packet.Write<u16>(destLen);
-		packet.WriteRaw(dest, destLen);
-
-		SendPacket(clientHd, packet);
-	}
-
-	// SN_ClientSettings
-	{
-		PacketWriter<Sv::SN_ClientSettings,2048> packet;
-
-		const char* src =
-				R"foo(
-				<?xml version="1.0" encoding="utf-8"?>
-				<userdata
-				version="2">
-				<useroption>
-				<displayUserName
-				version="0"
-				value="1" />
-				<displayNameOfUserTeam
-				version="0"
-				value="1" />
-				<displayNameOfOtherTeam
-				version="0"
-				value="1" />
-				<displayMonsterName
-				version="0"
-				value="1" />
-				<displayNpcName
-				version="0"
-				value="1" />
-				<displayUserTitle
-				version="0"
-				value="1" />
-				<displayOtherTitle
-				version="0"
-				value="1" />
-				<displayUserStatusBar
-				version="0"
-				value="1" />
-				<displayStatusBarOfOtherTeam
-				version="0"
-				value="1" />
-				<displayStatusBarOfUserTeam
-				version="0"
-				value="1" />
-				<displayMonsterStatusBar
-				version="0"
-				value="1" />
-				<displayDamage
-				version="0"
-				value="1" />
-				<displayStatus
-				version="0"
-				value="1" />
-				<displayMasterBigImageType
-				version="0"
-				value="0" />
-				<displayCursorSFX
-				version="0"
-				value="1" />
-				<displayTutorialInfos
-				version="0"
-				value="1" />
-				<displayUserStat
-				version="0"
-				value="0" />
-				<chatFiltering
-				version="0"
-				value="1" />
-				<chatTimstamp
-				version="0"
-				value="0" />
-				<useSmartCast
-				version="0"
-				value="0" />
-				<useMouseSight
-				version="0"
-				value="0" />
-				<alwaysActivateHUD
-				version="0"
-				value="1" />
-				</useroption>
-				</userdata>
-				)foo";
-
-		u8 dest[2048];
-		uLongf destLen = sizeof(dest);
-		int r = compress((Bytef*)dest, &destLen, (Bytef*)src, strlen(src));
-		if(r != Z_OK) {
-			if(r == Z_MEM_ERROR) LOG("ERROR(compress) not enough memory");
-			else if(r == Z_BUF_ERROR) LOG("ERROR(compress) not enough room in the output buffer");
-			ASSERT_MSG(0, "compress failed");
-		}
-
-		packet.Write<u8>(1); // settingType
-		packet.Write<u16>(destLen);
-		packet.WriteRaw(dest, destLen);
-
-		SendPacket(clientHd, packet);
-	}
-
-	// SN_ClientSettings
-	{
-		PacketWriter<Sv::SN_ClientSettings,2048> packet;
-
-		const char* src =
-				R"foo(
-				<?xml version="1.0" encoding="utf-8"?>
-				<KEY_DATA highDateTime="30633030" lowDateTime="3827081041" isCustom="0" keyboardLayoutName="00000813">
-				<data input="INPUT_SHIRK" key="MKC_NOKEY" modifier="MKC_SHIFT" isaddkey="0" />
-				<data input="INPUT_UIEDITMODE" key="MKC_NOKEY" modifier="MKC_CONTROL" isaddkey="0" />
-				<data input="INPUT_PING" key="MKC_NOKEY" modifier="MKC_MENU" isaddkey="0" />
-				<data input="INPUT_LATTACK" key="MKC_LBUTTON" modifier="MKC_NOKEY" isaddkey="0" />
-				<data input="INPUT_GAMEPING" key="MKC_LBUTTON" modifier="MKC_MENU" isaddkey="0" />
-				<data input="INPUT_RATTACK" key="MKC_RBUTTON" modifier="MKC_NOKEY" isaddkey="0" />
-				<data input="INPUT_BACKPING" key="MKC_RBUTTON" modifier="MKC_MENU" isaddkey="0" />
-				<data input="INPUT_DASHBOARD" key="MKC_TAB" modifier="MKC_NOKEY" isaddkey="0" />
-				<data input="INPUT_CHATON" key="MKC_RETURN" modifier="MKC_NOKEY" isaddkey="0" />
-				<data input="INPUT_CHAT_ALLPLAYER_ONCE" key="MKC_RETURN" modifier="MKC_SHIFT" isaddkey="0" />
-				<data input="INPUT_ESC" key="MKC_ESCAPE" modifier="MKC_NOKEY" isaddkey="0" />
-				<data input="INPUT_JUMP_SAFEFALL" key="MKC_SPACE" modifier="MKC_NOKEY" isaddkey="0" />
-				<data input="INPUT_REPLAY_GOTO_LIVE" key="MKC_0" modifier="MKC_NOKEY" isaddkey="0" />
-				<data input="INPUT_CHATMACRO_0" key="MKC_0" modifier="MKC_CONTROL" isaddkey="0" />
-				<data input="INPUT_WARFOGMODE_1" key="MKC_1" modifier="MKC_NOKEY" isaddkey="0" />
-				<data input="INPUT_CHATMACRO_1" key="MKC_1" modifier="MKC_CONTROL" isaddkey="0" />
-				<data input="INPUT_EMOTION_0" key="MKC_1" modifier="MKC_MENU" isaddkey="0" />
-				<data input="INPUT_WARFOGMODE_2" key="MKC_2" modifier="MKC_NOKEY" isaddkey="0" />
-				<data input="INPUT_CHATMACRO_2" key="MKC_2" modifier="MKC_CONTROL" isaddkey="0" />
-				<data input="INPUT_EMOTION_1" key="MKC_2" modifier="MKC_MENU" isaddkey="0" />
-				<data input="INPUT_WARFOGMODE_3" key="MKC_3" modifier="MKC_NOKEY" isaddkey="0" />
-				<data input="INPUT_CHATMACRO_3" key="MKC_3" modifier="MKC_CONTROL" isaddkey="0" />
-				<data input="INPUT_EMOTION_2" key="MKC_3" modifier="MKC_MENU" isaddkey="0" />
-				<data input="INPUT_WARFOGMODE_4" key="MKC_4" modifier="MKC_NOKEY" isaddkey="0" />
-				<data input="INPUT_CHATMACRO_4" key="MKC_4" modifier="MKC_CONTROL" isaddkey="0" />
-				<data input="INPUT_CHATMACRO_5" key="MKC_5" modifier="MKC_CONTROL" isaddkey="0" />
-				<data input="INPUT_TOGGLE_TIME_CONTROLLER" key="MKC_6" modifier="MKC_NOKEY" isaddkey="0" />
-				<data input="INPUT_CHATMACRO_6" key="MKC_6" modifier="MKC_CONTROL" isaddkey="0" />
-				<data input="INPUT_CHATMACRO_7" key="MKC_7" modifier="MKC_CONTROL" isaddkey="0" />
-				<data input="INPUT_REPLAY_MOVEBACK" key="MKC_8" modifier="MKC_NOKEY" isaddkey="0" />
-				<data input="INPUT_CHATMACRO_8" key="MKC_8" modifier="MKC_CONTROL" isaddkey="0" />
-				<data input="INPUT_REPLAY_PAUSE_RESUME" key="MKC_9" modifier="MKC_NOKEY" isaddkey="0" />
-				<data input="INPUT_CHATMACRO_9" key="MKC_9" modifier="MKC_CONTROL" isaddkey="0" />
-				<data input="INPUT_QUICKSLOT_1" key="MKC_A" modifier="MKC_NOKEY" isaddkey="0" />
-				<data input="INPUT_SKILLUP_1" key="MKC_A" modifier="MKC_CONTROL" isaddkey="0" />
-				<data input="INPUT_QUICKSLOT_1_NOTIFY" key="MKC_A" modifier="MKC_MENU" isaddkey="0" />
-				<data input="INPUT_QUICKSLOT_OPT" key="MKC_B" modifier="MKC_NOKEY" isaddkey="0" />
-				<data input="INPUT_QUICKSLOT_3" key="MKC_C" modifier="MKC_NOKEY" isaddkey="0" />
-				<data input="INPUT_CSHOP" key="MKC_C" modifier="MKC_SHIFT" isaddkey="0" />
-				<data input="INPUT_STAGE_SKILL_NOTIFY" key="MKC_C" modifier="MKC_MENU" isaddkey="0" />
-				<data input="INPUT_RIGHT" key="MKC_D" modifier="MKC_NOKEY" isaddkey="0" />
-				<data input="INPUT_QUICKSLOT_2" key="MKC_E" modifier="MKC_NOKEY" isaddkey="0" />
-				<data input="INPUT_SKILLUP_2" key="MKC_E" modifier="MKC_CONTROL" isaddkey="0" />
-				<data input="INPUT_QUICKSLOT_2_NOTIFY" key="MKC_E" modifier="MKC_MENU" isaddkey="0" />
-				<data input="INPUT_ACTION" key="MKC_F" modifier="MKC_NOKEY" isaddkey="0" />
-				<data input="INPUT_GUILD" key="MKC_G" modifier="MKC_NOKEY" isaddkey="0" />
-				<data input="INPUT_TUTORIAL" key="MKC_H" modifier="MKC_NOKEY" isaddkey="0" />
-				<data input="INPUT_INVENTORY" key="MKC_I" modifier="MKC_NOKEY" isaddkey="0" />
-				<data input="INPUT_MISSIONLIST" key="MKC_J" modifier="MKC_NOKEY" isaddkey="0" />
-				<data input="INPUT_NAME_DECO" key="MKC_K" modifier="MKC_NOKEY" isaddkey="0" />
-				<data input="INPUT_FRIENDLIST" key="MKC_L" modifier="MKC_NOKEY" isaddkey="0" />
-				<data input="INPUT_SCHEDULE" key="MKC_M" modifier="MKC_NOKEY" isaddkey="0" />
-				<data input="INPUT_NO" key="MKC_N" modifier="MKC_NOKEY" isaddkey="0" />
-				<data input="INPUT_OPTIONWINDOW" key="MKC_O" modifier="MKC_NOKEY" isaddkey="0" />
-				<data input="INPUT_CHARACTER" key="MKC_P" modifier="MKC_NOKEY" isaddkey="0" />
-				<data input="INPUT_POST" key="MKC_P" modifier="MKC_SHIFT" isaddkey="0" />
-				<data input="INPUT_LEFT" key="MKC_Q" modifier="MKC_NOKEY" isaddkey="0" />
-				<data input="INPUT_QUICKSLOT_UG" key="MKC_R" modifier="MKC_NOKEY" isaddkey="0" />
-				<data input="INPUT_SKILLUP_UG" key="MKC_R" modifier="MKC_CONTROL" isaddkey="0" />
-				<data input="INPUT_QUICKSLOT_UG_NOTIFY" key="MKC_R" modifier="MKC_MENU" isaddkey="0" />
-				<data input="INPUT_BACK" key="MKC_S" modifier="MKC_NOKEY" isaddkey="0" />
-				<data input="INPUT_ATTRIBUTE" key="MKC_T" modifier="MKC_NOKEY" isaddkey="0" />
-				<data input="INPUT_TITAN_AVATAR_NOTIFY" key="MKC_T" modifier="MKC_MENU" isaddkey="0" />
-				<data input="INPUT_SUMMARY" key="MKC_U" modifier="MKC_NOKEY" isaddkey="0" />
-				<data input="INPUT_PASSIVE_NOTIFY" key="MKC_V" modifier="MKC_MENU" isaddkey="0" />
-				<data input="INPUT_TITAN_AVATAR" key="MKC_W" modifier="MKC_NOKEY" isaddkey="0" />
-				<data input="INPUT_UI_TOGGLE" key="MKC_X" modifier="MKC_CONTROL" isaddkey="0" />
-				<data input="INPUT_YES" key="MKC_Y" modifier="MKC_NOKEY" isaddkey="0" />
-				<data input="INPUT_FRONT" key="MKC_Z" modifier="MKC_NOKEY" isaddkey="0" />
-				<data input="INPUT_GUARDIAN_CAM" key="MKC_NUMPAD0" modifier="MKC_NOKEY" isaddkey="0" />
-				<data input="INPUT_WIZARD_CAM" key="MKC_NUMPAD1" modifier="MKC_NOKEY" isaddkey="0" />
-				<data input="INPUT_ADAMAN_CAM" key="MKC_NUMPAD2" modifier="MKC_NOKEY" isaddkey="0" />
-				<data input="INPUT_RUAK_CAM" key="MKC_NUMPAD3" modifier="MKC_NOKEY" isaddkey="0" />
-				<data input="INPUT_TITAN_BLUE_CAM_1" key="MKC_NUMPAD4" modifier="MKC_NOKEY" isaddkey="0" />
-				<data input="INPUT_TITAN_BLUE_CAM_2" key="MKC_NUMPAD5" modifier="MKC_NOKEY" isaddkey="0" />
-				<data input="INPUT_TITAN_BLUE_CAM_3" key="MKC_NUMPAD6" modifier="MKC_NOKEY" isaddkey="0" />
-				<data input="INPUT_TITAN_RED_CAM_1" key="MKC_NUMPAD7" modifier="MKC_NOKEY" isaddkey="0" />
-				<data input="INPUT_TITAN_RED_CAM_2" key="MKC_NUMPAD8" modifier="MKC_NOKEY" isaddkey="0" />
-				<data input="INPUT_TITAN_RED_CAM_3" key="MKC_NUMPAD9" modifier="MKC_NOKEY" isaddkey="0" />
-				<data input="INPUT_FRIENDLY_CAM_1" key="MKC_F1" modifier="MKC_NOKEY" isaddkey="0" />
-				<data input="INPUT_FRIENDLY_CAM_2" key="MKC_F2" modifier="MKC_NOKEY" isaddkey="0" />
-				<data input="INPUT_FRIENDLY_CAM_3" key="MKC_F3" modifier="MKC_NOKEY" isaddkey="0" />
-				<data input="INPUT_FRIENDLY_CAM_4" key="MKC_F4" modifier="MKC_NOKEY" isaddkey="0" />
-				<data input="INPUT_FRIENDLY_CAM_5" key="MKC_F5" modifier="MKC_NOKEY" isaddkey="0" />
-				<data input="INPUT_ENEMY_CAM_1" key="MKC_F6" modifier="MKC_NOKEY" isaddkey="0" />
-				<data input="INPUT_ENEMY_CAM_2" key="MKC_F7" modifier="MKC_NOKEY" isaddkey="0" />
-				<data input="INPUT_ENEMY_CAM_3" key="MKC_F8" modifier="MKC_NOKEY" isaddkey="0" />
-				<data input="INPUT_ENEMY_CAM_4" key="MKC_F9" modifier="MKC_NOKEY" isaddkey="0" />
-				<data input="INPUT_ENEMY_CAM_5" key="MKC_F10" modifier="MKC_NOKEY" isaddkey="0" />
-				<data input="INPUT_CAM_MANUAL" key="MKC_F11" modifier="MKC_NOKEY" isaddkey="0" />
-				<data input="INPUT_CAM_AUTO" key="MKC_F12" modifier="MKC_NOKEY" isaddkey="0" />
-				<data input="INPUT_VIDEO_RECORDING" key="MKC_F12" modifier="MKC_CONTROL" isaddkey="0" />
-				<data input="INPUT_CAM_ZOOM_TOGGLE" key="MKC_OEM_1" modifier="MKC_NOKEY" isaddkey="0" />
-				<data input="INPUT_TRADER_INGREDIENT" key="MKC_OEM_PLUS" modifier="MKC_NOKEY" isaddkey="0" />
-				<data input="INPUT_TRADER_SKIN" key="MKC_OEM_PERIOD" modifier="MKC_NOKEY" isaddkey="0" />
-				<data input="INPUT_TRADER_MEDAL" key="MKC_OEM_2" modifier="MKC_NOKEY" isaddkey="0" />
-				<data input="INPUT_TAG" key="MKC_WHEELDOWN" modifier="MKC_NOKEY" isaddkey="0" />
-				<data input="INPUT_TAG_NOTIFY" key="MKC_WHEELDOWN" modifier="MKC_MENU" isaddkey="0" />
-				<data input="INPUT_BATTLELOG" key="MKC_OEM_6" modifier="MKC_NOKEY" isaddkey="0" />
-				<data input="INPUT_TOGGLE_INGAME_INFORMATION" key="MKC_OEM_7" modifier="MKC_NOKEY" isaddkey="0" />
-				<data input="INPUT_ATTRIBUTE" key="MKC_NOKEY" modifier="MKC_NOKEY" isaddkey="1" />
-				<data input="INPUT_RATTACK" key="MKC_RBUTTON" modifier="MKC_CONTROL" isaddkey="1" />
-				<data input="INPUT_TAG" key="MKC_WHEELUP" modifier="MKC_NOKEY" isaddkey="1" />
-				</KEY_DATA>
-				)foo";
-
-		u8 dest[2048];
-		uLongf destLen = sizeof(dest);
-		int r = compress((Bytef*)dest, &destLen, (Bytef*)src, strlen(src));
-		if(r != Z_OK) {
-			if(r == Z_MEM_ERROR) LOG("ERROR(compress) not enough memory");
-			else if(r == Z_BUF_ERROR) LOG("ERROR(compress) not enough room in the output buffer");
-			ASSERT_MSG(0, "compress failed");
-		}
-
-		packet.Write<u8>(2); // settingType
-		packet.Write<u16>(destLen);
-		packet.WriteRaw(dest, destLen);
-
-		SendPacket(clientHd, packet);
+		SendClientSettings(clientHd, (u8)settingType, dest, (i32)destLen);
 	}
 }

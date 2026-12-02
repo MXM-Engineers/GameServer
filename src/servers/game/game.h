@@ -36,6 +36,7 @@ struct Game
 		const WideString& name;
 		const u32 playerIndex;
 		bool returnSent = false;
+		u8 staffType = 0; // 0 normal, 1 GM, 2 NC
 
 		Player(ClientHandle clientHd_, AccountUID accountUID_, const WideString& name_, u32 playerIndex_):
 			clientHd(clientHd_),
@@ -109,6 +110,7 @@ struct Game
 	void OnPlayerUpdateRotation(ClientHandle clientHd, ActorUID actorUID, const RotationHumanoid& rot);
 	void OnPlayerChatMessage(ClientHandle clientHd, i32 chatType, const wchar* msg, i32 msglen);
 	void OnPlayerChatWhisper(ClientHandle clientHd, const wchar* destNick, const wchar* msg);
+	void OnPlayerGmCommand(ClientHandle clientHd, const wchar* text, i32 len);
 	void OnPlayerSetLeaderCharacter(ClientHandle clientHd, LocalActorID characterID, SkinIndex skinIndex);
 	void OnPlayerSyncActionState(ClientHandle clientHd, ActorUID actorUID, ActionStateID state, i32 param1, i32 param2, f32 rotate, f32 upperRotate);
 	void OnPlayerLoadingComplete(ClientHandle clientHd);

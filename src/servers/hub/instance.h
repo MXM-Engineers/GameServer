@@ -11,7 +11,7 @@ struct HubInstance
 	struct NewUser
 	{
 		ClientHandle clientHd;
-		AccountUID accountUID;
+		Account* account;
 	};
 
 	const HubInstanceUID UID;
@@ -32,6 +32,7 @@ struct HubInstance
 
 void MarkAccountSentToGame(const WideString& nickname);
 bool TakeAccountReturningFromGame(const WideString& nickname);
+bool IsAccountSentToGame(const WideString& nickname);
 
 struct RoomInstance
 {
@@ -60,6 +61,7 @@ struct RoomInstance
 		u8 team;
 		u8 userID;
 		u8 isBot;
+		u8 staffType = 0;
 	};
 
 	struct User
@@ -81,6 +83,8 @@ struct RoomInstance
 		const UserID userID;
 		const u8 isBot;
 		const Team team;
+
+		u8 staffType = 0;
 
 		// picking phase related stuff
 		eastl::array<Master,2> masters;

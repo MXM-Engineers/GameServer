@@ -1,0 +1,2505 @@
+#include <common/base.h>
+#include <storage/game_store.h>
+#include <storage/game_db.h>
+#include <mxm/item_content.h>
+#include <servers/hub/shop.h>
+#include <servers/hub/mail.h>
+#include <EASTL/vector.h>
+#include <stdio.h>
+#include <string.h>
+
+#define CHECK(cond) do { if(!(cond)) { LOG("FAILED: %s (line %d)", #cond, __LINE__); failures++; } } while(0)
+
+static i32 failures = 0;
+
+static GameStoreOptions TestOptions()
+{
+	GameStoreOptions options;
+	options.assertOnFailure = false;
+	return options;
+}
+
+static bool WaitLoaded(GameStore& store, ProfileLoaded* out)
+{
+	GameStore::LoadedList list;
+	for(i32 i = 0; i < 5000; i++) {
+		store.TransferLoaded(&list);
+		if(!list.empty()) {
+			ASSERT(list.size() == 1);
+			*out = list[0];
+			return true;
+		}
+		EA::Thread::ThreadSleep(1);
+	}
+	return false;
+}
+
+static bool CreatePlayer(GameStoreBackend& backend, AccountUID accountUID)
+{
+	PlayerProfile ignored;
+	return backend.LoadProfile(accountUID, 1000, ProfileSeed(), &ignored);
+}
+
+static void RemoveDatabase(const char* path)
+{
+	remove(path);
+	remove(FMT("%s-wal", path));
+	remove(FMT("%s-shm", path));
+}
+
+static void TestJobsRunInOrder()
+{
+	SqliteGameStore backend;
+	GameStore store;
+	CHECK(store.Start(&backend, ":memory:", TestOptions()));
+
+	eastl::vector<i32> order;
+	for(i32 i = 0; i < 200; i++) {
+		store.QueueWrite("Order", [&order, i](GameStoreBackend&) {
+			order.push_back(i);
+			return true;
+		});
+	}
+	store.Shutdown();
+
+	CHECK(order.size() == 200);
+	for(i32 i = 0; i < (i32)order.size(); i++) {
+		CHECK(order[i] == i);
+	}
+	CHECK(store.FailedJobCount() == 0);
+}
+
+static void TestLoadSeesEarlierWrites()
+{
+	SqliteGameStore backend;
+	GameStore store;
+	CHECK(store.Start(&backend, ":memory:", TestOptions()));
+
+	store.QueueWrite("Slow", [](GameStoreBackend& b) {
+		EA::Thread::ThreadSleep(50);
+		return CreatePlayer(b, AccountUID(5));
+	});
+	store.QueueLoadProfile(42, AccountUID(5));
+
+	ProfileLoaded loaded;
+	CHECK(WaitLoaded(store, &loaded));
+	CHECK(loaded.tag == 42);
+	CHECK(loaded.profile.accountUID == AccountUID(5));
+	CHECK(!loaded.profile.firstEntry);
+	CHECK(loaded.profile.createdAt == 1000);
+	CHECK(loaded.profile.lastLoginAt > 1000);
+
+	store.QueueLoadProfile(43, AccountUID(6));
+	CHECK(WaitLoaded(store, &loaded));
+	CHECK(loaded.tag == 43);
+	CHECK(loaded.profile.firstEntry);
+
+	store.Shutdown();
+}
+
+static void TestFailedJobRollsBack()
+{
+	SqliteGameStore backend;
+	GameStore store;
+	CHECK(store.Start(&backend, ":memory:", TestOptions()));
+
+	store.QueueWrite("Fails", [](GameStoreBackend& b) {
+		const bool created = CreatePlayer(b, AccountUID(9));
+		ASSERT(created);
+		return false;
+	});
+	store.QueueLoadProfile(1, AccountUID(9));
+
+	ProfileLoaded loaded;
+	CHECK(WaitLoaded(store, &loaded));
+	CHECK(loaded.profile.firstEntry);
+	CHECK(loaded.profile.createdAt != 1000);
+	CHECK(store.FailedJobCount() == 1);
+
+	store.QueueWrite("AfterFailure", [](GameStoreBackend& b) {
+		return CreatePlayer(b, AccountUID(10));
+	});
+	store.Shutdown();
+	CHECK(store.FailedJobCount() == 1);
+}
+
+static void TestShutdownDrains()
+{
+	const char* path = "test_game_store.db";
+	RemoveDatabase(path);
+
+	{
+		SqliteGameStore backend;
+		GameStore store;
+		CHECK(store.Start(&backend, path, TestOptions()));
+
+		i32 ran = 0;
+		store.QueueWrite("Slow", [&ran](GameStoreBackend&) {
+			EA::Thread::ThreadSleep(50);
+			ran++;
+			return true;
+		});
+		for(i32 i = 1; i <= 50; i++) {
+			store.QueueWrite("Create", [&ran, i](GameStoreBackend& b) {
+				ran++;
+				return CreatePlayer(b, AccountUID(i));
+			});
+		}
+		store.QueueLoadProfile(7, AccountUID(50));
+		store.Shutdown();
+
+		CHECK(ran == 51);
+
+		GameStore::LoadedList list;
+		store.TransferLoaded(&list);
+		CHECK(list.size() == 1);
+		CHECK(list.size() == 1 && list[0].tag == 7 && !list[0].profile.firstEntry);
+	}
+
+	{
+		SqliteGameStore reopened;
+		CHECK(reopened.Open(path));
+		for(i32 i = 1; i <= 50; i++) {
+			PlayerProfile profile;
+			CHECK(reopened.Begin());
+			CHECK(reopened.LoadProfile(AccountUID(i), 3000, ProfileSeed(), &profile));
+			CHECK(reopened.Commit());
+			CHECK(!profile.firstEntry);
+			CHECK(profile.createdAt == 1000);
+		}
+		reopened.Close();
+	}
+
+	RemoveDatabase(path);
+}
+
+static void TestRestartAfterShutdown()
+{
+	SqliteGameStore backend;
+	GameStore store;
+	CHECK(store.Start(&backend, ":memory:", TestOptions()));
+	store.Shutdown();
+	CHECK(store.Start(&backend, ":memory:", TestOptions()));
+	store.QueueLoadProfile(3, AccountUID(3));
+	store.Shutdown();
+
+	GameStore::LoadedList list;
+	store.TransferLoaded(&list);
+	CHECK(list.size() == 1);
+}
+
+static ProfileSeed RetailSeed()
+{
+	ProfileSeed seed;
+	seed.leaderClass = ClassType::LAUNCHER;
+	seed.masters.push_back(ClassType::LAUNCHER);
+	seed.masters.push_back(ClassType::ASSASSIN);
+	seed.skins.push_back(ProfileSeed::Skin{ ClassType::LAUNCHER, SkinIndex::DEFAULT });
+	seed.skins.push_back(ProfileSeed::Skin{ ClassType::ASSASSIN, SkinIndex::DEFAULT });
+	seed.gold = 1000;
+	seed.ccoin = 30;
+	seed.items.push_back(ProfileSeed::Item{ (ItemDocIndex)132199998, 1, 723002202, 0 });
+	seed.items.push_back(ProfileSeed::Item{ (ItemDocIndex)132199998, 1, 723002202, 0 });
+	return seed;
+}
+
+static ProfileSeed DevSeed()
+{
+	ProfileSeed seed;
+	seed.dev = true;
+	seed.leaderClass = ClassType::LAUNCHER;
+	for(i32 c = 1; c <= 40; c++) {
+		seed.masters.push_back((ClassType)c);
+		for(i32 s = 0; s < 3; s++) {
+			seed.skins.push_back(ProfileSeed::Skin{ (ClassType)c, (SkinIndex)s });
+		}
+	}
+	return seed;
+}
+
+static bool LoadIn(SqliteGameStore& backend, AccountUID accountUID, const ProfileSeed& seed, PlayerProfile* out)
+{
+	if(!backend.Begin()) return false;
+	if(!backend.LoadProfile(accountUID, 2000, seed, out)) {
+		backend.Rollback();
+		return false;
+	}
+	return backend.Commit();
+}
+
+static bool SetLeaderIn(SqliteGameStore& backend, AccountUID accountUID, ClassType classType, SkinIndex skinIndex)
+{
+	if(!backend.Begin()) return false;
+	if(!backend.SetLeader(accountUID, classType, skinIndex)) {
+		backend.Rollback();
+		return false;
+	}
+	return backend.Commit();
+}
+
+static void TestRetailSeed()
+{
+	SqliteGameStore backend;
+	CHECK(backend.Open(":memory:"));
+
+	PlayerProfile profile;
+	CHECK(LoadIn(backend, AccountUID(1), RetailSeed(), &profile));
+	CHECK(profile.firstEntry);
+	CHECK(profile.leaderClass == ClassType::LAUNCHER);
+	CHECK(profile.leaderSkin == SkinIndex::DEFAULT);
+	CHECK(profile.masters.size() == 2);
+	CHECK(profile.skins.size() == 2);
+	CHECK(profile.FindMaster(ClassType::LAUNCHER) && profile.FindMaster(ClassType::ASSASSIN));
+	CHECK(!profile.FindMaster(ClassType::STRIKER));
+	CHECK(profile.OwnsSkin(ClassType::ASSASSIN, SkinIndex::DEFAULT));
+	CHECK(!profile.OwnsSkin(ClassType::ASSASSIN, (SkinIndex)1));
+
+	PlayerProfile again;
+	CHECK(LoadIn(backend, AccountUID(1), DevSeed(), &again));
+	CHECK(!again.firstEntry);
+	CHECK(again.masters.size() == 2);
+	CHECK(again.skins.size() == 2);
+
+	backend.Close();
+}
+
+static void TestDevSeed()
+{
+	SqliteGameStore backend;
+	CHECK(backend.Open(":memory:"));
+
+	PlayerProfile profile;
+	CHECK(LoadIn(backend, AccountUID(2), DevSeed(), &profile));
+	CHECK(profile.masters.size() == 40);
+	CHECK(profile.skins.size() == 120);
+	CHECK(profile.leaderClass == ClassType::LAUNCHER);
+	CHECK(profile.OwnsSkin((ClassType)17, (SkinIndex)2));
+
+	backend.Close();
+}
+
+static void TestExistingPlayerWithoutMastersIsSeeded()
+{
+	SqliteGameStore backend;
+	CHECK(backend.Open(":memory:"));
+
+	PlayerProfile profile;
+	CHECK(LoadIn(backend, AccountUID(3), ProfileSeed(), &profile));
+	CHECK(profile.firstEntry);
+	CHECK(profile.masters.empty());
+	CHECK(profile.leaderClass == ClassType::NONE);
+
+	CHECK(LoadIn(backend, AccountUID(3), RetailSeed(), &profile));
+	CHECK(!profile.firstEntry);
+	CHECK(profile.masters.size() == 2);
+	CHECK(profile.leaderClass == ClassType::LAUNCHER);
+
+	backend.Close();
+}
+
+static void TestSetLeaderAndRefuseUnowned()
+{
+	SqliteGameStore backend;
+	CHECK(backend.Open(":memory:"));
+
+	ProfileSeed seed = RetailSeed();
+	seed.skins.push_back(ProfileSeed::Skin{ ClassType::ASSASSIN, (SkinIndex)4 });
+
+	PlayerProfile profile;
+	CHECK(LoadIn(backend, AccountUID(4), seed, &profile));
+
+	CHECK(SetLeaderIn(backend, AccountUID(4), ClassType::ASSASSIN, (SkinIndex)4));
+	CHECK(!SetLeaderIn(backend, AccountUID(4), ClassType::STRIKER, SkinIndex::DEFAULT));
+	CHECK(!SetLeaderIn(backend, AccountUID(4), ClassType::LAUNCHER, (SkinIndex)4));
+	CHECK(!SetLeaderIn(backend, AccountUID(5), ClassType::ASSASSIN, SkinIndex::DEFAULT));
+
+	CHECK(LoadIn(backend, AccountUID(4), seed, &profile));
+	CHECK(profile.leaderClass == ClassType::ASSASSIN);
+	CHECK(profile.leaderSkin == (SkinIndex)4);
+	const ProfileMaster* assassin = profile.FindMaster(ClassType::ASSASSIN);
+	CHECK(assassin && assassin->skinIndex == (SkinIndex)4);
+	const ProfileMaster* launcher = profile.FindMaster(ClassType::LAUNCHER);
+	CHECK(launcher && launcher->skinIndex == SkinIndex::DEFAULT);
+
+	backend.Close();
+}
+
+static void TestLeaderSurvivesRestart()
+{
+	const char* path = "test_game_store_leader.db";
+	RemoveDatabase(path);
+
+	GameStoreOptions options = TestOptions();
+	options.seed = RetailSeed();
+
+	{
+		SqliteGameStore backend;
+		GameStore store;
+		CHECK(store.Start(&backend, path, options));
+		store.QueueLoadProfile(1, AccountUID(8));
+		ProfileLoaded loaded;
+		CHECK(WaitLoaded(store, &loaded));
+		CHECK(loaded.profile.leaderClass == ClassType::LAUNCHER);
+		CHECK(loaded.profile.masters.size() == 2);
+
+		store.QueueWrite("SetLeader", [](GameStoreBackend& b) {
+			return b.SetLeader(AccountUID(8), ClassType::ASSASSIN, SkinIndex::DEFAULT);
+		});
+		store.QueueWrite("SetLeaderUnowned", [](GameStoreBackend& b) {
+			return b.SetLeader(AccountUID(8), ClassType::STRIKER, SkinIndex::DEFAULT);
+		});
+		store.Shutdown();
+		CHECK(store.FailedJobCount() == 1);
+	}
+
+	{
+		SqliteGameStore backend;
+		GameStore store;
+		CHECK(store.Start(&backend, path, options));
+		store.QueueLoadProfile(2, AccountUID(8));
+		ProfileLoaded loaded;
+		CHECK(WaitLoaded(store, &loaded));
+		CHECK(!loaded.profile.firstEntry);
+		CHECK(loaded.profile.leaderClass == ClassType::ASSASSIN);
+		CHECK(loaded.profile.leaderSkin == SkinIndex::DEFAULT);
+		CHECK(loaded.profile.masters.size() == 2);
+		store.Shutdown();
+	}
+
+	RemoveDatabase(path);
+}
+
+static void TestSeedInMemory()
+{
+	PlayerProfile profile;
+	ItemUIDAllocator uids;
+	uids.Reset(0);
+	SeedProfileInMemory(RetailSeed(), uids, &profile);
+	CHECK(profile.gold == 1000);
+	CHECK(profile.ccoin == 30);
+	CHECK(profile.items.size() == 2);
+	CHECK(profile.items.size() == 2 && profile.items[0].uid == (ItemUID)0x40000001 && profile.items[1].slot == 101);
+	CHECK(profile.leaderClass == ClassType::LAUNCHER);
+	CHECK(profile.masters.size() == 2);
+	CHECK(profile.OwnsSkin(ClassType::LAUNCHER, SkinIndex::DEFAULT));
+}
+
+static eastl::vector<u8> MakeBlob(u8 seed, i32 size)
+{
+	eastl::vector<u8> blob;
+	for(i32 i = 0; i < size; i++) blob.push_back((u8)(seed + i * 7));
+	return blob;
+}
+
+static bool SameBlob(const ProfileSettings& slot, const eastl::vector<u8>& blob)
+{
+	return slot.present && slot.data.size() == blob.size() && memcmp(slot.data.data(), blob.data(), blob.size()) == 0;
+}
+
+static void TestSettingsDefaultWhenAbsent()
+{
+	SqliteGameStore backend;
+	CHECK(backend.Open(":memory:"));
+
+	PlayerProfile profile;
+	CHECK(LoadIn(backend, AccountUID(20), RetailSeed(), &profile));
+	for(i32 i = 0; i < PROFILE_SETTINGS_SLOTS; i++) {
+		CHECK(!profile.settings[i].present);
+		CHECK(profile.settings[i].data.empty());
+	}
+	CHECK(profile.tutorialState == TUTORIAL_STATE_TOWN);
+	CHECK(profile.statusMessage.empty());
+	CHECK(profile.statusMessageAt == 0);
+	CHECK(profile.lastLogoutAt == 0);
+
+	PlayerProfile inMemory;
+	CHECK(inMemory.tutorialState == -1);
+	CHECK(!inMemory.settings[0].present);
+
+	backend.Close();
+}
+
+static void TestSettingsSurviveRestart()
+{
+	const char* path = "test_game_store_settings.db";
+	RemoveDatabase(path);
+
+	GameStoreOptions options = TestOptions();
+	options.seed = RetailSeed();
+
+	eastl::vector<u8> blobs[PROFILE_SETTINGS_SLOTS] = {
+		MakeBlob(0x78, 300),
+		MakeBlob(0x10, 1),
+		MakeBlob(0x55, 2048),
+		MakeBlob(0x99, PROFILE_SETTINGS_MAX_SIZE),
+	};
+	const eastl::vector<u8> replaced = MakeBlob(0x20, 900);
+
+	{
+		SqliteGameStore backend;
+		GameStore store;
+		CHECK(store.Start(&backend, path, options));
+		store.QueueLoadProfile(1, AccountUID(21));
+		ProfileLoaded loaded;
+		CHECK(WaitLoaded(store, &loaded));
+		store.QueueLoadProfile(2, AccountUID(22));
+		CHECK(WaitLoaded(store, &loaded));
+
+		for(i32 i = 0; i < PROFILE_SETTINGS_SLOTS; i++) {
+			const eastl::vector<u8> blob = blobs[i];
+			store.QueueWrite("SaveSettings", [i, blob](GameStoreBackend& b) {
+				return b.SaveSettings(AccountUID(21), i, blob.data(), (i32)blob.size(), 3000 + i);
+			});
+		}
+		store.QueueWrite("SaveSettings", [replaced](GameStoreBackend& b) {
+			return b.SaveSettings(AccountUID(21), 0, replaced.data(), (i32)replaced.size(), 4000);
+		});
+		store.QueueWrite("SaveSettings", [](GameStoreBackend& b) {
+			const eastl::vector<u8> blob = MakeBlob(1, 10);
+			return b.SaveSettings(AccountUID(22), 2, blob.data(), (i32)blob.size(), 4000);
+		});
+		store.Shutdown();
+		CHECK(store.FailedJobCount() == 0);
+	}
+
+	{
+		SqliteGameStore backend;
+		GameStore store;
+		CHECK(store.Start(&backend, path, options));
+		store.QueueLoadProfile(3, AccountUID(21));
+		ProfileLoaded loaded;
+		CHECK(WaitLoaded(store, &loaded));
+		CHECK(SameBlob(loaded.profile.settings[0], replaced));
+		CHECK(SameBlob(loaded.profile.settings[1], blobs[1]));
+		CHECK(SameBlob(loaded.profile.settings[2], blobs[2]));
+		CHECK(SameBlob(loaded.profile.settings[3], blobs[3]));
+
+		store.QueueLoadProfile(4, AccountUID(22));
+		CHECK(WaitLoaded(store, &loaded));
+		CHECK(!loaded.profile.settings[0].present);
+		CHECK(!loaded.profile.settings[1].present);
+		CHECK(SameBlob(loaded.profile.settings[2], MakeBlob(1, 10)));
+		CHECK(!loaded.profile.settings[3].present);
+		store.Shutdown();
+	}
+
+	RemoveDatabase(path);
+}
+
+static void TestSettingsRefused()
+{
+	CHECK(PlayerProfile::CheckSettingsSave(0, 1) == SettingsSaveCheck::OK);
+	CHECK(PlayerProfile::CheckSettingsSave(3, PROFILE_SETTINGS_MAX_SIZE) == SettingsSaveCheck::OK);
+	CHECK(PlayerProfile::CheckSettingsSave(0, PROFILE_SETTINGS_MAX_SIZE + 1) == SettingsSaveCheck::TOO_LARGE);
+	CHECK(PlayerProfile::CheckSettingsSave(2, 0xFFFF) == SettingsSaveCheck::TOO_LARGE);
+	CHECK(PlayerProfile::CheckSettingsSave(1, 0) == SettingsSaveCheck::EMPTY);
+	CHECK(PlayerProfile::CheckSettingsSave(4, 10) == SettingsSaveCheck::BAD_SLOT);
+	CHECK(PlayerProfile::CheckSettingsSave(255, 10) == SettingsSaveCheck::BAD_SLOT);
+	CHECK(PlayerProfile::CheckSettingsSave(-1, 10) == SettingsSaveCheck::BAD_SLOT);
+
+	SqliteGameStore backend;
+	GameStore store;
+	GameStoreOptions options = TestOptions();
+	options.seed = RetailSeed();
+	CHECK(store.Start(&backend, ":memory:", options));
+	store.QueueLoadProfile(1, AccountUID(23));
+	ProfileLoaded loaded;
+	CHECK(WaitLoaded(store, &loaded));
+
+	store.QueueWrite("SaveSettingsOversize", [](GameStoreBackend& b) {
+		const eastl::vector<u8> blob = MakeBlob(0, PROFILE_SETTINGS_MAX_SIZE + 1);
+		return b.SaveSettings(AccountUID(23), 0, blob.data(), (i32)blob.size(), 5000);
+	});
+	store.QueueWrite("SaveSettingsBadSlot", [](GameStoreBackend& b) {
+		const eastl::vector<u8> blob = MakeBlob(0, 10);
+		return b.SaveSettings(AccountUID(23), 4, blob.data(), (i32)blob.size(), 5000);
+	});
+	store.QueueLoadProfile(2, AccountUID(23));
+	CHECK(WaitLoaded(store, &loaded));
+	for(i32 i = 0; i < PROFILE_SETTINGS_SLOTS; i++) {
+		CHECK(!loaded.profile.settings[i].present);
+	}
+	store.Shutdown();
+	CHECK(store.FailedJobCount() == 2);
+}
+
+static void TestStatusMessageRule()
+{
+	PlayerProfile profile;
+	CHECK(profile.CheckStatusMessage(10, 1000) == ErrorType::SUCCESS);
+	CHECK(profile.CheckStatusMessage(STATUS_MESSAGE_MAX_LEN, 1000) == ErrorType::SUCCESS);
+	CHECK(profile.CheckStatusMessage(STATUS_MESSAGE_MAX_LEN + 1, 1000) == ErrorType::STATUS_MESSAGE_TOO_LONG);
+	CHECK((u32)ErrorType::STATUS_MESSAGE_TOO_LONG == 378);
+	CHECK((u32)ErrorType::STATUS_MESSAGE_TOO_OFTEN == 379);
+
+	profile.SetStatusMessage(L"hello", 5, 1000);
+	CHECK(profile.statusMessage == L"hello");
+	CHECK(profile.statusMessageAt == 1000);
+	CHECK(profile.CheckStatusMessage(3, 1000) == ErrorType::STATUS_MESSAGE_TOO_OFTEN);
+	CHECK(profile.CheckStatusMessage(3, 1059) == ErrorType::STATUS_MESSAGE_TOO_OFTEN);
+	CHECK(profile.CheckStatusMessage(0, 1059) == ErrorType::STATUS_MESSAGE_TOO_OFTEN);
+	CHECK(profile.CheckStatusMessage(3, 1060) == ErrorType::SUCCESS);
+	CHECK(profile.CheckStatusMessage(STATUS_MESSAGE_MAX_LEN + 1, 1060) == ErrorType::STATUS_MESSAGE_TOO_LONG);
+
+	SqliteGameStore backend;
+	CHECK(backend.Open(":memory:"));
+	PlayerProfile stored;
+	CHECK(LoadIn(backend, AccountUID(24), RetailSeed(), &stored));
+
+	const wchar text[] = L"été 你好";
+	const i32 textLen = (i32)(sizeof(text) / sizeof(wchar)) - 1;
+	CHECK(backend.Begin());
+	CHECK(backend.SetStatusMessage(AccountUID(24), text, textLen, 7000));
+	CHECK(!backend.SetStatusMessage(AccountUID(25), text, textLen, 7000));
+	CHECK(!backend.SetStatusMessage(AccountUID(24), text, STATUS_MESSAGE_MAX_LEN + 1, 7000));
+	CHECK(backend.Commit());
+
+	CHECK(LoadIn(backend, AccountUID(24), RetailSeed(), &stored));
+	CHECK((i32)stored.statusMessage.size() == textLen);
+	CHECK(memcmp(stored.statusMessage.data(), text, textLen * sizeof(wchar)) == 0);
+	CHECK(stored.statusMessageAt == 7000);
+	CHECK(stored.CheckStatusMessage(1, 7030) == ErrorType::STATUS_MESSAGE_TOO_OFTEN);
+	CHECK(stored.CheckStatusMessage(1, 7060) == ErrorType::SUCCESS);
+
+	CHECK(backend.Begin());
+	CHECK(backend.SetStatusMessage(AccountUID(24), L"", 0, 7100));
+	CHECK(backend.Commit());
+	CHECK(LoadIn(backend, AccountUID(24), RetailSeed(), &stored));
+	CHECK(stored.statusMessage.empty());
+	CHECK(stored.statusMessageAt == 7100);
+
+	backend.Close();
+}
+
+static void TestLastLogout()
+{
+	SqliteGameStore backend;
+	CHECK(backend.Open(":memory:"));
+	PlayerProfile profile;
+	CHECK(LoadIn(backend, AccountUID(26), RetailSeed(), &profile));
+	CHECK(profile.lastLogoutAt == 0);
+
+	CHECK(backend.Begin());
+	CHECK(backend.SetLastLogout(AccountUID(26), 8000));
+	CHECK(!backend.SetLastLogout(AccountUID(27), 8000));
+	CHECK(backend.Commit());
+
+	CHECK(LoadIn(backend, AccountUID(26), RetailSeed(), &profile));
+	CHECK(profile.lastLogoutAt == 8000);
+	CHECK(profile.lastLoginAt == 2000);
+
+	backend.Close();
+}
+
+static void TestTutorialState()
+{
+	SqliteGameStore backend;
+	CHECK(backend.Open(":memory:"));
+	PlayerProfile profile;
+	CHECK(LoadIn(backend, AccountUID(28), RetailSeed(), &profile));
+	CHECK(profile.tutorialState == TUTORIAL_STATE_TOWN);
+
+	ProfileSeed pending = RetailSeed();
+	pending.tutorialState = TUTORIAL_STATE_PVE_PENDING;
+	CHECK(LoadIn(backend, AccountUID(29), pending, &profile));
+	CHECK(profile.tutorialState == TUTORIAL_STATE_PVE_PENDING);
+	CHECK(LoadIn(backend, AccountUID(28), pending, &profile));
+	CHECK(profile.tutorialState == TUTORIAL_STATE_TOWN);
+
+	CHECK(backend.Begin());
+	CHECK(backend.SetTutorialState(AccountUID(29), TUTORIAL_STATE_TOWN));
+	CHECK(!backend.SetTutorialState(AccountUID(30), TUTORIAL_STATE_TOWN));
+	CHECK(backend.Commit());
+	CHECK(LoadIn(backend, AccountUID(29), pending, &profile));
+	CHECK(profile.tutorialState == TUTORIAL_STATE_TOWN);
+
+	backend.Close();
+}
+
+static void TestStaffType()
+{
+	SqliteGameStore backend;
+	CHECK(backend.Open(":memory:"));
+	PlayerProfile profile;
+	CHECK(LoadIn(backend, AccountUID(31), RetailSeed(), &profile));
+	CHECK(profile.staffType == STAFF_TYPE_NONE);
+
+	{
+		Statement update(backend.db, "UPDATE players SET staff_type=2 WHERE account_uid=31");
+		CHECK(update.Step() == StepResult::DONE);
+	}
+	CHECK(LoadIn(backend, AccountUID(31), RetailSeed(), &profile));
+	CHECK(profile.staffType == STAFF_TYPE_NC);
+
+	{
+		Statement update(backend.db, "UPDATE players SET staff_type=3 WHERE account_uid=31");
+		CHECK(update.Step() != StepResult::DONE);
+	}
+
+	backend.Close();
+}
+
+static i64 CountLedger(SqliteGameStore& backend, AccountUID accountUID)
+{
+	Statement select(backend.db, "SELECT COUNT(*) FROM asset_ledger WHERE account_uid=?1");
+	select.BindInt(1, (u32)accountUID);
+	if(select.Step() != StepResult::ROW) return -1;
+	return select.ColumnInt(0);
+}
+
+struct LedgerRow
+{
+	i64 asset, delta, balance, reason, docIndex, quantity, itemUID;
+};
+
+static bool LastLedger(SqliteGameStore& backend, AccountUID accountUID, LedgerRow* out)
+{
+	Statement select(backend.db, "SELECT asset, delta, balance, reason, doc_index, quantity, item_uid FROM asset_ledger WHERE account_uid=?1 ORDER BY rowid DESC LIMIT 1");
+	select.BindInt(1, (u32)accountUID);
+	if(select.Step() != StepResult::ROW) return false;
+	out->asset = select.ColumnInt(0);
+	out->delta = select.ColumnInt(1);
+	out->balance = select.ColumnInt(2);
+	out->reason = select.ColumnInt(3);
+	out->docIndex = select.ColumnInt(4);
+	out->quantity = select.ColumnInt(5);
+	out->itemUID = select.ColumnInt(6);
+	return true;
+}
+
+template<typename F>
+static bool InJob(SqliteGameStore& backend, F f)
+{
+	if(!backend.Begin()) return false;
+	if(!f()) {
+		backend.Rollback();
+		return false;
+	}
+	return backend.Commit();
+}
+
+static LedgerNote Note(AssetChangeReason reason, u32 docIndex = 0, i32 quantity = 0)
+{
+	LedgerNote note;
+	note.reason = reason;
+	note.docIndex = (ItemDocIndex)docIndex;
+	note.quantity = quantity;
+	note.at = 3000;
+	return note;
+}
+
+static ProfileItem MakeItem(ItemUID uid, InvenType invenType, i32 slot, u32 docIndex, i32 count)
+{
+	ProfileItem item;
+	item.uid = uid;
+	item.invenType = invenType;
+	item.slot = slot;
+	item.docIndex = (ItemDocIndex)docIndex;
+	item.count = count;
+	return item;
+}
+
+static void TestWalletSeed()
+{
+	SqliteGameStore backend;
+	CHECK(backend.Open(":memory:"));
+
+	PlayerProfile profile;
+	CHECK(LoadIn(backend, AccountUID(40), RetailSeed(), &profile));
+	CHECK(profile.gold == 1000);
+	CHECK(profile.ccoin == 30);
+	CHECK(profile.lines[0] == 4 && profile.lines[1] == 4 && profile.lines[2] == 4 && profile.lines[CONTAINER_WAREHOUSE] == 1);
+	CHECK(profile.items.size() == 2);
+	foreach_const(it, profile.items) {
+		CHECK(ItemUIDAllocator::IsItemUID(it->uid));
+		CHECK(it->invenType == InvenType::INVENTORY);
+		CHECK(it->docIndex == (ItemDocIndex)132199998);
+		CHECK(it->count == 1);
+		CHECK(it->propertyGroup == 723002202);
+		CHECK(ItemContainer(it->invenType, it->slot) == 0);
+	}
+	CHECK(profile.items.size() == 2 && profile.items[0].slot == 100 && profile.items[1].slot == 101);
+	CHECK(CountLedger(backend, AccountUID(40)) == 4);
+	LedgerRow row;
+	CHECK(LastLedger(backend, AccountUID(40), &row));
+	CHECK(row.asset == (i64)LedgerAsset::ITEM && row.reason == (i64)AssetChangeReason::INITIALIZE && row.delta == 1);
+
+	PlayerProfile again;
+	CHECK(LoadIn(backend, AccountUID(40), RetailSeed(), &again));
+	CHECK(again.gold == 1000 && again.items.size() == 2);
+	CHECK(again.items.size() == 2 && again.items[0].uid == profile.items[0].uid && again.items[1].uid == profile.items[1].uid);
+	CHECK(CountLedger(backend, AccountUID(40)) == 4);
+
+	PlayerProfile empty;
+	CHECK(LoadIn(backend, AccountUID(41), ProfileSeed(), &empty));
+	CHECK(empty.gold == 0 && empty.ccoin == 0 && empty.items.empty());
+
+	backend.Close();
+}
+
+static void TestGrantAndSpend()
+{
+	SqliteGameStore backend;
+	CHECK(backend.Open(":memory:"));
+	const AccountUID uid = AccountUID(42);
+
+	PlayerProfile profile;
+	CHECK(LoadIn(backend, uid, RetailSeed(), &profile));
+	const i64 ledgerStart = CountLedger(backend, uid);
+
+	CHECK(InJob(backend, [&]() { return backend.GrantCurrency(uid, Currency::GOLD, 500, Note(AssetChangeReason::SHOP_SELL_ITEM, 132199191, 1)); }));
+	LedgerRow row;
+	CHECK(LastLedger(backend, uid, &row));
+	CHECK(row.asset == (i64)LedgerAsset::GOLD && row.delta == 500 && row.balance == 1500 && row.reason == (i64)AssetChangeReason::SHOP_SELL_ITEM && row.docIndex == 132199191 && row.quantity == 1);
+
+	CHECK(InJob(backend, [&]() { return backend.GrantCurrency(uid, Currency::CCOIN, 70, Note(AssetChangeReason::BUILDER_COMMAND)); }));
+	CHECK(!InJob(backend, [&]() { return backend.SpendCurrency(uid, Currency::GOLD, 1501, Note(AssetChangeReason::SHOP_BUY_ITEM)); }));
+	CHECK(!InJob(backend, [&]() { return backend.SpendCurrency(uid, Currency::CCOIN, 101, Note(AssetChangeReason::SHOP_BUY_ITEM)); }));
+	CHECK(!InJob(backend, [&]() { return backend.SpendCurrency(uid, Currency::GOLD, -5, Note(AssetChangeReason::SHOP_BUY_ITEM)); }));
+	CHECK(!InJob(backend, [&]() { return backend.GrantCurrency(uid, Currency::GOLD, -5, Note(AssetChangeReason::SHOP_BUY_ITEM)); }));
+	CHECK(!InJob(backend, [&]() { return backend.GrantCurrency(uid, Currency::GOLD, CURRENCY_MAX, Note(AssetChangeReason::BUILDER_COMMAND)); }));
+	CHECK(!InJob(backend, [&]() { return backend.GrantCurrency(AccountUID(999), Currency::GOLD, 1, Note(AssetChangeReason::BUILDER_COMMAND)); }));
+	CHECK(CountLedger(backend, uid) == ledgerStart + 2);
+
+	CHECK(InJob(backend, [&]() { return backend.SpendCurrency(uid, Currency::GOLD, 1500, Note(AssetChangeReason::SHOP_BUY_ITEM, 132199391, 1)); }));
+	CHECK(LastLedger(backend, uid, &row));
+	CHECK(row.delta == -1500 && row.balance == 0 && row.reason == (i64)AssetChangeReason::SHOP_BUY_ITEM);
+
+	PlayerProfile reloaded;
+	CHECK(LoadIn(backend, uid, RetailSeed(), &reloaded));
+	CHECK(reloaded.gold == 0);
+	CHECK(reloaded.ccoin == 100);
+
+	CHECK(reloaded.CanSpend(Currency::CCOIN, 100));
+	CHECK(!reloaded.CanSpend(Currency::CCOIN, 101));
+	CHECK(!reloaded.CanSpend(Currency::GOLD, 1));
+	CHECK(!reloaded.CanSpend(Currency::GOLD, -1));
+	CHECK(reloaded.CanGrant(Currency::GOLD, 10));
+	CHECK(!reloaded.CanGrant(Currency::GOLD, -1));
+	reloaded.Grant(Currency::GOLD, 10);
+	reloaded.Spend(Currency::GOLD, 4);
+	CHECK(reloaded.gold == 6);
+
+	backend.Close();
+}
+
+static void TestLedgerInSameTransaction()
+{
+	SqliteGameStore backend;
+	GameStore store;
+	GameStoreOptions options = TestOptions();
+	options.seed = RetailSeed();
+	CHECK(store.Start(&backend, ":memory:", options));
+	const AccountUID uid = AccountUID(43);
+
+	store.QueueLoadProfile(1, uid);
+	ProfileLoaded loaded;
+	CHECK(WaitLoaded(store, &loaded));
+	CHECK(loaded.profile.gold == 1000);
+	const i32 takenSlot = loaded.profile.items.empty() ? 100 : loaded.profile.items[0].slot;
+
+	i64 ledgerBefore = -1;
+	store.QueueWrite("Count", [&](GameStoreBackend&) { ledgerBefore = CountLedger(backend, uid); return true; });
+
+	const ProfileItem clash = MakeItem(store.AllocateItemUID(), InvenType::INVENTORY, takenSlot, 132199391, 1);
+	store.QueueWrite("BuyClash", [uid, clash](GameStoreBackend& b) {
+		const LedgerNote note = Note(AssetChangeReason::SHOP_BUY_ITEM, 132199391, 1);
+		return b.SpendCurrency(uid, Currency::GOLD, 250, note) && b.AddItem(uid, clash, note);
+	});
+
+	i64 ledgerAfterFail = -1;
+	store.QueueWrite("Count", [&](GameStoreBackend&) { ledgerAfterFail = CountLedger(backend, uid); return true; });
+
+	const ProfileItem bought = MakeItem(store.AllocateItemUID(), InvenType::INVENTORY, 102, 132199391, 1);
+	store.QueueWrite("Buy", [uid, bought](GameStoreBackend& b) {
+		const LedgerNote note = Note(AssetChangeReason::SHOP_BUY_ITEM, 132199391, 1);
+		return b.SpendCurrency(uid, Currency::GOLD, 250, note) && b.AddItem(uid, bought, note);
+	});
+
+	i64 ledgerAfterBuy = -1;
+	store.QueueWrite("Count", [&](GameStoreBackend&) { ledgerAfterBuy = CountLedger(backend, uid); return true; });
+
+	store.QueueLoadProfile(2, uid);
+	CHECK(WaitLoaded(store, &loaded));
+	CHECK(store.FailedJobCount() == 1);
+	CHECK(ledgerBefore >= 0 && ledgerAfterFail == ledgerBefore);
+	CHECK(ledgerAfterBuy == ledgerBefore + 2);
+	CHECK(loaded.profile.gold == 750);
+	CHECK(loaded.profile.items.size() == 3);
+	CHECK(loaded.profile.FindItem(bought.uid) && loaded.profile.FindItem(bought.uid)->slot == 102);
+	CHECK(!loaded.profile.FindItem(clash.uid));
+
+	store.Shutdown();
+}
+
+static void TestItemAddRemoveMove()
+{
+	SqliteGameStore backend;
+	CHECK(backend.Open(":memory:"));
+	const AccountUID uid = AccountUID(44);
+
+	PlayerProfile profile;
+	CHECK(LoadIn(backend, uid, RetailSeed(), &profile));
+
+	ProfileItem stack = MakeItem(backend.itemUIDs.Next(), InvenType::INVENTORY, 200, 137120001, 5);
+	stack.lifeAbsolute = 1;
+	stack.lifeEndUTC = 123456789;
+	ItemProperty prop;
+	prop.type = 1;
+	prop.typeDetail = 7;
+	prop.valueType = 2;
+	prop.value = 2.4f;
+	prop.fixed = 1;
+	stack.properties.push_back(prop);
+
+	CHECK(profile.CheckAddItem(stack) == ItemCheck::OK);
+	profile.AddItem(stack);
+	CHECK(profile.CheckAddItem(stack) == ItemCheck::UID_TAKEN);
+	CHECK(InJob(backend, [&]() { return backend.AddItem(uid, stack, Note(AssetChangeReason::MAIL_ATTACHMENT, 137120001, 5)); }));
+	CHECK(!InJob(backend, [&]() { return backend.AddItem(uid, stack, Note(AssetChangeReason::MAIL_ATTACHMENT)); }));
+
+	const ProfileItem sameSlot = MakeItem(backend.itemUIDs.Next(), InvenType::INVENTORY, 200, 137120001, 1);
+	CHECK(profile.CheckAddItem(sameSlot) == ItemCheck::SLOT_TAKEN);
+	CHECK(!InJob(backend, [&]() { return backend.AddItem(uid, sameSlot, Note(AssetChangeReason::MAIL_ATTACHMENT)); }));
+
+	const ProfileItem lockedSlot = MakeItem(backend.itemUIDs.Next(), InvenType::INVENTORY, 124, 137120001, 1);
+	CHECK(profile.CheckAddItem(lockedSlot) == ItemCheck::BAD_SLOT);
+	CHECK(!InJob(backend, [&]() { return backend.AddItem(uid, lockedSlot, Note(AssetChangeReason::MAIL_ATTACHMENT)); }));
+
+	const ProfileItem badSlot = MakeItem(backend.itemUIDs.Next(), InvenType::INVENTORY, 50, 137120001, 1);
+	CHECK(profile.CheckAddItem(badSlot) == ItemCheck::BAD_SLOT);
+	const ProfileItem zero = MakeItem(backend.itemUIDs.Next(), InvenType::INVENTORY, 201, 137120001, 0);
+	CHECK(profile.CheckAddItem(zero) == ItemCheck::BAD_COUNT);
+	CHECK(!InJob(backend, [&]() { return backend.AddItem(uid, zero, Note(AssetChangeReason::MAIL_ATTACHMENT)); }));
+	const ProfileItem untagged = MakeItem((ItemUID)77, InvenType::INVENTORY, 201, 137120001, 1);
+	CHECK(profile.CheckAddItem(untagged) == ItemCheck::BAD_UID);
+	CHECK(!InJob(backend, [&]() { return backend.AddItem(uid, untagged, Note(AssetChangeReason::MAIL_ATTACHMENT)); }));
+
+	CHECK(profile.CheckRemoveItem(stack.uid, 6) == ItemCheck::BAD_COUNT);
+	CHECK(profile.CheckRemoveItem(stack.uid, 0) == ItemCheck::BAD_COUNT);
+	CHECK(profile.CheckRemoveItem((ItemUID)0x40001234, 1) == ItemCheck::NOT_FOUND);
+	CHECK(!InJob(backend, [&]() { return backend.RemoveItem(uid, stack.uid, 6, Note(AssetChangeReason::UNKNOWN)); }));
+	CHECK(!InJob(backend, [&]() { return backend.RemoveItem(AccountUID(45), stack.uid, 1, Note(AssetChangeReason::UNKNOWN)); }));
+
+	CHECK(profile.CheckRemoveItem(stack.uid, 2) == ItemCheck::OK);
+	profile.RemoveItem(stack.uid, 2);
+	CHECK(InJob(backend, [&]() { return backend.RemoveItem(uid, stack.uid, 2, Note(AssetChangeReason::UNKNOWN, 137120001, 2)); }));
+	LedgerRow row;
+	CHECK(LastLedger(backend, uid, &row));
+	CHECK(row.asset == (i64)LedgerAsset::ITEM && row.delta == -2 && row.balance == 3 && row.itemUID == (u32)stack.uid && row.docIndex == 137120001);
+
+	const ItemUID gear = profile.items[0].uid;
+	CHECK(profile.CheckMoveItem(stack.uid, InvenType::INVENTORY, 100) == ItemCheck::SLOT_TAKEN);
+	CHECK(!InJob(backend, [&]() { return backend.MoveItem(uid, stack.uid, InvenType::INVENTORY, 100, Note(AssetChangeReason::UNKNOWN)); }));
+	CHECK(profile.CheckMoveItem(stack.uid, InvenType::WAREHOUSE, 6) == ItemCheck::BAD_SLOT);
+	CHECK(!InJob(backend, [&]() { return backend.MoveItem(uid, stack.uid, InvenType::WAREHOUSE, 6, Note(AssetChangeReason::UNKNOWN)); }));
+	CHECK(profile.CheckMoveItem(stack.uid, InvenType::WAREHOUSE, 5) == ItemCheck::OK);
+	profile.MoveItem(stack.uid, InvenType::WAREHOUSE, 5);
+	CHECK(InJob(backend, [&]() { return backend.MoveItem(uid, stack.uid, InvenType::WAREHOUSE, 5, Note(AssetChangeReason::UNKNOWN)); }));
+	CHECK(profile.CheckMoveItem(gear, InvenType::INVENTORY, 200) == ItemCheck::OK);
+	profile.MoveItem(gear, InvenType::INVENTORY, 200);
+	CHECK(InJob(backend, [&]() { return backend.MoveItem(uid, gear, InvenType::INVENTORY, 200, Note(AssetChangeReason::UNKNOWN)); }));
+
+	PlayerProfile reloaded;
+	CHECK(LoadIn(backend, uid, RetailSeed(), &reloaded));
+	CHECK(reloaded.items.size() == profile.items.size());
+	const ProfileItem* stored = reloaded.FindItem(stack.uid);
+	CHECK(stored && stored->invenType == InvenType::WAREHOUSE && stored->slot == 5 && stored->count == 3);
+	CHECK(stored && stored->lifeAbsolute == 1 && stored->lifeEndUTC == 123456789);
+	CHECK(stored && stored->properties.size() == 1 && stored->properties[0].typeDetail == 7 && stored->properties[0].value == 2.4f && stored->properties[0].fixed == 1);
+	CHECK(reloaded.FindItem(gear) && reloaded.FindItem(gear)->slot == 200);
+
+	profile.RemoveItem(stack.uid, 3);
+	CHECK(!profile.FindItem(stack.uid));
+	CHECK(InJob(backend, [&]() { return backend.RemoveItem(uid, stack.uid, 3, Note(AssetChangeReason::SHOP_SELL_ITEM, 137120001, 3)); }));
+	{
+		Statement select(backend.db, "SELECT COUNT(*) FROM item_properties WHERE item_uid=?1");
+		select.BindInt(1, (u32)stack.uid);
+		CHECK(select.Step() == StepResult::ROW && select.ColumnInt(0) == 0);
+	}
+	CHECK(LoadIn(backend, uid, RetailSeed(), &reloaded));
+	CHECK(!reloaded.FindItem(stack.uid));
+	CHECK(reloaded.items.size() == 2);
+
+	CHECK(!InJob(backend, [&]() { return backend.SetInventoryLines(uid, 0, 3); }));
+	CHECK(!InJob(backend, [&]() { return backend.SetInventoryLines(uid, 0, 17); }));
+	CHECK(!InJob(backend, [&]() { return backend.SetInventoryLines(uid, CONTAINER_WAREHOUSE, 10); }));
+	CHECK(!InJob(backend, [&]() { return backend.SetInventoryLines(uid, 4, 5); }));
+	CHECK(InJob(backend, [&]() { return backend.SetInventoryLines(uid, 0, 5); }));
+	CHECK(LoadIn(backend, uid, RetailSeed(), &reloaded));
+	CHECK(reloaded.lines[0] == 5);
+	CHECK(reloaded.SlotUsable(InvenType::INVENTORY, 129));
+	CHECK(!reloaded.SlotUsable(InvenType::INVENTORY, 130));
+	CHECK(reloaded.FreeSlotCount(0) == 29);
+
+	backend.Close();
+}
+
+static void TestItemSwapAndMerge()
+{
+	SqliteGameStore backend;
+	CHECK(backend.Open(":memory:"));
+	const AccountUID uid = AccountUID(46);
+
+	PlayerProfile profile;
+	CHECK(LoadIn(backend, uid, RetailSeed(), &profile));
+
+	const ProfileItem a = MakeItem(backend.itemUIDs.Next(), InvenType::INVENTORY, 300, 137120001, 40);
+	const ProfileItem b = MakeItem(backend.itemUIDs.Next(), InvenType::INVENTORY, 301, 137120001, 90);
+	const ProfileItem other = MakeItem(backend.itemUIDs.Next(), InvenType::INVENTORY, 302, 138000391, 7);
+	const ProfileItem foreign = MakeItem(backend.itemUIDs.Next(), InvenType::INVENTORY, 300, 137120001, 1);
+	profile.AddItem(a);
+	profile.AddItem(b);
+	profile.AddItem(other);
+	CHECK(InJob(backend, [&]() { return backend.AddItem(uid, a, Note(AssetChangeReason::BUILDER_COMMAND)) && backend.AddItem(uid, b, Note(AssetChangeReason::BUILDER_COMMAND)) && backend.AddItem(uid, other, Note(AssetChangeReason::BUILDER_COMMAND)); }));
+	PlayerProfile foreignProfile;
+	CHECK(LoadIn(backend, AccountUID(47), RetailSeed(), &foreignProfile));
+	CHECK(InJob(backend, [&]() { return backend.AddItem(AccountUID(47), foreign, Note(AssetChangeReason::BUILDER_COMMAND)); }));
+
+	profile.SwapItems(a.uid, other.uid);
+	CHECK(profile.FindItem(a.uid)->slot == 302 && profile.FindItem(other.uid)->slot == 300);
+	CHECK(InJob(backend, [&]() { return backend.SwapItems(uid, a.uid, other.uid, Note(AssetChangeReason::UNKNOWN)); }));
+	CHECK(!InJob(backend, [&]() { return backend.SwapItems(uid, a.uid, a.uid, Note(AssetChangeReason::UNKNOWN)); }));
+	CHECK(!InJob(backend, [&]() { return backend.SwapItems(uid, a.uid, foreign.uid, Note(AssetChangeReason::UNKNOWN)); }));
+
+	CHECK(!InJob(backend, [&]() { return backend.MergeItems(uid, other.uid, b.uid, 1, Note(AssetChangeReason::UNKNOWN)); }));
+	CHECK(!InJob(backend, [&]() { return backend.MergeItems(uid, a.uid, b.uid, 41, Note(AssetChangeReason::UNKNOWN)); }));
+	CHECK(InJob(backend, [&]() { return backend.MergeItems(uid, a.uid, b.uid, 9, Note(AssetChangeReason::UNKNOWN)); }));
+	profile.RemoveItem(a.uid, 9);
+	profile.GrowItem(b.uid, 9);
+	CHECK(InJob(backend, [&]() { return backend.MergeItems(uid, a.uid, b.uid, 31, Note(AssetChangeReason::UNKNOWN)); }));
+	profile.RemoveItem(a.uid, 31);
+	profile.GrowItem(b.uid, 31);
+	CHECK(!profile.FindItem(a.uid));
+
+	PlayerProfile reloaded;
+	CHECK(LoadIn(backend, uid, RetailSeed(), &reloaded));
+	CHECK(!reloaded.FindItem(a.uid));
+	CHECK(reloaded.FindItem(b.uid) && reloaded.FindItem(b.uid)->count == 130);
+	CHECK(reloaded.FindItem(other.uid) && reloaded.FindItem(other.uid)->slot == 300);
+	CHECK(reloaded.items.size() == profile.items.size());
+
+	backend.Close();
+}
+
+static void TestItemSplitInOneJob()
+{
+	SqliteGameStore backend;
+	GameStore store;
+	GameStoreOptions options = TestOptions();
+	options.seed = RetailSeed();
+	CHECK(store.Start(&backend, ":memory:", options));
+	const AccountUID uid = AccountUID(46);
+
+	store.QueueLoadProfile(1, uid);
+	ProfileLoaded loaded;
+	CHECK(WaitLoaded(store, &loaded));
+	PlayerProfile& profile = loaded.profile;
+
+	ProfileItem stack = MakeItem(store.AllocateItemUID(), InvenType::INVENTORY, 200, 137120001, 5);
+	stack.lifeAbsolute = 1;
+	stack.lifeEndUTC = 987654321;
+	ItemProperty prop;
+	prop.type = 3;
+	prop.typeDetail = 11;
+	prop.value = 1.5f;
+	stack.properties.push_back(prop);
+	profile.AddItem(stack);
+	store.QueueWrite("Add", [uid, stack](GameStoreBackend& b) {
+		return b.AddItem(uid, stack, Note(AssetChangeReason::MAIL_ATTACHMENT, 137120001, 5));
+	});
+
+	ProfileItem split = stack;
+	split.uid = store.AllocateItemUID();
+	split.invenType = InvenType::WAREHOUSE;
+	split.slot = 2;
+	split.count = 2;
+
+	ProfileItem clash = split;
+	clash.slot = 200;
+	clash.invenType = InvenType::INVENTORY;
+	CHECK(profile.CheckAddItem(clash) == ItemCheck::SLOT_TAKEN);
+	store.QueueWrite("SplitClash", [uid, stack, clash](GameStoreBackend& b) {
+		const LedgerNote note = Note(AssetChangeReason::UNKNOWN, 137120001, 2);
+		return b.RemoveItem(uid, stack.uid, 2, note) && b.AddItem(uid, clash, note);
+	});
+
+	CHECK(profile.CheckAddItem(split) == ItemCheck::OK);
+	profile.RemoveItem(stack.uid, 2);
+	profile.AddItem(split);
+	store.QueueWrite("Split", [uid, stack, split](GameStoreBackend& b) {
+		const LedgerNote note = Note(AssetChangeReason::UNKNOWN, 137120001, 2);
+		return b.RemoveItem(uid, stack.uid, 2, note) && b.AddItem(uid, split, note);
+	});
+
+	store.QueueLoadProfile(2, uid);
+	PlayerProfile reloaded;
+	CHECK(WaitLoaded(store, &loaded));
+	reloaded = loaded.profile;
+	CHECK(store.FailedJobCount() == 1);
+	const ProfileItem* source = reloaded.FindItem(stack.uid);
+	const ProfileItem* moved = reloaded.FindItem(split.uid);
+	CHECK(source && source->invenType == InvenType::INVENTORY && source->slot == 200 && source->count == 3);
+	CHECK(moved && moved->invenType == InvenType::WAREHOUSE && moved->slot == 2 && moved->count == 2);
+	CHECK(moved && moved->docIndex == (ItemDocIndex)137120001 && moved->lifeAbsolute == 1 && moved->lifeEndUTC == 987654321);
+	CHECK(moved && moved->properties.size() == 1 && moved->properties[0].typeDetail == 11 && moved->properties[0].value == 1.5f);
+	CHECK(reloaded.items.size() == 4);
+
+	store.Shutdown();
+}
+
+static void TestInventoryExpandJob()
+{
+	SqliteGameStore backend;
+	GameStore store;
+	GameStoreOptions options = TestOptions();
+	options.seed = RetailSeed();
+	CHECK(store.Start(&backend, ":memory:", options));
+	const AccountUID uid = AccountUID(47);
+
+	store.QueueLoadProfile(1, uid);
+	ProfileLoaded loaded;
+	CHECK(WaitLoaded(store, &loaded));
+	CHECK(loaded.profile.gold == 1000 && loaded.profile.lines[1] == 4);
+
+	store.QueueWrite("Grant", [uid](GameStoreBackend& b) {
+		return b.GrantCurrency(uid, Currency::GOLD, 1000, Note(AssetChangeReason::BUILDER_COMMAND));
+	});
+	store.QueueWrite("ExpandTooDear", [uid](GameStoreBackend& b) {
+		return b.SpendCurrency(uid, Currency::GOLD, 5000, Note(AssetChangeReason::INVENTORY_EXPAND, 0, 1)) && b.SetInventoryLines(uid, 1, 5);
+	});
+	store.QueueWrite("Expand", [uid](GameStoreBackend& b) {
+		return b.SpendCurrency(uid, Currency::GOLD, 1800, Note(AssetChangeReason::INVENTORY_EXPAND, 0, 1)) && b.SetInventoryLines(uid, 1, 5);
+	});
+	LedgerRow row;
+	bool rowRead = false;
+	store.QueueWrite("Ledger", [&](GameStoreBackend&) { rowRead = LastLedger(backend, uid, &row); return true; });
+
+	store.QueueLoadProfile(2, uid);
+	CHECK(WaitLoaded(store, &loaded));
+	CHECK(store.FailedJobCount() == 1);
+	CHECK(loaded.profile.gold == 200);
+	CHECK(loaded.profile.lines[0] == 4 && loaded.profile.lines[1] == 5 && loaded.profile.lines[2] == 4);
+	CHECK(loaded.profile.SlotUsable(InvenType::INVENTORY, 229));
+	CHECK(!loaded.profile.SlotUsable(InvenType::INVENTORY, 230));
+	CHECK(rowRead && row.asset == (i64)LedgerAsset::GOLD && row.delta == -1800 && row.balance == 200 && row.reason == (i64)AssetChangeReason::INVENTORY_EXPAND && row.quantity == 1);
+
+	store.Shutdown();
+}
+
+static void TestItemUIDsUniqueAcrossRestart()
+{
+	const char* path = "test_game_store_uids.db";
+	RemoveDatabase(path);
+
+	eastl::vector<ItemUID> seen;
+	ItemUID highest = ItemUID::INVALID;
+
+	{
+		SqliteGameStore backend;
+		GameStore store;
+		GameStoreOptions options = TestOptions();
+		options.seed = RetailSeed();
+		CHECK(store.Start(&backend, path, options));
+		CHECK(backend.itemUIDs.LastSeq() == 0);
+
+		for(i32 i = 0; i < 2; i++) {
+			store.QueueLoadProfile(1 + i, AccountUID(50 + i));
+			ProfileLoaded loaded;
+			CHECK(WaitLoaded(store, &loaded));
+			foreach_const(it, loaded.profile.items) seen.push_back(it->uid);
+		}
+
+		for(i32 i = 0; i < 3; i++) {
+			const ProfileItem item = MakeItem(store.AllocateItemUID(), InvenType::INVENTORY, 200 + i, 137120001, 1);
+			seen.push_back(item.uid);
+			highest = item.uid;
+			store.QueueWrite("Add", [item](GameStoreBackend& b) {
+				return b.AddItem(AccountUID(50), item, Note(AssetChangeReason::MAIL_ATTACHMENT));
+			});
+		}
+		store.QueueWrite("RemoveHighest", [highest](GameStoreBackend& b) {
+			return b.RemoveItem(AccountUID(50), highest, 1, Note(AssetChangeReason::UNKNOWN));
+		});
+		store.Shutdown();
+		CHECK(store.FailedJobCount() == 0);
+	}
+
+	CHECK(seen.size() == 7);
+	for(i32 i = 0; i < (i32)seen.size(); i++) {
+		CHECK(ItemUIDAllocator::IsItemUID(seen[i]));
+		for(i32 j = i + 1; j < (i32)seen.size(); j++) CHECK(seen[i] != seen[j]);
+	}
+
+	{
+		SqliteGameStore backend;
+		CHECK(backend.Open(path));
+		CHECK(backend.itemUIDs.LastSeq() == ItemUIDAllocator::Seq(highest));
+		const ItemUID next = backend.itemUIDs.Next();
+		foreach_const(it, seen) CHECK(*it != next);
+		CHECK(ItemUIDAllocator::Seq(next) == ItemUIDAllocator::Seq(highest) + 1);
+
+		PlayerProfile profile;
+		CHECK(LoadIn(backend, AccountUID(52), RetailSeed(), &profile));
+		foreach_const(it, profile.items) {
+			foreach_const(s, seen) CHECK(*s != it->uid);
+			CHECK(it->uid != next);
+		}
+		backend.Close();
+	}
+
+	RemoveDatabase(path);
+}
+
+static const i32 GEAR_SHOP = 170000001;
+static const u32 NORMAL_ATT_GEAR = 132199191;
+static const u32 UNIQUE_ATT_GEAR = 132199391;
+static const u32 JUKEBOX_COIN = 137120001;
+
+static ItemCatalogue g_Catalogue;
+
+static bool LoadCatalogue()
+{
+	return g_Catalogue.Load(L"gamedata");
+}
+
+static PlayerProfile ShopProfile(i64 gold)
+{
+	PlayerProfile profile;
+	profile.accountUID = AccountUID(60);
+	profile.gold = gold;
+	return profile;
+}
+
+static void TestShopCatalogue()
+{
+	CHECK(g_Catalogue.items.size() == 754);
+	CHECK(g_Catalogue.propertyGroups.size() == 238);
+
+	const ShopInfo* shop = g_Catalogue.FindShop(GEAR_SHOP);
+	CHECK(shop && shop->items.size() == 18);
+	if(shop && shop->items.size() == 18) {
+		CHECK(shop->items[0] == (ItemDocIndex)NORMAL_ATT_GEAR);
+		CHECK(shop->items[17] == (ItemDocIndex)132399394);
+		CHECK(shop->Position((ItemDocIndex)UNIQUE_ATT_GEAR) == 9);
+	}
+	CHECK(g_Catalogue.NpcShop(100036891) == GEAR_SHOP);
+	CHECK(g_Catalogue.NpcShop(100036954) == GEAR_SHOP);
+	CHECK(g_Catalogue.NpcShop(100036894) == 0);
+
+	const ItemInfo* gear = g_Catalogue.FindItem((ItemDocIndex)NORMAL_ATT_GEAR);
+	CHECK(gear && gear->kind == ItemKind::GEAR && gear->inventoryTab == 0 && gear->maxStack == 1);
+	CHECK(gear && gear->buyWithGold && gear->buyValue == 250 && gear->sellValue == 50 && gear->sellableToShop);
+	CHECK(gear && gear->optionGroup == 721003101);
+
+	const ItemPropertyGroup* group = g_Catalogue.FindPropertyGroup(721003101);
+	CHECK(group && group->property.type == ItemPropertyType::STAT_TYPE);
+	CHECK(group && group->property.typeDetail == StatTypeFromName("STAT_TYPE_ATTACK") && group->property.typeDetail == 6);
+	CHECK(group && group->property.valueType == ItemValueType::MUL && group->property.value == 0.8f);
+
+	const ItemInfo* coin = g_Catalogue.FindItem((ItemDocIndex)JUKEBOX_COIN);
+	CHECK(coin && coin->kind == ItemKind::ETC && coin->inventoryTab == 1 && coin->maxStack == 99);
+	CHECK(coin && !coin->buyWithGold && !coin->sellableToShop);
+}
+
+static void TestShopBuyRefusals()
+{
+	ItemUIDAllocator uids;
+	uids.Reset(500);
+	ShopBuyPlan plan;
+
+	PlayerProfile poor = ShopProfile(750);
+	CHECK(PlanShopBuy(g_Catalogue, poor, GEAR_SHOP, (ItemDocIndex)UNIQUE_ATT_GEAR, 1, uids, &plan) == ErrorType::ITEM_BUY_NOT_ENOUGH_MONEY);
+	CHECK(PlanShopBuy(g_Catalogue, poor, GEAR_SHOP, (ItemDocIndex)NORMAL_ATT_GEAR, 4, uids, &plan) == ErrorType::ITEM_BUY_NOT_ENOUGH_MONEY);
+	CHECK(PlanShopBuy(g_Catalogue, poor, GEAR_SHOP, (ItemDocIndex)132199998, 1, uids, &plan) == ErrorType::ITEM_BUY_INVALID_ITEM);
+	CHECK(PlanShopBuy(g_Catalogue, poor, 0, (ItemDocIndex)NORMAL_ATT_GEAR, 1, uids, &plan) == ErrorType::ITEM_BUY_INVALID_ITEM);
+	CHECK(PlanShopBuy(g_Catalogue, poor, 170000022, (ItemDocIndex)NORMAL_ATT_GEAR, 1, uids, &plan) == ErrorType::ITEM_BUY_INVALID_ITEM);
+	CHECK(PlanShopBuy(g_Catalogue, poor, 170000022, (ItemDocIndex)137110005, 1, uids, &plan) == ErrorType::ITEM_BUY_CANNOT_BUY);
+	CHECK(PlanShopBuy(g_Catalogue, poor, GEAR_SHOP, (ItemDocIndex)NORMAL_ATT_GEAR, 0, uids, &plan) == ErrorType::ITEM_BUY_CANNOT_BUY);
+	CHECK(PlanShopBuy(g_Catalogue, poor, GEAR_SHOP, (ItemDocIndex)NORMAL_ATT_GEAR, SHOP_BUY_MAX_COUNT + 1, uids, &plan) == ErrorType::ITEM_BUY_CANNOT_BUY);
+	CHECK(uids.LastSeq() == 500);
+
+	PlayerProfile full = ShopProfile(100000);
+	for(i32 i = 0; i < 23; i++) {
+		full.AddItem(MakeItem(uids.Next(), InvenType::INVENTORY, InventorySlot(0, i), NORMAL_ATT_GEAR, 1));
+	}
+	const u32 seqBefore = uids.LastSeq();
+	CHECK(PlanShopBuy(g_Catalogue, full, GEAR_SHOP, (ItemDocIndex)NORMAL_ATT_GEAR, 2, uids, &plan) == ErrorType::ITEM_BUY_INVEN_FULL);
+	CHECK(uids.LastSeq() == seqBefore);
+	CHECK(PlanShopBuy(g_Catalogue, full, GEAR_SHOP, (ItemDocIndex)NORMAL_ATT_GEAR, 1, uids, &plan) == ErrorType::SUCCESS);
+	CHECK(plan.items.size() == 1 && plan.items[0].slot == InventorySlot(0, 23));
+	ApplyShopBuy(&full, plan);
+	CHECK(full.gold == 100000 - 250);
+	CHECK(PlanShopBuy(g_Catalogue, full, GEAR_SHOP, (ItemDocIndex)NORMAL_ATT_GEAR, 1, uids, &plan) == ErrorType::ITEM_BUY_INVEN_FULL);
+	full.lines[0] = 5;
+	CHECK(PlanShopBuy(g_Catalogue, full, GEAR_SHOP, (ItemDocIndex)NORMAL_ATT_GEAR, 6, uids, &plan) == ErrorType::SUCCESS);
+	CHECK(plan.items.size() == 6 && plan.price == 1500 && plan.items[5].slot == InventorySlot(0, 29));
+}
+
+static void TestItemGrantTopsUpStacks()
+{
+	const ItemInfo* info = g_Catalogue.FindItem((ItemDocIndex)137120001);
+	CHECK(info && info->maxStack == 99 && info->inventoryTab >= 0);
+	if(!info || info->inventoryTab < 0) return;
+	const i32 tab = info->inventoryTab;
+
+	SqliteGameStore backend;
+	CHECK(backend.Open(":memory:"));
+	const AccountUID uid = AccountUID(61);
+	PlayerProfile profile;
+	CHECK(LoadIn(backend, uid, RetailSeed(), &profile));
+
+	const ProfileItem full = MakeItem(backend.itemUIDs.Next(), InvenType::INVENTORY, InventorySlot(tab, 0), 137120001, 99);
+	const ProfileItem low = MakeItem(backend.itemUIDs.Next(), InvenType::INVENTORY, InventorySlot(tab, 2), 137120001, 90);
+	const ProfileItem stored = MakeItem(backend.itemUIDs.Next(), InvenType::WAREHOUSE, 0, 137120001, 5);
+	profile.AddItem(full);
+	profile.AddItem(low);
+	profile.AddItem(stored);
+	CHECK(InJob(backend, [&]() { return backend.AddItem(uid, full, Note(AssetChangeReason::BUILDER_COMMAND)) && backend.AddItem(uid, low, Note(AssetChangeReason::BUILDER_COMMAND)) && backend.AddItem(uid, stored, Note(AssetChangeReason::BUILDER_COMMAND)); }));
+
+	eastl::vector<ProfileItem> added;
+	eastl::vector<ItemStackGrow> grown;
+	CHECK(PlanItemGrant(g_Catalogue, profile, (ItemDocIndex)137120001, 5, backend.itemUIDs, &added, &grown) == ErrorType::SUCCESS);
+	CHECK(added.empty() && grown.size() == 1 && grown[0].uid == low.uid && grown[0].count == 5);
+
+	CHECK(PlanItemGrant(g_Catalogue, profile, (ItemDocIndex)137120001, 15, backend.itemUIDs, &added, &grown) == ErrorType::SUCCESS);
+	CHECK(grown.size() == 1 && grown[0].uid == low.uid && grown[0].count == 9);
+	CHECK(added.size() == 1 && added[0].count == 6 && added[0].slot == InventorySlot(tab, 1));
+	ApplyItemGrant(&profile, added, grown);
+	CHECK(InJob(backend, [&]() { return WriteItemGrant(backend, uid, added, grown, AssetChangeReason::TRADE, 3000); }));
+
+	eastl::vector<ProfileItem> notices;
+	ItemGrantNotices(profile, added, grown, &notices);
+	CHECK(notices.size() == 2 && notices[0].uid == low.uid && notices[0].count == 99 && notices[1].count == 6);
+
+	PlayerProfile reloaded;
+	CHECK(LoadIn(backend, uid, RetailSeed(), &reloaded));
+	CHECK(reloaded.FindItem(low.uid) && reloaded.FindItem(low.uid)->count == 99);
+	CHECK(reloaded.FindItem(full.uid) && reloaded.FindItem(full.uid)->count == 99);
+	CHECK(reloaded.FindItem(stored.uid) && reloaded.FindItem(stored.uid)->count == 5);
+	CHECK(added.size() == 1 && reloaded.FindItem(added[0].uid) && reloaded.FindItem(added[0].uid)->count == 6);
+
+	PlayerProfile packed = ShopProfile(0);
+	for(i32 i = 0; i < packed.lines[tab] * ContainerSlotsPerLine(tab); i++) {
+		packed.AddItem(MakeItem(backend.itemUIDs.Next(), InvenType::INVENTORY, InventorySlot(tab, i), 137120001, i == 3 ? 97 : 99));
+	}
+	CHECK(PlanItemGrant(g_Catalogue, packed, (ItemDocIndex)137120001, 2, backend.itemUIDs, &added, &grown) == ErrorType::SUCCESS);
+	CHECK(added.empty() && grown.size() == 1 && grown[0].count == 2);
+	CHECK(PlanItemGrant(g_Catalogue, packed, (ItemDocIndex)137120001, 3, backend.itemUIDs, &added, &grown) == ErrorType::ITEM_BUY_INVEN_FULL);
+	CHECK(grown.empty() && added.empty());
+
+	backend.Close();
+}
+
+static void TestShopSellRefusals()
+{
+	ItemUIDAllocator uids;
+	uids.Reset(700);
+	ShopSellPlan plan;
+
+	PlayerProfile profile = ShopProfile(0);
+	const ItemUID gear = uids.Next();
+	const ItemUID coin = uids.Next();
+	const ItemUID stored = uids.Next();
+	const ItemUID unknown = uids.Next();
+	profile.AddItem(MakeItem(gear, InvenType::INVENTORY, InventorySlot(0, 0), NORMAL_ATT_GEAR, 1));
+	profile.AddItem(MakeItem(coin, InvenType::INVENTORY, InventorySlot(1, 0), JUKEBOX_COIN, 5));
+	profile.AddItem(MakeItem(stored, InvenType::WAREHOUSE, 0, NORMAL_ATT_GEAR, 1));
+	profile.AddItem(MakeItem(unknown, InvenType::INVENTORY, InventorySlot(1, 1), 999, 1));
+
+	ShopSellRequest requests[2];
+	requests[0] = ShopSellRequest{ coin, 1 };
+	CHECK(PlanShopSell(g_Catalogue, profile, requests, 1, &plan) == ErrorType::ITEM_SELL_CANNOT_SELL);
+	requests[0] = ShopSellRequest{ unknown, 1 };
+	CHECK(PlanShopSell(g_Catalogue, profile, requests, 1, &plan) == ErrorType::ITEM_SELL_INVALID_ITEM);
+	requests[0] = ShopSellRequest{ stored, 1 };
+	CHECK(PlanShopSell(g_Catalogue, profile, requests, 1, &plan) == ErrorType::ITEM_SELL_DONOT_HAVE);
+	requests[0] = ShopSellRequest{ (ItemUID)(ITEM_UID_TAG | 9999), 1 };
+	CHECK(PlanShopSell(g_Catalogue, profile, requests, 1, &plan) == ErrorType::ITEM_SELL_DONOT_HAVE);
+	requests[0] = ShopSellRequest{ gear, 2 };
+	CHECK(PlanShopSell(g_Catalogue, profile, requests, 1, &plan) == ErrorType::ITEM_SELL_DONOT_HAVE);
+	requests[0] = ShopSellRequest{ gear, 0 };
+	CHECK(PlanShopSell(g_Catalogue, profile, requests, 1, &plan) == ErrorType::ITEM_SELL_DONOT_HAVE);
+	requests[0] = ShopSellRequest{ gear, 1 };
+	requests[1] = ShopSellRequest{ gear, 1 };
+	CHECK(PlanShopSell(g_Catalogue, profile, requests, 2, &plan) == ErrorType::ITEM_SELL_DONOT_HAVE);
+	requests[1] = ShopSellRequest{ coin, 1 };
+	CHECK(PlanShopSell(g_Catalogue, profile, requests, 2, &plan) == ErrorType::ITEM_SELL_CANNOT_SELL);
+	CHECK(PlanShopSell(g_Catalogue, profile, requests, 0, &plan) == ErrorType::ITEM_SELL_DONOT_HAVE);
+	CHECK(profile.items.size() == 4 && profile.gold == 0);
+
+	CHECK(PlanShopSell(g_Catalogue, profile, requests, 1, &plan) == ErrorType::SUCCESS);
+	CHECK(plan.amount == 50 && plan.lines.size() == 1);
+	ApplyShopSell(&profile, plan);
+	CHECK(profile.gold == 50 && !profile.FindItem(gear));
+}
+
+static bool LoadVia(GameStore& store, u32 tag, AccountUID accountUID, PlayerProfile* out)
+{
+	store.QueueLoadProfile(tag, accountUID);
+	ProfileLoaded loaded;
+	if(!WaitLoaded(store, &loaded)) return false;
+	*out = loaded.profile;
+	return true;
+}
+
+static void TestShopBuyAndSellPersist()
+{
+	const char* path = "test_game_store_shop.db";
+	RemoveDatabase(path);
+	const AccountUID uid = AccountUID(61);
+	ItemUID bought = ItemUID::INVALID;
+
+	{
+		SqliteGameStore backend;
+		GameStore store;
+		GameStoreOptions options = TestOptions();
+		options.seed = RetailSeed();
+		CHECK(store.Start(&backend, path, options));
+
+		PlayerProfile profile;
+		CHECK(LoadVia(store, 1, uid, &profile));
+		CHECK(profile.gold == 1000 && profile.items.size() == 2);
+
+		i64 ledgerBefore = -1;
+		store.QueueWrite("Count", [&](GameStoreBackend&) { ledgerBefore = CountLedger(backend, uid); return true; });
+
+		ShopBuyPlan buy;
+		CHECK(PlanShopBuy(g_Catalogue, profile, GEAR_SHOP, (ItemDocIndex)NORMAL_ATT_GEAR, 1, store.ItemUIDs(), &buy) == ErrorType::SUCCESS);
+		CHECK(buy.price == 250 && buy.items.size() == 1);
+		if(buy.items.size() != 1) return;
+		bought = buy.items[0].uid;
+		CHECK(buy.items[0].slot == InventorySlot(0, 2) && buy.items[0].propertyGroup == 721003101);
+		CHECK(buy.items[0].properties.size() == 1 && buy.items[0].properties[0].fixed == 1 && buy.items[0].properties[0].value == 0.8f);
+		ApplyShopBuy(&profile, buy);
+		CHECK(profile.gold == 750);
+		store.QueueWrite("ShopBuy", [uid, buy](GameStoreBackend& b) { return WriteShopBuy(b, uid, buy, 3000); });
+
+		i64 ledgerAfterBuy = -1;
+		LedgerRow lastBuy = {};
+		store.QueueWrite("Count", [&](GameStoreBackend&) { ledgerAfterBuy = CountLedger(backend, uid); return LastLedger(backend, uid, &lastBuy); });
+
+		ShopBuyPlan tooDear;
+		CHECK(PlanShopBuy(g_Catalogue, profile, GEAR_SHOP, (ItemDocIndex)UNIQUE_ATT_GEAR, 1, store.ItemUIDs(), &tooDear) == ErrorType::ITEM_BUY_NOT_ENOUGH_MONEY);
+
+		PlayerProfile reloaded;
+		CHECK(LoadVia(store, 2, uid, &reloaded));
+		CHECK(ledgerAfterBuy == ledgerBefore + 2);
+		CHECK(lastBuy.asset == (i64)LedgerAsset::ITEM && lastBuy.reason == (i64)AssetChangeReason::SHOP_BUY_ITEM && lastBuy.docIndex == NORMAL_ATT_GEAR && lastBuy.itemUID == (i64)(u32)bought);
+		CHECK(reloaded.gold == 750 && reloaded.items.size() == 3);
+		const ProfileItem* row = reloaded.FindItem(bought);
+		CHECK(row && row->docIndex == (ItemDocIndex)NORMAL_ATT_GEAR && row->propertyGroup == 721003101 && row->properties.size() == 1);
+		if(row && row->properties.size() == 1) {
+			CHECK(row->properties[0].type == (u8)ItemPropertyType::STAT_TYPE && row->properties[0].typeDetail == 6);
+			CHECK(row->properties[0].valueType == (u8)ItemValueType::MUL && row->properties[0].value == 0.8f && row->properties[0].fixed == 1);
+		}
+
+		ShopSellRequest request{ bought, 1 };
+		ShopSellPlan sell;
+		CHECK(PlanShopSell(g_Catalogue, reloaded, &request, 1, &sell) == ErrorType::SUCCESS);
+		CHECK(sell.amount == 50);
+		ApplyShopSell(&reloaded, sell);
+		CHECK(reloaded.gold == 800 && !reloaded.FindItem(bought));
+		store.QueueWrite("ShopSell", [uid, sell](GameStoreBackend& b) { return WriteShopSell(b, uid, sell, 3100); });
+
+		LedgerRow lastSell = {};
+		store.QueueWrite("Last", [&](GameStoreBackend&) { return LastLedger(backend, uid, &lastSell); });
+		store.Shutdown();
+		CHECK(store.FailedJobCount() == 0);
+		CHECK(lastSell.asset == (i64)LedgerAsset::GOLD && lastSell.delta == 50 && lastSell.balance == 800 && lastSell.reason == (i64)AssetChangeReason::SHOP_SELL_ITEM);
+	}
+
+	{
+		SqliteGameStore backend;
+		CHECK(backend.Open(path));
+		PlayerProfile profile;
+		CHECK(LoadIn(backend, uid, RetailSeed(), &profile));
+		CHECK(profile.gold == 800);
+		CHECK(profile.items.size() == 2 && !profile.FindItem(bought));
+		backend.Close();
+	}
+
+	RemoveDatabase(path);
+}
+
+static void TestShopBuyRollsBackWhenItemInsertFails()
+{
+	SqliteGameStore backend;
+	GameStore store;
+	GameStoreOptions options = TestOptions();
+	options.seed = RetailSeed();
+	CHECK(store.Start(&backend, ":memory:", options));
+	const AccountUID uid = AccountUID(62);
+
+	PlayerProfile profile;
+	CHECK(LoadVia(store, 1, uid, &profile));
+
+	ShopBuyPlan buy;
+	CHECK(PlanShopBuy(g_Catalogue, profile, GEAR_SHOP, (ItemDocIndex)NORMAL_ATT_GEAR, 2, store.ItemUIDs(), &buy) == ErrorType::SUCCESS);
+	CHECK(buy.items.size() == 2);
+	if(buy.items.size() != 2) return;
+
+	const ProfileItem squatter = MakeItem(store.AllocateItemUID(), InvenType::INVENTORY, buy.items[1].slot, UNIQUE_ATT_GEAR, 1);
+	store.QueueWrite("Squat", [uid, squatter](GameStoreBackend& b) { return b.AddItem(uid, squatter, Note(AssetChangeReason::MAIL_ATTACHMENT)); });
+
+	i64 ledgerBefore = -1;
+	store.QueueWrite("Count", [&](GameStoreBackend&) { ledgerBefore = CountLedger(backend, uid); return true; });
+	store.QueueWrite("ShopBuy", [uid, buy](GameStoreBackend& b) { return WriteShopBuy(b, uid, buy, 3000); });
+	i64 ledgerAfter = -1;
+	store.QueueWrite("Count", [&](GameStoreBackend&) { ledgerAfter = CountLedger(backend, uid); return true; });
+
+	PlayerProfile reloaded;
+	CHECK(LoadVia(store, 2, uid, &reloaded));
+	CHECK(store.FailedJobCount() == 1);
+	CHECK(ledgerBefore >= 0 && ledgerAfter == ledgerBefore);
+	CHECK(reloaded.gold == 1000);
+	CHECK(reloaded.items.size() == 3);
+	CHECK(!reloaded.FindItem(buy.items[0].uid) && !reloaded.FindItem(buy.items[1].uid));
+	CHECK(reloaded.FindItem(squatter.uid));
+
+	store.Shutdown();
+}
+
+static void TestShopSellRollsBackWhenGrantFails()
+{
+	SqliteGameStore backend;
+	GameStore store;
+	GameStoreOptions options = TestOptions();
+	options.seed = RetailSeed();
+	CHECK(store.Start(&backend, ":memory:", options));
+	const AccountUID uid = AccountUID(63);
+
+	PlayerProfile profile;
+	CHECK(LoadVia(store, 1, uid, &profile));
+	CHECK(profile.items.size() == 2);
+	if(profile.items.size() != 2) return;
+
+	ShopSellRequest request{ profile.items[0].uid, 1 };
+	ShopSellPlan sell;
+	CHECK(PlanShopSell(g_Catalogue, profile, &request, 1, &sell) == ErrorType::SUCCESS);
+	CHECK(sell.amount == 100);
+
+	store.QueueWrite("Rich", [uid](GameStoreBackend& b) { return b.GrantCurrency(uid, Currency::GOLD, CURRENCY_MAX - 1000 - 50, Note(AssetChangeReason::BUILDER_COMMAND)); });
+	store.QueueWrite("ShopSell", [uid, sell](GameStoreBackend& b) { return WriteShopSell(b, uid, sell, 3000); });
+
+	PlayerProfile reloaded;
+	CHECK(LoadVia(store, 2, uid, &reloaded));
+	CHECK(store.FailedJobCount() == 1);
+	CHECK(reloaded.gold == CURRENCY_MAX - 50);
+	CHECK(reloaded.items.size() == 2 && reloaded.FindItem(request.uid));
+
+	store.Shutdown();
+}
+
+struct FakeDirectory: AccountDirectory
+{
+	struct Entry
+	{
+		AccountUID uid;
+		WideString nickname;
+	};
+
+	eastl::vector<Entry> entries;
+	bool failing = false;
+
+	void Add(u32 uid, const wchar* nickname)
+	{
+		entries.push_back(Entry{ (AccountUID)uid, WideString(nickname) });
+	}
+
+	DirectoryLookup FindByNickname(const wchar* nickname, i32 nicknameLen, AccountUID* outUID, WideString* outNickname) override
+	{
+		if(failing) return DirectoryLookup::FAILED;
+		foreach_const(it, entries) {
+			if(SameNickname(it->nickname.data(), (i32)it->nickname.size(), nickname, nicknameLen)) {
+				*outUID = it->uid;
+				*outNickname = it->nickname;
+				return DirectoryLookup::FOUND;
+			}
+		}
+		return DirectoryLookup::NOT_FOUND;
+	}
+
+	DirectoryLookup FindNickname(AccountUID accountUID, WideString* outNickname) override
+	{
+		if(failing) return DirectoryLookup::FAILED;
+		foreach_const(it, entries) {
+			if(it->uid == accountUID) {
+				*outNickname = it->nickname;
+				return DirectoryLookup::FOUND;
+			}
+		}
+		return DirectoryLookup::NOT_FOUND;
+	}
+};
+
+static const AccountUID ALICE = AccountUID(101);
+static const AccountUID BOB = AccountUID(102);
+static const AccountUID CAROL = AccountUID(103);
+static const AccountUID DAVE = AccountUID(104);
+
+static void FillDirectory(FakeDirectory* directory)
+{
+	directory->Add(101, L"Alice");
+	directory->Add(102, L"Bob");
+	directory->Add(103, L"Carol");
+	directory->Add(104, L"Dave");
+}
+
+static GameStoreOptions SocialOptions(AccountDirectory* directory)
+{
+	GameStoreOptions options = TestOptions();
+	options.seed = RetailSeed();
+	options.directory = directory;
+	return options;
+}
+
+static ErrorType Request(SqliteGameStore& backend, AccountUID from, AccountUID to, const SocialLimits& limits = SocialLimits())
+{
+	ErrorType r = ErrorType::SUCCESS;
+	if(!InJob(backend, [&]() { return backend.AddFriendRequest(from, to, 4000, limits, &r); })) return ErrorType::FRIEND_REQUEST_DB_ERROR;
+	return r;
+}
+
+static ErrorType Respond(SqliteGameStore& backend, AccountUID me, AccountUID requester, bool accept, const SocialLimits& limits = SocialLimits())
+{
+	ErrorType r = ErrorType::SUCCESS;
+	if(!InJob(backend, [&]() { return backend.RespondFriendRequest(me, requester, accept, 4100, limits, &r); })) return ErrorType::FRIEND_RESPONSE_DB_ERROR;
+	return r;
+}
+
+static ErrorType Unfriend(SqliteGameStore& backend, AccountUID me, AccountUID other)
+{
+	ErrorType r = ErrorType::SUCCESS;
+	if(!InJob(backend, [&]() { return backend.RemoveFriend(me, other, &r); })) return ErrorType::FRIEND_REMOVE_DB_ERROR;
+	return r;
+}
+
+static ErrorType Flag(SqliteGameStore& backend, AccountUID me, AccountUID other, FriendFlag flag, bool on)
+{
+	ErrorType r = ErrorType::SUCCESS;
+	if(!InJob(backend, [&]() { return backend.SetFriendFlag(me, other, flag, on, &r); })) return ErrorType::FRIEND_FAVORITE_DB_ERROR;
+	return r;
+}
+
+static ErrorType Block(SqliteGameStore& backend, AccountUID me, AccountUID other, const SocialLimits& limits = SocialLimits())
+{
+	ErrorType r = ErrorType::SUCCESS;
+	if(!InJob(backend, [&]() { return backend.AddBlock(me, other, 4200, limits, &r); })) return ErrorType::BLOCK_USER_DB_ERROR;
+	return r;
+}
+
+static ErrorType Unblock(SqliteGameStore& backend, AccountUID me, AccountUID other)
+{
+	ErrorType r = ErrorType::SUCCESS;
+	if(!InJob(backend, [&]() { return backend.RemoveBlock(me, other, &r); })) return ErrorType::BLOCK_USER_DB_ERROR;
+	return r;
+}
+
+static void OpenSocial(SqliteGameStore* backend)
+{
+	CHECK(backend->Open(":memory:"));
+	PlayerProfile ignored;
+	for(u32 uid = 101; uid <= 104; uid++) {
+		CHECK(LoadIn(*backend, (AccountUID)uid, RetailSeed(), &ignored));
+	}
+}
+
+static void TestFriendRequestAcceptRoundTrip()
+{
+	SqliteGameStore backend;
+	OpenSocial(&backend);
+
+	CHECK(Request(backend, ALICE, BOB) == ErrorType::SUCCESS);
+	CHECK(Request(backend, ALICE, BOB) == ErrorType::FRIEND_REQUEST_ALREADY_SENT);
+	CHECK(Request(backend, BOB, ALICE) == ErrorType::FRIEND_REQUEST_ALREADY_SENT);
+	CHECK(Request(backend, ALICE, ALICE) == ErrorType::FRIEND_REQUEST_YOURSELF);
+
+	PlayerProfile alice, bob;
+	CHECK(LoadIn(backend, ALICE, RetailSeed(), &alice));
+	CHECK(LoadIn(backend, BOB, RetailSeed(), &bob));
+	CHECK(alice.requestsOut.size() == 1 && alice.requestsOut[0].accountUID == BOB && alice.requestsOut[0].at == 4000);
+	CHECK(alice.requestsIn.empty());
+	CHECK(bob.requestsIn.size() == 1 && bob.requestsIn[0].accountUID == ALICE);
+	CHECK(bob.requestsIn[0].peer.leaderClass == ClassType::LAUNCHER);
+
+	CHECK(Respond(backend, ALICE, BOB, true) == ErrorType::FRIEND_RESPONSE_NOT_FOUND);
+	CHECK(Respond(backend, BOB, ALICE, true) == ErrorType::SUCCESS);
+	CHECK(Respond(backend, BOB, ALICE, true) == ErrorType::FRIEND_RESPONSE_NOT_FOUND);
+	CHECK(Request(backend, BOB, ALICE) == ErrorType::FRIEND_REQUEST_ALREADY_FRIEND);
+
+	CHECK(LoadIn(backend, ALICE, RetailSeed(), &alice));
+	CHECK(LoadIn(backend, BOB, RetailSeed(), &bob));
+	CHECK(alice.friends.size() == 1 && alice.friends[0].accountUID == BOB && alice.friends[0].addedAt == 4100);
+	CHECK(!alice.friends[0].favorite && !alice.friends[0].comrade);
+	CHECK(bob.friends.size() == 1 && bob.friends[0].accountUID == ALICE);
+	CHECK(alice.requestsOut.empty() && bob.requestsIn.empty());
+	CHECK(alice.FindFriend(BOB) && !alice.FindFriend(CAROL));
+
+	backend.Close();
+}
+
+static void TestFriendRefuse()
+{
+	SqliteGameStore backend;
+	OpenSocial(&backend);
+
+	CHECK(Request(backend, CAROL, DAVE) == ErrorType::SUCCESS);
+	CHECK(Respond(backend, DAVE, CAROL, false) == ErrorType::SUCCESS);
+	CHECK(Respond(backend, DAVE, CAROL, false) == ErrorType::FRIEND_RESPONSE_NOT_FOUND);
+
+	PlayerProfile carol, dave;
+	CHECK(LoadIn(backend, CAROL, RetailSeed(), &carol));
+	CHECK(LoadIn(backend, DAVE, RetailSeed(), &dave));
+	CHECK(carol.friends.empty() && dave.friends.empty());
+	CHECK(carol.requestsOut.empty() && dave.requestsIn.empty());
+	CHECK(Request(backend, CAROL, DAVE) == ErrorType::SUCCESS);
+
+	backend.Close();
+}
+
+static void TestFriendRemove()
+{
+	SqliteGameStore backend;
+	OpenSocial(&backend);
+
+	CHECK(Unfriend(backend, ALICE, BOB) == ErrorType::FRIEND_REMOVE_NOT_FOUND);
+	CHECK(Request(backend, ALICE, BOB) == ErrorType::SUCCESS);
+	CHECK(Respond(backend, BOB, ALICE, true) == ErrorType::SUCCESS);
+	CHECK(Unfriend(backend, BOB, ALICE) == ErrorType::SUCCESS);
+	CHECK(Unfriend(backend, ALICE, BOB) == ErrorType::FRIEND_REMOVE_NOT_FOUND);
+
+	PlayerProfile alice, bob;
+	CHECK(LoadIn(backend, ALICE, RetailSeed(), &alice));
+	CHECK(LoadIn(backend, BOB, RetailSeed(), &bob));
+	CHECK(alice.friends.empty() && bob.friends.empty());
+
+	backend.Close();
+}
+
+static void TestFriendFavoriteAndComrade()
+{
+	SqliteGameStore backend;
+	OpenSocial(&backend);
+
+	CHECK(Flag(backend, ALICE, BOB, FriendFlag::FAVORITE, true) == ErrorType::FRIEND_FAVORITE_NOT_FOUND);
+	CHECK(Flag(backend, ALICE, BOB, FriendFlag::COMRADE, true) == ErrorType::FRIEND_COMRADE_NOT_FRIEND);
+	CHECK(Flag(backend, ALICE, ALICE, FriendFlag::COMRADE, true) == ErrorType::FRIEND_COMRADE_YOURSELF);
+	CHECK(Request(backend, ALICE, BOB) == ErrorType::SUCCESS);
+	CHECK(Respond(backend, BOB, ALICE, true) == ErrorType::SUCCESS);
+	CHECK(Flag(backend, ALICE, BOB, FriendFlag::FAVORITE, true) == ErrorType::SUCCESS);
+	CHECK(Flag(backend, ALICE, BOB, FriendFlag::FAVORITE, true) == ErrorType::SUCCESS);
+	CHECK(Flag(backend, BOB, ALICE, FriendFlag::COMRADE, true) == ErrorType::SUCCESS);
+
+	PlayerProfile alice, bob;
+	CHECK(LoadIn(backend, ALICE, RetailSeed(), &alice));
+	CHECK(LoadIn(backend, BOB, RetailSeed(), &bob));
+	CHECK(alice.friends.size() == 1 && alice.friends[0].favorite && !alice.friends[0].comrade);
+	CHECK(bob.friends.size() == 1 && !bob.friends[0].favorite && bob.friends[0].comrade);
+
+	CHECK(Flag(backend, ALICE, BOB, FriendFlag::FAVORITE, false) == ErrorType::SUCCESS);
+	CHECK(LoadIn(backend, ALICE, RetailSeed(), &alice));
+	CHECK(!alice.friends[0].favorite);
+
+	alice.SetFriendFlag(BOB, FriendFlag::COMRADE, true);
+	CHECK(alice.FindFriend(BOB)->comrade);
+
+	backend.Close();
+}
+
+static void TestBlockPreventsRequest()
+{
+	SqliteGameStore backend;
+	OpenSocial(&backend);
+
+	CHECK(Request(backend, BOB, ALICE) == ErrorType::SUCCESS);
+	CHECK(Block(backend, ALICE, BOB) == ErrorType::SUCCESS);
+	CHECK(Block(backend, ALICE, BOB) == ErrorType::BLOCK_USER_ALREADY_BLOCKED);
+	CHECK(Block(backend, ALICE, ALICE) == ErrorType::BLOCK_USER_YOURSELF);
+
+	PlayerProfile alice;
+	CHECK(LoadIn(backend, ALICE, RetailSeed(), &alice));
+	CHECK(alice.requestsIn.empty());
+	CHECK(alice.blocks.size() == 1 && alice.blocks[0].accountUID == BOB && alice.IsBlocking(BOB));
+
+	CHECK(Request(backend, BOB, ALICE) == ErrorType::FRIEND_REQUEST_ALREADY_BLOCKED);
+	CHECK(Request(backend, ALICE, BOB) == ErrorType::FRIEND_REQUEST_ALREADY_BLOCKED);
+
+	bool blocked = false;
+	CHECK(InJob(backend, [&]() { return backend.IsBlocked(ALICE, BOB, &blocked); }));
+	CHECK(blocked);
+	CHECK(InJob(backend, [&]() { return backend.IsBlocked(BOB, ALICE, &blocked); }));
+	CHECK(!blocked);
+
+	CHECK(Request(backend, CAROL, ALICE) == ErrorType::SUCCESS);
+	CHECK(Block(backend, CAROL, ALICE) == ErrorType::BLOCK_USER_FRIEND_REQUESTED);
+	CHECK(Block(backend, BOB, CAROL) == ErrorType::SUCCESS);
+	CHECK(Respond(backend, ALICE, CAROL, true) == ErrorType::SUCCESS);
+
+	CHECK(Request(backend, DAVE, CAROL) == ErrorType::SUCCESS);
+	CHECK(Block(backend, DAVE, CAROL) == ErrorType::BLOCK_USER_FRIEND_REQUESTED);
+	CHECK(Block(backend, CAROL, DAVE) == ErrorType::SUCCESS);
+	CHECK(Respond(backend, CAROL, DAVE, true) == ErrorType::FRIEND_RESPONSE_NOT_FOUND);
+
+	CHECK(Unblock(backend, ALICE, BOB) == ErrorType::SUCCESS);
+	CHECK(Unblock(backend, ALICE, BOB) == ErrorType::BLOCK_USER_NOT_BLOCKED);
+	CHECK(Request(backend, BOB, ALICE) == ErrorType::SUCCESS);
+
+	// Blocking a friend ends the friendship on both sides.
+	CHECK(Block(backend, ALICE, CAROL) == ErrorType::SUCCESS);
+	CHECK(LoadIn(backend, ALICE, RetailSeed(), &alice));
+	CHECK(!alice.FindFriend(CAROL) && alice.IsBlocking(CAROL));
+	PlayerProfile carol;
+	CHECK(LoadIn(backend, CAROL, RetailSeed(), &carol));
+	CHECK(!carol.FindFriend(ALICE) && !carol.IsBlocking(ALICE));
+	CHECK(Unblock(backend, ALICE, CAROL) == ErrorType::SUCCESS);
+	CHECK(LoadIn(backend, ALICE, RetailSeed(), &alice));
+	CHECK(!alice.FindFriend(CAROL));
+
+	backend.Close();
+}
+
+static void TestSocialLimits()
+{
+	SqliteGameStore backend;
+	OpenSocial(&backend);
+	SocialLimits limits;
+	limits.maxFriends = 1;
+	limits.maxBlocks = 1;
+	limits.maxPendingRequests = 1;
+
+	CHECK(Request(backend, BOB, ALICE, limits) == ErrorType::SUCCESS);
+	CHECK(Request(backend, CAROL, ALICE, limits) == ErrorType::FRIEND_REQUEST_OVERFLOW);
+	CHECK(Request(backend, CAROL, DAVE, limits) == ErrorType::SUCCESS);
+	CHECK(Respond(backend, ALICE, BOB, true, limits) == ErrorType::SUCCESS);
+
+	CHECK(Request(backend, ALICE, CAROL, limits) == ErrorType::FRIEND_RESPONSE_MY_LIST_IS_FULL);
+	CHECK(Request(backend, CAROL, ALICE, limits) == ErrorType::SUCCESS);
+	CHECK(Respond(backend, ALICE, CAROL, true, limits) == ErrorType::FRIEND_RESPONSE_MY_LIST_IS_FULL);
+	CHECK(Request(backend, BOB, DAVE, limits) == ErrorType::FRIEND_RESPONSE_MY_LIST_IS_FULL);
+	CHECK(Respond(backend, DAVE, CAROL, false, limits) == ErrorType::SUCCESS);
+	CHECK(Request(backend, DAVE, BOB, limits) == ErrorType::SUCCESS);
+	CHECK(Respond(backend, BOB, DAVE, true, limits) == ErrorType::FRIEND_RESPONSE_MY_LIST_IS_FULL);
+
+	SocialLimits wide = limits;
+	wide.maxFriends = 2;
+	CHECK(Respond(backend, ALICE, CAROL, true, wide) == ErrorType::SUCCESS);
+	CHECK(Request(backend, DAVE, ALICE, wide) == ErrorType::SUCCESS);
+	CHECK(Respond(backend, DAVE, ALICE, false, wide) == ErrorType::FRIEND_RESPONSE_NOT_FOUND);
+	CHECK(Request(backend, ALICE, DAVE, wide) == ErrorType::FRIEND_REQUEST_ALREADY_SENT);
+	CHECK(Respond(backend, ALICE, DAVE, false, wide) == ErrorType::SUCCESS);
+
+	SqliteGameStore other;
+	OpenSocial(&other);
+	CHECK(Request(other, ALICE, BOB) == ErrorType::SUCCESS);
+	CHECK(Respond(other, BOB, ALICE, true) == ErrorType::SUCCESS);
+	CHECK(Request(other, ALICE, DAVE, wide) == ErrorType::SUCCESS);
+	CHECK(Respond(other, DAVE, ALICE, true, limits) == ErrorType::FRIEND_RESPONSE_TARGET_LIST_IS_FULL);
+	CHECK(Respond(other, DAVE, ALICE, true, wide) == ErrorType::SUCCESS);
+	other.Close();
+
+	CHECK(Block(backend, BOB, CAROL, limits) == ErrorType::SUCCESS);
+	CHECK(Block(backend, BOB, ALICE, limits) == ErrorType::BLOCK_USER_MAX_LIMIT);
+
+	backend.Close();
+}
+
+static bool RunTask(GameStore& store, const char* name, GameStoreTask task)
+{
+	bool finished = false, result = false;
+	store.QueueTask(name, task, [&finished, &result](bool ok, u64) {
+		finished = true;
+		result = ok;
+	});
+	for(i32 i = 0; i < 5000 && !finished; i++) {
+		store.RunFinishedTasks();
+		if(!finished) EA::Thread::ThreadSleep(1);
+	}
+	return finished && result;
+}
+
+static void TestSocialReloadAcrossRestart()
+{
+	const char* path = "test_game_store_social.db";
+	RemoveDatabase(path);
+	FakeDirectory directory;
+	FillDirectory(&directory);
+
+	{
+		SqliteGameStore backend;
+		GameStore store;
+		CHECK(store.Start(&backend, path, SocialOptions(&directory)));
+
+		PlayerProfile ignored;
+		for(u32 uid = 101; uid <= 104; uid++) CHECK(LoadVia(store, uid, (AccountUID)uid, &ignored));
+
+		ErrorType result = ErrorType::SUCCESS;
+		AccountUID found = AccountUID::INVALID;
+		CHECK(RunTask(store, "Request", [&](GameStoreBackend& b, AccountDirectory& d) {
+			WideString nickname;
+			if(d.FindByNickname(L"bob", 3, &found, &nickname) != DirectoryLookup::FOUND) return false;
+			return b.AddFriendRequest(ALICE, found, 5000, SocialLimits(), &result);
+		}));
+		CHECK(found == BOB && result == ErrorType::SUCCESS);
+		CHECK(RunTask(store, "Accept", [&](GameStoreBackend& b, AccountDirectory&) { return b.RespondFriendRequest(BOB, ALICE, true, 5001, SocialLimits(), &result); }));
+		CHECK(result == ErrorType::SUCCESS);
+		CHECK(RunTask(store, "Favorite", [&](GameStoreBackend& b, AccountDirectory&) { return b.SetFriendFlag(ALICE, BOB, FriendFlag::FAVORITE, true, &result); }));
+		CHECK(RunTask(store, "Block", [&](GameStoreBackend& b, AccountDirectory&) { return b.AddBlock(ALICE, DAVE, 5002, SocialLimits(), &result); }));
+		CHECK(RunTask(store, "Request", [&](GameStoreBackend& b, AccountDirectory&) { return b.AddFriendRequest(CAROL, ALICE, 5003, SocialLimits(), &result); }));
+		CHECK(RunTask(store, "Logout", [&](GameStoreBackend& b, AccountDirectory&) { return b.SetLastLogout(BOB, 4444) && b.SetStatusMessage(BOB, L"hi", 2, 4000); }));
+
+		store.QueueTask("Fails", [](GameStoreBackend&, AccountDirectory&) { return false; }, [](bool ok, u64 seq) { CHECK(!ok && seq > 0); });
+		store.Shutdown();
+		CHECK(store.RunFinishedTasks() == 1);
+		CHECK(store.FailedJobCount() == 1);
+	}
+
+	SqliteGameStore backend;
+	GameStore store;
+	CHECK(store.Start(&backend, path, SocialOptions(&directory)));
+
+	PlayerProfile alice, bob;
+	CHECK(LoadVia(store, 1, ALICE, &alice));
+	CHECK(LoadVia(store, 2, BOB, &bob));
+	CHECK(alice.friends.size() == 1 && alice.friends[0].nickname == L"Bob" && alice.friends[0].favorite);
+	CHECK(alice.friends[0].peer.lastLogoutAt == 4444 && alice.friends[0].peer.statusMessage == L"hi");
+	CHECK(alice.friends[0].peer.leaderClass == ClassType::LAUNCHER);
+	CHECK(bob.friends.size() == 1 && bob.friends[0].nickname == L"Alice" && !bob.friends[0].favorite);
+	CHECK(alice.blocks.size() == 1 && alice.blocks[0].nickname == L"Dave");
+	CHECK(alice.requestsIn.size() == 1 && alice.requestsIn[0].nickname == L"Carol");
+	CHECK(alice.FindFriendByNickname(L"BOB", 3) && !alice.FindFriendByNickname(L"Bo", 2));
+	CHECK(alice.FindBlockByNickname(L"dave", 4) && alice.FindRequestInByNickname(L"carol", 5));
+
+	directory.entries.erase(directory.entries.begin() + 3);
+	CHECK(LoadVia(store, 3, ALICE, &alice));
+	CHECK(alice.blocks.empty() && alice.friends.size() == 1);
+
+	directory.failing = true;
+	store.QueueLoadProfile(4, ALICE);
+	EA::Thread::ThreadSleep(50);
+	store.Shutdown();
+	GameStore::LoadedList list;
+	store.TransferLoaded(&list);
+	CHECK(list.empty());
+	CHECK(store.FailedJobCount() == 1);
+	RemoveDatabase(path);
+}
+
+static void TestStoreSeqOrdersLoadsAndTasks()
+{
+	FakeDirectory directory;
+	FillDirectory(&directory);
+	SqliteGameStore backend;
+	GameStore store;
+	CHECK(store.Start(&backend, ":memory:", SocialOptions(&directory)));
+
+	PlayerProfile before;
+	CHECK(LoadVia(store, 1, ALICE, &before));
+	u64 taskSeq = 0;
+	bool finished = false;
+	store.QueueTask("Seq", [](GameStoreBackend&, AccountDirectory&) { return true; }, [&](bool ok, u64 seq) {
+		finished = ok;
+		taskSeq = seq;
+	});
+	PlayerProfile after;
+	CHECK(LoadVia(store, 2, ALICE, &after));
+	for(i32 i = 0; i < 1000 && !finished; i++) {
+		store.RunFinishedTasks();
+		if(!finished) EA::Thread::ThreadSleep(1);
+	}
+	CHECK(finished);
+	CHECK(before.storeSeq > 0 && before.storeSeq < taskSeq && taskSeq < after.storeSeq);
+	store.Shutdown();
+}
+
+static void TestNicknameRules()
+{
+	CHECK(SameNickname(L"Alice", 5, L"aLICE", 5));
+	CHECK(!SameNickname(L"Alice", 5, L"Alic", 4));
+	CHECK(!SameNickname(L"Alice", 5, L"Alicf", 5));
+	CHECK(IsNicknameWellFormed(L"Al", 2));
+	CHECK(!IsNicknameWellFormed(L"A", 1));
+	CHECK(!IsNicknameWellFormed(L"Al ice", 6));
+	CHECK(!IsNicknameWellFormed(L"Al@ce", 5));
+	CHECK(!IsNicknameWellFormed(L"ABCDEFGHIJKLMNOPQ", 17));
+}
+
+static ProfileMail PlayerDraft(AccountUID from, const wchar* fromNickname, const wchar* subject, const wchar* content)
+{
+	ProfileMail draft;
+	draft.kind = MailKind::PLAYER;
+	draft.fromUID = from;
+	draft.fromNickname = fromNickname;
+	draft.subject = subject;
+	draft.content = content;
+	return draft;
+}
+
+static ProfileMail SystemDraft(i64 money, u32 itemIndex, i32 count)
+{
+	ProfileMail draft;
+	draft.kind = MailKind::SYSTEM;
+	draft.gm = true;
+	draft.fromNickname = L"System";
+	draft.subject = L"Reward";
+	draft.content = L"Take it";
+	draft.money = money;
+	if(itemIndex != 0) {
+		MailItem item;
+		item.docIndex = (ItemDocIndex)itemIndex;
+		item.count = count;
+		draft.items.push_back(item);
+	}
+	return draft;
+}
+
+static ErrorType SendMailIn(SqliteGameStore& backend, AccountDirectory& directory, AccountUID sender, const wchar* recipient, const ProfileMail& draft, i32 capacity, i64 expireSec, i64 now, MailSendResult* out)
+{
+	if(!InJob(backend, [&]() { return StoreMailSend(backend, directory, sender, WideString(recipient), draft, capacity, expireSec, now, out); })) return ErrorType::MAIL_WRITE_INVALID_NICKNAME;
+	return out->result;
+}
+
+static i64 MailboxOf(SqliteGameStore& backend, u64 mailId)
+{
+	Statement select(backend.db, "SELECT mailbox FROM mails WHERE mail_id=?1");
+	select.BindInt(1, (i64)mailId);
+	if(select.Step() != StepResult::ROW) return -1;
+	return select.ColumnInt(0);
+}
+
+static void TestMailWriteReadAcrossRestart()
+{
+	const char* path = "test_game_store_mail.db";
+	RemoveDatabase(path);
+	FakeDirectory directory;
+	FillDirectory(&directory);
+
+	WideString longContent;
+	for(i32 i = 0; i < MAIL_CONTENT_MAX_LEN; i++) longContent.push_back((wchar)(L'a' + i % 26));
+	u64 mailId = 0;
+
+	{
+		SqliteGameStore backend;
+		OpenSocial(&backend);
+		backend.Close();
+		CHECK(backend.Open(path));
+		PlayerProfile ignored;
+		CHECK(LoadIn(backend, ALICE, RetailSeed(), &ignored));
+		CHECK(LoadIn(backend, BOB, RetailSeed(), &ignored));
+
+		MailSendResult sent;
+		ProfileMail draft = PlayerDraft(ALICE, L"Alice", L"Hello Bob", longContent.data());
+		CHECK(SendMailIn(backend, directory, ALICE, L"bob", draft, 50, 30 * 86400, 5000, &sent) == ErrorType::SUCCESS);
+		CHECK(sent.targetUID == BOB && sent.targetNickname == L"Bob");
+		CHECK(sent.mail.mailId == 1 && sent.mail.sentAt == 5000 && sent.mail.expireAt == 5000 + 30 * 86400);
+		mailId = sent.mail.mailId;
+
+		MailSendResult missing;
+		CHECK(SendMailIn(backend, directory, ALICE, L"Nobody", draft, 50, 0, 5000, &missing) == ErrorType::MAIL_WRITE_INVALID_NICKNAME);
+
+		MailSendResult self;
+		CHECK(SendMailIn(backend, directory, ALICE, L"Alice", draft, 50, 0, 5001, &self) == ErrorType::SUCCESS);
+		CHECK(self.mail.mailId == 2 && self.mail.expireAt == 0);
+		backend.Close();
+	}
+
+	{
+		SqliteGameStore backend;
+		CHECK(backend.Open(path));
+		PlayerProfile bob;
+		CHECK(LoadIn(backend, BOB, RetailSeed(), &bob));
+		CHECK(bob.mails.size() == 1);
+		const ProfileMail* mail = bob.FindMail(mailId);
+		CHECK(mail != nullptr);
+		if(mail) {
+			CHECK(mail->mailbox == MailBox::MAILBOX_INBOX && !mail->read && mail->kind == MailKind::PLAYER && !mail->gm);
+			CHECK(mail->fromUID == ALICE && mail->fromNickname == L"Alice" && mail->subject == L"Hello Bob");
+			CHECK(mail->content.size() == (size_t)MAIL_CONTENT_MAX_LEN && mail->content == longContent);
+			CHECK(mail->sentAt == 5000 && mail->expireAt == 5000 + 30 * 86400 && !mail->HasAttachment());
+		}
+		MailCounts counts = bob.CountMail();
+		CHECK(counts.inbox == 1 && counts.unreadInbox == 1 && counts.archive == 0);
+
+		CHECK(InJob(backend, [&]() { return backend.MarkMailRead(BOB, mailId); }));
+		CHECK(!InJob(backend, [&]() { return backend.MarkMailRead(ALICE, mailId); }));
+		backend.Close();
+	}
+
+	{
+		SqliteGameStore backend;
+		CHECK(backend.Open(path));
+		PlayerProfile bob, alice;
+		CHECK(LoadIn(backend, BOB, RetailSeed(), &bob));
+		CHECK(LoadIn(backend, ALICE, RetailSeed(), &alice));
+		CHECK(bob.mails.size() == 1 && bob.mails[0].read);
+		CHECK(bob.CountMail().unreadInbox == 0 && bob.CountMail().inbox == 1);
+		CHECK(alice.mails.size() == 1 && alice.mails[0].fromUID == ALICE);
+		backend.Close();
+	}
+
+	RemoveDatabase(path);
+}
+
+static void TestMailBlockedSender()
+{
+	SqliteGameStore backend;
+	OpenSocial(&backend);
+	FakeDirectory directory;
+	FillDirectory(&directory);
+
+	CHECK(Block(backend, BOB, ALICE) == ErrorType::SUCCESS);
+	MailSendResult r;
+	CHECK(SendMailIn(backend, directory, ALICE, L"Bob", PlayerDraft(ALICE, L"Alice", L"hi", L"hi"), 50, 0, 5000, &r) == ErrorType::MAIL_WRITE_BLOCKED);
+	CHECK(SendMailIn(backend, directory, BOB, L"Alice", PlayerDraft(BOB, L"Bob", L"hi", L"hi"), 50, 0, 5000, &r) == ErrorType::SUCCESS);
+	CHECK(SendMailIn(backend, directory, AccountUID::INVALID, L"Bob", SystemDraft(10, 0, 0), 0, 0, 5000, &r) == ErrorType::SUCCESS);
+
+	PlayerProfile bob;
+	CHECK(LoadIn(backend, BOB, RetailSeed(), &bob));
+	CHECK(bob.mails.size() == 1 && bob.mails[0].kind == MailKind::SYSTEM && bob.mails[0].fromUID == AccountUID::INVALID);
+
+	directory.failing = true;
+	CHECK(!InJob(backend, [&]() { return StoreMailSend(backend, directory, CAROL, WideString(L"Bob"), PlayerDraft(CAROL, L"Carol", L"a", L"b"), 50, 0, 5000, &r); }));
+	directory.failing = false;
+
+	CHECK(Unblock(backend, BOB, ALICE) == ErrorType::SUCCESS);
+	CHECK(SendMailIn(backend, directory, ALICE, L"Bob", PlayerDraft(ALICE, L"Alice", L"hi", L"hi"), 50, 0, 5000, &r) == ErrorType::SUCCESS);
+	backend.Close();
+}
+
+static void TestMailCapacity()
+{
+	SqliteGameStore backend;
+	OpenSocial(&backend);
+	FakeDirectory directory;
+	FillDirectory(&directory);
+
+	MailSendResult r;
+	CHECK(SendMailIn(backend, directory, ALICE, L"Carol", PlayerDraft(ALICE, L"Alice", L"1", L"1"), 3, 100, 5000, &r) == ErrorType::SUCCESS);
+	const u64 expiring = r.mail.mailId;
+	CHECK(SendMailIn(backend, directory, ALICE, L"Carol", PlayerDraft(ALICE, L"Alice", L"2", L"2"), 3, 0, 5000, &r) == ErrorType::SUCCESS);
+	CHECK(SendMailIn(backend, directory, BOB, L"Carol", PlayerDraft(BOB, L"Bob", L"3", L"3"), 3, 0, 5000, &r) == ErrorType::SUCCESS);
+	CHECK(SendMailIn(backend, directory, BOB, L"Carol", PlayerDraft(BOB, L"Bob", L"4", L"4"), 3, 0, 5000, &r) == ErrorType::MAIL_SEND_ARCHIVE_FAIL_ARCHIVE_FULL);
+	CHECK(SendMailIn(backend, directory, AccountUID::INVALID, L"Carol", SystemDraft(5, 0, 0), 0, 0, 5000, &r) == ErrorType::SUCCESS);
+	CHECK(SendMailIn(backend, directory, BOB, L"Carol", PlayerDraft(BOB, L"Bob", L"5", L"5"), 3, 0, 5200, &r) == ErrorType::MAIL_SEND_ARCHIVE_FAIL_ARCHIVE_FULL);
+
+	CHECK(InJob(backend, [&]() { return backend.MoveMail(CAROL, 2, MailBox::MAILBOX_ARCHIVE, 5300); }));
+	CHECK(SendMailIn(backend, directory, BOB, L"Carol", PlayerDraft(BOB, L"Bob", L"6", L"6"), 3, 0, 5300, &r) == ErrorType::SUCCESS);
+	CHECK(MailboxOf(backend, expiring) == 0);
+
+	PlayerProfile carol;
+	CHECK(InJob(backend, [&]() { return backend.LoadProfile(CAROL, 5300, RetailSeed(), &carol); }));
+	CHECK(MailboxOf(backend, expiring) == 2);
+	CHECK(carol.MailboxCount(MailBox::MAILBOX_INBOX) == 3 && carol.MailboxCount(MailBox::MAILBOX_ARCHIVE) == 1);
+	CHECK(SendMailIn(backend, directory, BOB, L"Carol", PlayerDraft(BOB, L"Bob", L"7", L"7"), 3, 0, 5300, &r) == ErrorType::MAIL_SEND_ARCHIVE_FAIL_ARCHIVE_FULL);
+	backend.Close();
+}
+
+static void TestMailTextRules()
+{
+	CHECK(CheckMailText(3, 1, 1) == ErrorType::SUCCESS);
+	CHECK(CheckMailText(0, 1, 1) == ErrorType::MAIL_EMPTY_NICKNAME);
+	CHECK(CheckMailText(3, 0, 1) == ErrorType::MAIL_EMPTY_SUBJECT);
+	CHECK(CheckMailText(3, 1, 0) == ErrorType::MAIL_EMPTY_CONTENTS);
+	CHECK(CheckMailText(17, 1, 1) == ErrorType::MAIL_EXCESS_NICKNAME);
+	CHECK(CheckMailText(16, 26, 1) == ErrorType::MAIL_EXCESS_SUBJECT);
+	CHECK(CheckMailText(16, 25, 801) == ErrorType::MAIL_EXCESS_CONTENTS);
+	CHECK(CheckMailText(16, 25, 800) == ErrorType::SUCCESS);
+
+	eastl::vector<MailItem> items;
+	CHECK(CheckSystemMailItems(g_Catalogue, items));
+	MailItem gear;
+	gear.docIndex = (ItemDocIndex)NORMAL_ATT_GEAR;
+	gear.count = 1;
+	items.push_back(gear);
+	CHECK(CheckSystemMailItems(g_Catalogue, items));
+	items[0].docIndex = (ItemDocIndex)999999999;
+	CHECK(!CheckSystemMailItems(g_Catalogue, items));
+	items[0].docIndex = (ItemDocIndex)NORMAL_ATT_GEAR;
+	items[0].count = 0;
+	CHECK(!CheckSystemMailItems(g_Catalogue, items));
+}
+
+static void TestMailMoveAndCounters()
+{
+	SqliteGameStore backend;
+	OpenSocial(&backend);
+	FakeDirectory directory;
+	FillDirectory(&directory);
+
+	MailSendResult r;
+	u64 ids[4];
+	for(i32 i = 0; i < 3; i++) {
+		CHECK(SendMailIn(backend, directory, ALICE, L"Dave", PlayerDraft(ALICE, L"Alice", L"m", L"m"), 50, 1000, 5000 + i, &r) == ErrorType::SUCCESS);
+		ids[i] = r.mail.mailId;
+	}
+	CHECK(SendMailIn(backend, directory, AccountUID::INVALID, L"Dave", SystemDraft(100, NORMAL_ATT_GEAR, 1), 0, 1000, 5010, &r) == ErrorType::SUCCESS);
+	ids[3] = r.mail.mailId;
+
+	PlayerProfile dave;
+	CHECK(LoadIn(backend, DAVE, RetailSeed(), &dave));
+	MailCounts counts = dave.CountMail();
+	CHECK(counts.inbox == 4 && counts.unreadInbox == 4 && counts.archive == 0 && counts.unreadArchive == 0 && counts.shop == 0);
+
+	eastl::vector<u64> moved;
+	CHECK(PlanMailMove(dave, MailMoveType::KEEP, &ids[0], 2, 1, &moved) == ErrorType::MAIL_MOVE_ARCHIVE_FAIL_ARCHIVE_FULL);
+	CHECK(moved.empty());
+
+	const u64 keep[3] = { ids[0], ids[0], 999 };
+	CHECK(PlanMailMove(dave, MailMoveType::KEEP, keep, 3, 50, &moved) == ErrorType::SUCCESS);
+	CHECK(moved.size() == 1 && moved[0] == ids[0]);
+	ApplyMailMove(&dave, MailMoveType::KEEP, moved);
+	CHECK(InJob(backend, [&]() { return WriteMailMove(backend, DAVE, MailMoveType::KEEP, moved, 5100); }));
+	CHECK(dave.FindMail(ids[0])->mailbox == MailBox::MAILBOX_ARCHIVE && dave.FindMail(ids[0])->expireAt == 0);
+	counts = dave.CountMail();
+	CHECK(counts.inbox == 3 && counts.unreadInbox == 3 && counts.archive == 1 && counts.unreadArchive == 1);
+
+	CHECK(PlanMailMove(dave, MailMoveType::KEEP, &ids[0], 1, 50, &moved) == ErrorType::MAIL_MOVE_ARCHIVE_FAIL_ALREADY_ARCHIVED);
+	CHECK(PlanMailMove(dave, MailMoveType::DISCARD, &ids[3], 1, 50, &moved) == ErrorType::MAIL_MOVE_DELETE_FAIL_HAS_ITEM);
+
+	const u64 del[2] = { ids[1], ids[0] };
+	CHECK(PlanMailMove(dave, MailMoveType::DISCARD, del, 2, 50, &moved) == ErrorType::SUCCESS);
+	CHECK(moved.size() == 2);
+	ApplyMailMove(&dave, MailMoveType::DISCARD, moved);
+	CHECK(InJob(backend, [&]() { return WriteMailMove(backend, DAVE, MailMoveType::DISCARD, moved, 5200); }));
+	CHECK(!InJob(backend, [&]() { return WriteMailMove(backend, DAVE, MailMoveType::DISCARD, moved, 5200); }));
+
+	dave.FindMail(ids[2])->read = true;
+	CHECK(InJob(backend, [&]() { return backend.MarkMailRead(DAVE, ids[2]); }));
+	counts = dave.CountMail();
+	CHECK(counts.inbox == 2 && counts.unreadInbox == 1 && counts.archive == 0);
+
+	PlayerProfile reloaded;
+	CHECK(LoadIn(backend, DAVE, RetailSeed(), &reloaded));
+	CHECK(reloaded.mails.size() == 2 && reloaded.FindMail(ids[2]) && reloaded.FindMail(ids[3]));
+	CHECK(reloaded.FindMail(ids[2]) && reloaded.FindMail(ids[2])->read);
+	counts = reloaded.CountMail();
+	CHECK(counts.inbox == 2 && counts.unreadInbox == 1);
+	CHECK(MailboxOf(backend, ids[0]) == 2 && MailboxOf(backend, ids[1]) == 2);
+	backend.Close();
+}
+
+static void TestMailExpiry()
+{
+	SqliteGameStore backend;
+	OpenSocial(&backend);
+	FakeDirectory directory;
+	FillDirectory(&directory);
+
+	MailSendResult r;
+	CHECK(SendMailIn(backend, directory, AccountUID::INVALID, L"Alice", SystemDraft(500, NORMAL_ATT_GEAR, 1), 0, 100, 5000, &r) == ErrorType::SUCCESS);
+	const u64 expiring = r.mail.mailId;
+	CHECK(SendMailIn(backend, directory, BOB, L"Alice", PlayerDraft(BOB, L"Bob", L"keep", L"keep"), 50, 100, 5000, &r) == ErrorType::SUCCESS);
+	const u64 kept = r.mail.mailId;
+	CHECK(InJob(backend, [&]() { return backend.MoveMail(ALICE, kept, MailBox::MAILBOX_ARCHIVE, 5050); }));
+	CHECK(SendMailIn(backend, directory, BOB, L"Alice", PlayerDraft(BOB, L"Bob", L"later", L"later"), 50, 1000, 5000, &r) == ErrorType::SUCCESS);
+	const u64 later = r.mail.mailId;
+
+	PlayerProfile alice;
+	CHECK(InJob(backend, [&]() { return backend.LoadProfile(ALICE, 5099, RetailSeed(), &alice); }));
+	CHECK(alice.mails.size() == 3);
+	eastl::vector<u64> expired;
+	CollectExpiredMail(alice, 5099, &expired);
+	CHECK(expired.empty());
+	CollectExpiredMail(alice, 5100, &expired);
+	CHECK(expired.size() == 1 && expired[0] == expiring);
+
+	CHECK(InJob(backend, [&]() { return backend.LoadProfile(ALICE, 5100, RetailSeed(), &alice); }));
+	CHECK(alice.mails.size() == 2 && !alice.FindMail(expiring) && alice.FindMail(kept) && alice.FindMail(later));
+	CHECK(MailboxOf(backend, expiring) == 2 && MailboxOf(backend, kept) == 1 && MailboxOf(backend, later) == 0);
+	CHECK(alice.FindMail(kept)->expireAt == 0);
+
+	CHECK(InJob(backend, [&]() { return backend.LoadProfile(ALICE, 99999, RetailSeed(), &alice); }));
+	CHECK(alice.mails.size() == 1 && alice.FindMail(kept));
+	backend.Close();
+}
+
+static void TestMailTakeAttachments()
+{
+	const char* path = "test_game_store_mail_take.db";
+	RemoveDatabase(path);
+	FakeDirectory directory;
+	FillDirectory(&directory);
+	ProfileItem takenGear;
+
+	{
+		SqliteGameStore backend;
+		GameStore store;
+		CHECK(store.Start(&backend, path, SocialOptions(&directory)));
+
+		PlayerProfile bob;
+		CHECK(LoadVia(store, 1, BOB, &bob));
+		CHECK(bob.gold == 1000 && bob.items.size() == 2);
+
+		ProfileMail draft = SystemDraft(500, NORMAL_ATT_GEAR, 1);
+		MailItem coins;
+		coins.docIndex = (ItemDocIndex)JUKEBOX_COIN;
+		coins.count = 150;
+		draft.items.push_back(coins);
+		draft.ccoin = 7;
+		MailSendResult sent;
+		CHECK(RunTask(store, "SystemMail", [&](GameStoreBackend& b, AccountDirectory& d) { return StoreMailSend(b, d, AccountUID::INVALID, WideString(L"Bob"), draft, 0, 0, 6000, &sent); }));
+		CHECK(sent.result == ErrorType::SUCCESS);
+		bob.AddMail(sent.mail);
+
+		i64 ledgerBefore = -1;
+		store.QueueWrite("Count", [&](GameStoreBackend&) { ledgerBefore = CountLedger(backend, BOB); return true; });
+
+		MailTakePlan plan;
+		CHECK(PlanMailTake(g_Catalogue, bob, sent.mail.mailId, store.ItemUIDs(), &plan) == ErrorType::SUCCESS);
+		CHECK(plan.money == 500 && plan.ccoin == 7 && plan.items.size() == 3 && plan.taken.size() == 2 && plan.remain.empty());
+		CHECK(plan.slots.size() == 2);
+		if(plan.items.size() == 3) {
+			takenGear = plan.items[0];
+			CHECK(takenGear.slot == InventorySlot(0, 2) && takenGear.propertyGroup == 721003101 && takenGear.properties.size() == 1);
+			CHECK(plan.items[1].docIndex == (ItemDocIndex)JUKEBOX_COIN && plan.items[1].count == 99 && plan.items[1].slot == InventorySlot(1, 0));
+			CHECK(plan.items[2].count == 51 && plan.items[2].slot == InventorySlot(1, 1));
+		}
+		ApplyMailTake(&bob, plan);
+		CHECK(bob.gold == 1500 && bob.ccoin == 37 && bob.items.size() == 5 && !bob.FindMail(sent.mail.mailId)->HasAttachment());
+		store.QueueWrite("MailTake", [plan](GameStoreBackend& b) { return WriteMailTake(b, BOB, plan, 6100); });
+
+		LedgerRow last = {};
+		i64 ledgerAfter = -1;
+		store.QueueWrite("Count", [&](GameStoreBackend&) { ledgerAfter = CountLedger(backend, BOB); return LastLedger(backend, BOB, &last); });
+
+		MailTakePlan again;
+		CHECK(PlanMailTake(g_Catalogue, bob, sent.mail.mailId, store.ItemUIDs(), &again) == ErrorType::MAIL_GET_ATTACHMENT_NO_ATTACHMENT);
+		CHECK(PlanMailTake(g_Catalogue, bob, 4242, store.ItemUIDs(), &again) == ErrorType::MAIL_GET_ATTACHMENT_NO_ATTACHMENT);
+
+		store.Shutdown();
+		CHECK(store.FailedJobCount() == 0);
+		CHECK(ledgerAfter == ledgerBefore + 5);
+		CHECK(last.asset == (i64)LedgerAsset::ITEM && last.reason == (i64)AssetChangeReason::MAIL_ATTACHMENT && last.docIndex == JUKEBOX_COIN && last.delta == 51);
+	}
+
+	{
+		SqliteGameStore backend;
+		CHECK(backend.Open(path));
+		PlayerProfile bob;
+		CHECK(LoadIn(backend, BOB, RetailSeed(), &bob));
+		CHECK(bob.gold == 1500 && bob.ccoin == 37 && bob.items.size() == 5);
+		const ProfileItem* gear = bob.FindItem(takenGear.uid);
+		CHECK(gear && gear->docIndex == (ItemDocIndex)NORMAL_ATT_GEAR && gear->properties.size() == 1);
+		CHECK(bob.mails.size() == 1);
+		if(bob.mails.size() == 1) {
+			const ProfileMail& mail = bob.mails[0];
+			CHECK(mail.money == 0 && mail.ccoin == 0 && mail.items.size() == 2 && mail.items[0].taken && mail.items[1].taken && !mail.HasAttachment());
+		}
+		backend.Close();
+	}
+
+	RemoveDatabase(path);
+}
+
+static void TestMailTakePartialAndRefused()
+{
+	SqliteGameStore backend;
+	OpenSocial(&backend);
+	FakeDirectory directory;
+	FillDirectory(&directory);
+
+	PlayerProfile carol;
+	CHECK(LoadIn(backend, CAROL, RetailSeed(), &carol));
+	ItemUIDAllocator& uids = backend.itemUIDs;
+	for(i32 i = 2; i < 24; i++) {
+		const ProfileItem filler = MakeItem(uids.Next(), InvenType::INVENTORY, InventorySlot(0, i), UNIQUE_ATT_GEAR, 1);
+		CHECK(InJob(backend, [&]() { return backend.AddItem(CAROL, filler, Note(AssetChangeReason::UNKNOWN)); }));
+	}
+
+	ProfileMail draft = SystemDraft(0, NORMAL_ATT_GEAR, 1);
+	MailItem coins;
+	coins.docIndex = (ItemDocIndex)JUKEBOX_COIN;
+	coins.count = 3;
+	draft.items.push_back(coins);
+	MailSendResult mixed;
+	CHECK(SendMailIn(backend, directory, AccountUID::INVALID, L"Carol", draft, 0, 0, 7000, &mixed) == ErrorType::SUCCESS);
+	MailSendResult gearOnly;
+	CHECK(SendMailIn(backend, directory, AccountUID::INVALID, L"Carol", SystemDraft(0, NORMAL_ATT_GEAR, 1), 0, 0, 7000, &gearOnly) == ErrorType::SUCCESS);
+
+	CHECK(LoadIn(backend, CAROL, RetailSeed(), &carol));
+	CHECK(carol.FreeSlotCount(0) == 0 && carol.mails.size() == 2);
+
+	const u32 seqBefore = uids.LastSeq();
+	MailTakePlan refused;
+	CHECK(PlanMailTake(g_Catalogue, carol, gearOnly.mail.mailId, uids, &refused) == ErrorType::MAIL_GET_ATTACHMENT_NOT_ENOUGH_INVENTORY);
+	CHECK(refused.taken.empty() && refused.remain.size() == 1 && uids.LastSeq() == seqBefore);
+
+	MailTakePlan partial;
+	CHECK(PlanMailTake(g_Catalogue, carol, mixed.mail.mailId, uids, &partial) == ErrorType::SUCCESS);
+	CHECK(partial.taken.size() == 1 && partial.taken[0].docIndex == (ItemDocIndex)JUKEBOX_COIN && partial.taken[0].count == 3);
+	CHECK(partial.remain.size() == 1 && partial.remain[0].docIndex == (ItemDocIndex)NORMAL_ATT_GEAR);
+	CHECK(partial.slots.size() == 1 && partial.slots[0] == 1);
+	ApplyMailTake(&carol, partial);
+	CHECK(InJob(backend, [&]() { return WriteMailTake(backend, CAROL, partial, 7100); }));
+	CHECK(carol.FindMail(mixed.mail.mailId)->HasAttachment());
+
+	eastl::vector<u64> moved;
+	CHECK(PlanMailMove(carol, MailMoveType::DISCARD, &mixed.mail.mailId, 1, 50, &moved) == ErrorType::MAIL_MOVE_DELETE_FAIL_HAS_ITEM);
+
+	PlayerProfile reloaded;
+	CHECK(LoadIn(backend, CAROL, RetailSeed(), &reloaded));
+	const ProfileMail* mail = reloaded.FindMail(mixed.mail.mailId);
+	CHECK(mail && mail->items.size() == 2 && !mail->items[0].taken && mail->items[1].taken);
+	CHECK(reloaded.items.size() == 25);
+	backend.Close();
+}
+
+static void TestMailTakeTopsUpStacks()
+{
+	SqliteGameStore backend;
+	OpenSocial(&backend);
+	FakeDirectory directory;
+	FillDirectory(&directory);
+
+	const ItemInfo* info = g_Catalogue.FindItem((ItemDocIndex)JUKEBOX_COIN);
+	CHECK(info && info->maxStack == 99 && info->inventoryTab >= 0);
+	if(!info || info->inventoryTab < 0) return;
+	const i32 tab = info->inventoryTab;
+
+	PlayerProfile carol;
+	CHECK(LoadIn(backend, CAROL, RetailSeed(), &carol));
+	ItemUIDAllocator& uids = backend.itemUIDs;
+	const ProfileItem low = MakeItem(uids.Next(), InvenType::INVENTORY, InventorySlot(tab, 0), JUKEBOX_COIN, 90);
+	CHECK(InJob(backend, [&]() { return backend.AddItem(CAROL, low, Note(AssetChangeReason::UNKNOWN)); }));
+
+	ProfileMail draft = SystemDraft(0, JUKEBOX_COIN, 5);
+	MailItem more;
+	more.docIndex = (ItemDocIndex)JUKEBOX_COIN;
+	more.count = 10;
+	draft.items.push_back(more);
+	MailSendResult sent;
+	CHECK(SendMailIn(backend, directory, AccountUID::INVALID, L"Carol", draft, 0, 0, 7000, &sent) == ErrorType::SUCCESS);
+
+	CHECK(LoadIn(backend, CAROL, RetailSeed(), &carol));
+	CHECK(carol.FindItem(low.uid) && carol.FindItem(low.uid)->count == 90);
+
+	MailTakePlan plan;
+	CHECK(PlanMailTake(g_Catalogue, carol, sent.mail.mailId, uids, &plan) == ErrorType::SUCCESS);
+	CHECK(plan.taken.size() == 2 && plan.remain.empty() && plan.slots.size() == 2);
+	CHECK(plan.grown.size() == 1 && plan.grown[0].uid == low.uid && plan.grown[0].count == 9);
+	CHECK(plan.items.size() == 1 && plan.items[0].count == 6 && plan.items[0].slot == InventorySlot(tab, 1));
+	CHECK(carol.FindItem(low.uid)->count == 90);
+
+	ApplyMailTake(&carol, plan);
+	CHECK(carol.FindItem(low.uid)->count == 99 && !carol.FindMail(sent.mail.mailId)->HasAttachment());
+	CHECK(InJob(backend, [&]() { return WriteMailTake(backend, CAROL, plan, 7100); }));
+
+	PlayerProfile reloaded;
+	CHECK(LoadIn(backend, CAROL, RetailSeed(), &reloaded));
+	CHECK(reloaded.FindItem(low.uid) && reloaded.FindItem(low.uid)->count == 99);
+	CHECK(plan.items.size() == 1 && reloaded.FindItem(plan.items[0].uid) && reloaded.FindItem(plan.items[0].uid)->count == 6);
+	const ProfileMail* mail = reloaded.FindMail(sent.mail.mailId);
+	CHECK(mail && !mail->HasAttachment());
+	backend.Close();
+}
+
+static void TestMailTakeRollsBack()
+{
+	SqliteGameStore backend;
+	GameStore store;
+	FakeDirectory directory;
+	FillDirectory(&directory);
+	CHECK(store.Start(&backend, ":memory:", SocialOptions(&directory)));
+
+	PlayerProfile dave;
+	CHECK(LoadVia(store, 1, DAVE, &dave));
+
+	MailSendResult sent;
+	CHECK(RunTask(store, "SystemMail", [&](GameStoreBackend& b, AccountDirectory& d) { return StoreMailSend(b, d, AccountUID::INVALID, WideString(L"Dave"), SystemDraft(300, NORMAL_ATT_GEAR, 1), 0, 0, 8000, &sent); }));
+	dave.AddMail(sent.mail);
+
+	MailTakePlan plan;
+	CHECK(PlanMailTake(g_Catalogue, dave, sent.mail.mailId, store.ItemUIDs(), &plan) == ErrorType::SUCCESS);
+	CHECK(plan.items.size() == 1);
+	if(plan.items.size() != 1) {
+		store.Shutdown();
+		return;
+	}
+
+	const ProfileItem squatter = MakeItem(store.AllocateItemUID(), InvenType::INVENTORY, plan.items[0].slot, UNIQUE_ATT_GEAR, 1);
+	store.QueueWrite("Squat", [squatter](GameStoreBackend& b) { return b.AddItem(DAVE, squatter, Note(AssetChangeReason::UNKNOWN)); });
+	i64 ledgerBefore = -1, ledgerAfter = -1;
+	store.QueueWrite("Count", [&](GameStoreBackend&) { ledgerBefore = CountLedger(backend, DAVE); return true; });
+	store.QueueWrite("MailTake", [plan](GameStoreBackend& b) { return WriteMailTake(b, DAVE, plan, 8100); });
+	store.QueueWrite("Count", [&](GameStoreBackend&) { ledgerAfter = CountLedger(backend, DAVE); return true; });
+
+	PlayerProfile reloaded;
+	CHECK(LoadVia(store, 2, DAVE, &reloaded));
+	CHECK(store.FailedJobCount() == 1);
+	CHECK(ledgerBefore >= 0 && ledgerAfter == ledgerBefore);
+	CHECK(reloaded.gold == 1000 && reloaded.items.size() == 3 && !reloaded.FindItem(plan.items[0].uid));
+	const ProfileMail* mail = reloaded.FindMail(sent.mail.mailId);
+	CHECK(mail && mail->money == 300 && mail->items.size() == 1 && !mail->items[0].taken);
+	store.Shutdown();
+}
+
+int main(int argc, char** argv)
+{
+	PlatformInit();
+	LogInit("test_game_store.log");
+
+	TestJobsRunInOrder();
+	TestLoadSeesEarlierWrites();
+	TestFailedJobRollsBack();
+	TestShutdownDrains();
+	TestRestartAfterShutdown();
+	TestRetailSeed();
+	TestDevSeed();
+	TestExistingPlayerWithoutMastersIsSeeded();
+	TestSetLeaderAndRefuseUnowned();
+	TestLeaderSurvivesRestart();
+	TestSeedInMemory();
+	TestSettingsDefaultWhenAbsent();
+	TestSettingsSurviveRestart();
+	TestSettingsRefused();
+	TestStatusMessageRule();
+	TestLastLogout();
+	TestTutorialState();
+	TestStaffType();
+	TestWalletSeed();
+	TestGrantAndSpend();
+	TestLedgerInSameTransaction();
+	TestItemAddRemoveMove();
+	TestItemSwapAndMerge();
+	TestItemSplitInOneJob();
+	TestInventoryExpandJob();
+	TestItemUIDsUniqueAcrossRestart();
+	TestFriendRequestAcceptRoundTrip();
+	TestFriendRefuse();
+	TestFriendRemove();
+	TestFriendFavoriteAndComrade();
+	TestBlockPreventsRequest();
+	TestSocialLimits();
+	TestSocialReloadAcrossRestart();
+	TestStoreSeqOrdersLoadsAndTasks();
+	TestNicknameRules();
+
+	if(!LoadCatalogue()) {
+		LOG("FAILED: item catalogue did not load from gamedata (run from build/)");
+		return 1;
+	}
+	TestShopCatalogue();
+	TestShopBuyRefusals();
+	TestShopSellRefusals();
+	TestItemGrantTopsUpStacks();
+	TestShopBuyAndSellPersist();
+	TestShopBuyRollsBackWhenItemInsertFails();
+	TestShopSellRollsBackWhenGrantFails();
+	TestMailWriteReadAcrossRestart();
+	TestMailBlockedSender();
+	TestMailCapacity();
+	TestMailTextRules();
+	TestMailMoveAndCounters();
+	TestMailExpiry();
+	TestMailTakeAttachments();
+	TestMailTakePartialAndRefused();
+	TestMailTakeTopsUpStacks();
+	TestMailTakeRollsBack();
+
+	if(failures > 0) {
+		LOG("test_game_store: %d check(s) failed", failures);
+		return 1;
+	}
+	LOG("test_game_store: all checks passed");
+	return 0;
+}

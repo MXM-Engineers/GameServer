@@ -289,11 +289,11 @@ class ClientSerializer:
         print('}')
     def serialize_60017(netid, p: common.PacketReader):
         print('CQ_SellShopItem {')
-        print('    shopRef=%d' % p.read_u32())
+        print('    localActorID=%d' % p.read_u32())
         n = p.read_u16()
-        print('    sellEntries_count=%d' % n)
+        print('    sellItems_count=%d' % n)
         for _ in range(n):
-            print('        (%d, %d)' % (p.read_u32(), p.read_u32()))
+            print('        itemUID=0x%08x count=%d' % (p.read_u32(), p.read_u32()))
         print('}')
     
     def serialize_60020(netid, p: common.PacketReader):
@@ -320,9 +320,9 @@ class ClientSerializer:
         print('}')
     def serialize_60029(netid, p: common.PacketReader):
         print('CQ_BuyShopItem {')
-        print('    field1=%d' % p.read_u32())
-        print('    field2=%d' % p.read_u32())
-        print('    field3=%d' % p.read_u32())
+        print('    localActorID=%d' % p.read_u32())
+        print('    itemDocIndex=%d' % p.read_u32())
+        print('    count=%d' % p.read_u32())
         print('}')
     def serialize_60030(netid, p: common.PacketReader):
         print('CQ_BuyCShopItem {')
@@ -336,7 +336,7 @@ class ClientSerializer:
         print('}')
     def serialize_60036(netid, p: common.PacketReader):
         print('CN_RequestShopItemList {')
-        print('    field1=%d' % p.read_u32())
+        print('    creatureDocIndex=%d' % p.read_u32())
         print('}')
     def serialize_60037(netid, p: common.PacketReader):
         print('CQ_ItemChange {')
@@ -530,11 +530,11 @@ class ClientSerializer:
         print('}')
     def serialize_60105(netid, p: common.PacketReader):
         print('CQ_InventoryExpand {')
-        print('    field1=%d' % p.read_u32())
+        print('    invenTab=%d' % p.read_u32())
         print('}')
     def serialize_60106(netid, p: common.PacketReader):
-        print('CQ_InventoryRearrange {')
-        print('    field1=%d' % p.read_u32())
+        print('CN_InventoryRearrange {')
+        print('    invenTab=%d' % p.read_u32())
         print('}')
     def serialize_60107(netid, p: common.PacketReader):
         print('Cl_60107 {')
@@ -611,11 +611,11 @@ class ClientSerializer:
         print('    field2=%d' % p.read_u32())
         print('}')
     def serialize_60116(netid, p: common.PacketReader):
-        print('Cl_60116 {')
-        print('    field1=%s' % p.read_wstr())
+        print('CQ_FriendRequest {')
+        print('    nickname=%s' % p.read_wstr())
         print('}')
     def serialize_60119(netid, p: common.PacketReader):
-        print('Cl_60119 {')
+        print('CQ_FriendRequestLeaderInfo {')
         print('    field1=%s' % p.read_wstr())
         print('}')
     def serialize_60120(netid, p: common.PacketReader):
@@ -651,7 +651,7 @@ class ClientSerializer:
         print('    field1=%s' % p.read_wstr())
         print('}')
     def serialize_60128(netid, p: common.PacketReader):
-        print('CN_UNKNOWN_60128 {')
+        print('CQ_CommunityBlockRemove {')
         print('    field1=%s' % p.read_wstr())
         print('}')
     def serialize_60129(netid, p: common.PacketReader):
@@ -1037,19 +1037,19 @@ class ClientSerializer:
         print('    field13=%d' % p.read_u32())
         print('}')
     def serialize_60207(netid, p: common.PacketReader):
-        print('Cl_60207 {')
-        print('    field1=%d' % p.read_u32())
-        print('    field2=%d' % p.read_u32())
-        print('    field3=%d' % p.read_u32())
-        print('    field4=%d' % p.read_u32())
-        print('    field5=%d' % p.read_u32())
+        print('CQ_WarehouseItemChange {')
+        print('    itemUID=0x%08x' % p.read_u32())
+        print('    srcInvenType=%d' % p.read_i32())
+        print('    dstInvenType=%d' % p.read_i32())
+        print('    dstSlot=%d' % p.read_u32())
+        print('    count=%d' % p.read_i32())
         print('}')
     def serialize_60208(netid, p: common.PacketReader):
         print('CN_UNKNOWN_60208 {')
         print('    field1=%d' % p.read_u32())
         print('}')
     def serialize_60209(netid, p: common.PacketReader):
-        print('CN_UNKNOWN_60209 {')
+        print('CQ_WarehouseExpand {')
         print('    field1=%d' % p.read_u32())
         print('}')
     def serialize_60210(netid, p: common.PacketReader):
@@ -1072,13 +1072,13 @@ class ClientSerializer:
 
     def serialize_60219(netid, p: common.PacketReader):
         print('CQ_MailWrite {')
-        print('    field1=%s' % p.read_wstr())
-        print('    field2=%s' % p.read_wstr())
-        print('    field3=%s' % p.read_wstr())
+        print('    nickname=%s' % p.read_wstr())
+        print('    subject=%s' % p.read_wstr())
+        print('    content=%s' % p.read_wstr())
         print('}')
     def serialize_60220(netid, p: common.PacketReader):
         print('CQ_MailRead {')
-        print('    field1=%d' % p.read_i64())
+        print('    mailUID=%d' % p.read_i64())
         print('}')
     def serialize_60221(netid, p: common.PacketReader):
         print('CQ_MailGetAttachment {')
@@ -1087,14 +1087,14 @@ class ClientSerializer:
     def serialize_60222(netid, p: common.PacketReader):
         print('CQ_MailGetAttachmentMulti {')
         n = p.read_u16()
-        print('    attachmentUIDs_count=%d' % n)
+        print('    mailUIDs_count=%d' % n)
         for _ in range(n):
             print('        0x%016x' % int.from_bytes(p.read_raw(8), 'little'))
         print('}')
     
     def serialize_60223(netid, p: common.PacketReader):
         print('CQ_MailMove {')
-        print('    unkFlag=%d' % p.read_u8())
+        print('    moveType=%d' % p.read_u8())
         n = p.read_u16()
         print('    mailUIDs_count=%d' % n)
         for _ in range(n):
@@ -1102,7 +1102,7 @@ class ClientSerializer:
         print('}')
     
     def serialize_60226(netid, p: common.PacketReader):
-        print('CQ_WarehouseItemDelete {')
+        print('Cl_60226 {')
         print('    field1=%d' % p.read_u32())
         print('}')
     def serialize_60227(netid, p: common.PacketReader):
@@ -1116,9 +1116,9 @@ class ClientSerializer:
         print('}')
 
     def serialize_60230(netid, p: common.PacketReader):
-        print('Cl_60230 {')
-        print('    field1=%d' % p.read_u32())
-        print('    field2=%d' % p.read_u32())
+        print('CQ_WarehouseItemDelete {')
+        print('    itemUID=0x%08x' % p.read_u32())
+        print('    count=%d' % p.read_u32())
         print('}')
     def serialize_60232(netid, p: common.PacketReader):
         print('Cl_60232 {')
@@ -1591,9 +1591,9 @@ class ClientSerializer:
         print('}')
     
     def serialize_60313(netid, p: common.PacketReader):
-        print('CQ_UNKNOWN_60313 {')
-        print('    field1=%s' % p.read_wstr())
-        print('    field2=%d' % int.from_bytes(p.read_raw(8), 'little'))
+        print('CQ_MailReportSpam {')
+        print('    senderNickname=%s' % p.read_wstr())
+        print('    mailUID=%d' % int.from_bytes(p.read_raw(8), 'little'))
         print('    field3=%s' % p.read_wstr())
         print('    field4=%s' % p.read_wstr())
         print('    field5=%s' % p.read_str())
@@ -1689,13 +1689,13 @@ class ClientSerializer:
         print('}')
     def serialize_60117(netid, p: common.PacketReader):
         print('CQ_FriendRequestRespond {')
-        print('    playerName=%s' % p.read_wstr())
-        print('    accepted=%d' % p.read_u8())
+        print('    nickname=%s' % p.read_wstr())
+        print('    accept=%d' % p.read_u8())
         print('}')
 
     def serialize_60118(netid, p: common.PacketReader):
-        print('Cl_60118 {')
-        print('    field1=%d' % p.read_u32())
+        print('CQ_FriendStateChange {')
+        print('    state=%d' % p.read_u32())
         print('}')
     def serialize_60131(netid, p: common.PacketReader):
         print('Cl_60131 {')
@@ -1743,7 +1743,7 @@ class ClientSerializer:
         print('CQ_RewardRequestFinish {')
         print('}')
     def serialize_60224(netid, p: common.PacketReader):
-        print('Cl_60224 {')
+        print('CQ_MailGetNewMail {')
         print('}')
     def serialize_60225(netid, p: common.PacketReader):
         print('CQ_RequestMissionList {')

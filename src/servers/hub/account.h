@@ -2,17 +2,27 @@
 #include <common/inner_protocol.h>
 #include <common/utils.h>
 #include <common/network.h> // MAX_CLIENTS
+#include <storage/game_store.h>
+
+struct AccountLogin
+{
+	WideString nickname;
+	WideString guildTag;
+	PlayerProfile profile;
+	bool profileStored = false;
+};
 
 struct Account
 {
 	const AccountUID UID;
 	WideString nickname;
 	WideString guildTag;
-	i32 leaderMasterID;
-
-	// TODO: add to this
+	PlayerProfile profile;
+	bool profileStored = false;
 
 	Account(AccountUID accountUID_): UID(accountUID_) {}
+
+	void ApplyLogin(const AccountLogin& login);
 };
 
 

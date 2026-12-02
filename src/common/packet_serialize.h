@@ -59,7 +59,9 @@ inline const char* PacketSerialize<Cl::CQ_UserLogin>(const void* packetData, con
 
 	SER("CQ_UserLogin(%d, %d) :: {", Cl::CQ_UserLogin::NET_ID, packetSize);
 	SER("	nick='%ls'", buff.ReadWideStringObj().data());
-	SER("	password='%ls'", buff.ReadWideStringObj().data());
+	u16 passwordLen = 0;
+	buff.ReadWideStringObj(&passwordLen);
+	SER("	password=<%d chars>", passwordLen);
 	SER("	type='%ls'", buff.ReadWideStringObj().data());
 	SER("	extra='%ls'", buff.ReadWideStringObj().data());
 	SER("	unknown=%u", buff.Read<u32>());
@@ -853,6 +855,43 @@ inline const char* PacketSerialize<Sv::SN_ProfileCharacters>(const void* packetD
 	return str.data();
 }
 
+namespace PS
+{
+	template<typename String>
+	inline void SerializeProfileItems(String& str, ConstBuffer& buff)
+	{
+		const u16 count = buff.Read<u16>();
+		SER("	items(%d)=[", count);
+
+		for(int i = 0; i < count; i++) {
+			SER("	{");
+			SER("		itemID=0x%08x", buff.Read<i32>());
+			SER("		invenType=%u", buff.Read<u8>());
+			SER("		slot=%d", buff.Read<i32>());
+			SER("		itemIndex=%d", buff.Read<i32>());
+			SER("		count=%d", buff.Read<i32>());
+			SER("		propertyGroupIndex=%d", buff.Read<i32>());
+			SER("		isLifeTimeAbsolute=%u", buff.Read<u8>());
+			SER("		lifeEndTimeUTC=%lld", buff.Read<i64>());
+			const u16 propCount = buff.Read<u16>();
+			SER("		properties(%d)=[", propCount);
+			for(int p = 0; p < propCount; p++) {
+				SER("		{");
+				SER("			type=%u", buff.Read<u8>());
+				SER("			typeDetail=%d", buff.Read<i32>());
+				SER("			valueType=%u", buff.Read<u8>());
+				SER("			value=%f", buff.Read<f32>());
+				SER("			fixed=%u", buff.Read<u8>());
+				SER("		},");
+			}
+			SER("		]");
+			SER("	},");
+		}
+
+		SER("	]");
+	}
+}
+
 template<>
 inline const char* PacketSerialize<Sv::SN_ProfileItems>(const void* packetData, const i32 packetSize)
 {
@@ -861,36 +900,203 @@ inline const char* PacketSerialize<Sv::SN_ProfileItems>(const void* packetData, 
 
 	SER("SN_ProfileItems(%d, %d) :: {", Sv::SN_ProfileItems::NET_ID, packetSize);
 	SER("	packetNum=%d", buff.Read<u8>());
+	PS::SerializeProfileItems(str, buff);
+	SER("}");
 
-	const u16 count = buff.Read<u16>();
-	SER("	items(%d)=[", count);
+	return str.data();
+}
 
-	for(int i = 0; i < count; i++) {
-		SER("	{");
-		SER("		itemID=0x%08x", buff.Read<i32>());
-		SER("		invenType=%u", buff.Read<u8>());
-		SER("		slot=%d", buff.Read<i32>());
-		SER("		itemIndex=0x%08x", buff.Read<i32>());
-		SER("		count=%d", buff.Read<i32>());
-		SER("		propertyGroupIndex=%d", buff.Read<i32>());
-		SER("		isLifeTimeAbsolute=%u", buff.Read<u8>());
-		SER("		lifeEndTimeUTC=%lld", buff.Read<i64>());
-		const u16 propCount = buff.Read<u16>();
-		SER("		properties(%d)=[", propCount);
-		for(int p = 0; p < propCount; p++) {
-			SER("		{");
-			SER("			type=%u", buff.Read<u8>());
-			SER("			typeDetail=%d", buff.Read<i32>());
-			SER("			valueType=%u", buff.Read<u8>());
-			SER("			value=%f", buff.Read<f32>());
-			SER("			fixed=%u", buff.Read<u8>());
-			SER("		},");
-		}
-		SER("		]");
-		SER("	},");
-	}
+template<>
+inline const char* PacketSerialize<Sv::SN_WarehouseItems>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
 
-	SER("	]");
+	SER("SN_WarehouseItems(%d, %d) :: {", Sv::SN_WarehouseItems::NET_ID, packetSize);
+	PS::SerializeProfileItems(str, buff);
+	SER("}");
+
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SN_ItemUpdate>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+
+	SER("SN_ItemUpdate(%d, %d) :: {", Sv::SN_ItemUpdate::NET_ID, packetSize);
+	PS::SerializeProfileItems(str, buff);
+	SER("	context=%u", buff.Read<u32>());
+	SER("}");
+
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SN_CCoin>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+
+	SER("SN_CCoin(%d, %d) :: {", Sv::SN_CCoin::NET_ID, packetSize);
+	SER("	amount=%lld", buff.Read<i64>());
+	SER("	nReason=%u", buff.Read<u32>());
+	SER("}");
+
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_ItemDelete>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+
+	SER("SA_ItemDelete(%d, %d) :: {", Sv::SA_ItemDelete::NET_ID, packetSize);
+	SER("	result=%u", buff.Read<u32>());
+	SER("}");
+
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_WarehouseItemDelete>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+
+	SER("SA_WarehouseItemDelete(%d, %d) :: {", Sv::SA_WarehouseItemDelete::NET_ID, packetSize);
+	SER("	result=%u", buff.Read<u32>());
+	SER("}");
+
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_WarehouseItemChange>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+
+	SER("SA_WarehouseItemChange(%d, %d) :: {", Sv::SA_WarehouseItemChange::NET_ID, packetSize);
+	SER("	orgItemID=0x%08x", buff.Read<u32>());
+	SER("	orgInvenType=%u", buff.Read<u32>());
+	SER("	targetInvenType=%u", buff.Read<u32>());
+	SER("	targetSlot=%u", buff.Read<u32>());
+	SER("	nErrorType=%u", buff.Read<u32>());
+	SER("}");
+
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_ItemDelete>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+
+	SER("CQ_ItemDelete(%d, %d) :: {", Cl::CQ_ItemDelete::NET_ID, packetSize);
+	SER("	itemUID=0x%08x", buff.Read<u32>());
+	SER("	count=%u", buff.Read<u32>());
+	SER("}");
+
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_WarehouseItemDelete>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+
+	SER("CQ_WarehouseItemDelete(%d, %d) :: {", Cl::CQ_WarehouseItemDelete::NET_ID, packetSize);
+	SER("	itemUID=0x%08x", buff.Read<u32>());
+	SER("	count=%u", buff.Read<u32>());
+	SER("}");
+
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_WarehouseItemChange>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+
+	SER("CQ_WarehouseItemChange(%d, %d) :: {", Cl::CQ_WarehouseItemChange::NET_ID, packetSize);
+	SER("	itemUID=0x%08x", buff.Read<u32>());
+	SER("	srcInvenType=%d", buff.Read<i32>());
+	SER("	dstInvenType=%d", buff.Read<i32>());
+	SER("	dstSlot=%u", buff.Read<u32>());
+	SER("	count=%d", buff.Read<i32>());
+	SER("}");
+
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SN_WarehouseItemUpdate>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+
+	SER("SN_WarehouseItemUpdate(%d, %d) :: {", Sv::SN_WarehouseItemUpdate::NET_ID, packetSize);
+	PS::SerializeProfileItems(str, buff);
+	SER("}");
+
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_InventoryExpand>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+
+	SER("CQ_InventoryExpand(%d, %d) :: {", Cl::CQ_InventoryExpand::NET_ID, packetSize);
+	SER("	invenTab=%u", buff.Read<u32>());
+	SER("}");
+
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_InventoryExpand>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+
+	SER("SA_InventoryExpand(%d, %d) :: {", Sv::SA_InventoryExpand::NET_ID, packetSize);
+	SER("	result=%u", buff.Read<u32>());
+	SER("	invenTab=%u", buff.Read<u32>());
+	SER("	lineCount=%u", buff.Read<u32>());
+	SER("}");
+
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_JukeboxEnqueue>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+
+	SER("SA_JukeboxEnqueue(%d, %d) :: {", Sv::SA_JukeboxEnqueue::NET_ID, packetSize);
+	SER("	result=%u", buff.Read<u32>());
+	SER("}");
+
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CN_InventoryRearrange>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+
+	SER("CN_InventoryRearrange(%d, %d) :: {", Cl::CN_InventoryRearrange::NET_ID, packetSize);
+	SER("	invenTab=%u", buff.Read<u32>());
 	SER("}");
 
 	return str.data();
@@ -2361,6 +2567,40 @@ inline const char* PacketSerialize<Cl::CN_GameUpdateRotation>(const void* packet
 }
 
 template<>
+inline const char* PacketSerialize<Cl::CQ_SaveSettings>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_SaveSettings(%d, %d) :: {", Cl::CQ_SaveSettings::NET_ID, packetSize);
+	SER("	settingType=%u", buff.Read<u8>());
+	SER("	settingsData_len=%u", buff.Read<u16>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_CommunityStatusMessage>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_CommunityStatusMessage(%d, %d) :: {", Cl::CQ_CommunityStatusMessage::NET_ID, packetSize);
+	SER("	textField='%ls'", buff.ReadWideStringObj().data());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_CommunityStatusMessage>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_CommunityStatusMessage(%d, %d) :: {", Sv::SA_CommunityStatusMessage::NET_ID, packetSize);
+	SER("	retval=%u", buff.Read<u32>());
+	SER("}");
+	return str.data();
+}
+
+template<>
 inline const char* PacketSerialize<Cl::CQ_SetLeaderCharacter>(const void* packetData, const i32 packetSize)
 {
 	SER_BEGIN();
@@ -2467,6 +2707,371 @@ inline const char* PacketSerialize<Cl::CQ_PlayerJump>(const void* packetData, co
 	return str.data();
 }
 
+template<>
+inline const char* PacketSerialize<Cl::CQ_FriendRequest>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_FriendRequest(%d, %d) :: {", Cl::CQ_FriendRequest::NET_ID, packetSize);
+	SER("	nickname='%ls'", buff.ReadWideStringObj().data());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_FriendSetComrade>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_FriendSetComrade(%d, %d) :: {", Cl::CQ_FriendSetComrade::NET_ID, packetSize);
+	SER("	nickname='%ls'", buff.ReadWideStringObj().data());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_FriendUnsetComrade>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_FriendUnsetComrade(%d, %d) :: {", Cl::CQ_FriendUnsetComrade::NET_ID, packetSize);
+	SER("	nickname='%ls'", buff.ReadWideStringObj().data());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_FriendSetFavorite>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_FriendSetFavorite(%d, %d) :: {", Cl::CQ_FriendSetFavorite::NET_ID, packetSize);
+	SER("	nickname='%ls'", buff.ReadWideStringObj().data());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_FriendUnsetFavorite>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_FriendUnsetFavorite(%d, %d) :: {", Cl::CQ_FriendUnsetFavorite::NET_ID, packetSize);
+	SER("	nickname='%ls'", buff.ReadWideStringObj().data());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_FriendRemove>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_FriendRemove(%d, %d) :: {", Cl::CQ_FriendRemove::NET_ID, packetSize);
+	SER("	nickname='%ls'", buff.ReadWideStringObj().data());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_CommunityBlockAdd>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_CommunityBlockAdd(%d, %d) :: {", Cl::CQ_CommunityBlockAdd::NET_ID, packetSize);
+	SER("	nickname='%ls'", buff.ReadWideStringObj().data());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_CommunityBlockRemove>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_CommunityBlockRemove(%d, %d) :: {", Cl::CQ_CommunityBlockRemove::NET_ID, packetSize);
+	SER("	nickname='%ls'", buff.ReadWideStringObj().data());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_FriendRequestRespond>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_FriendRequestRespond(%d, %d) :: {", Cl::CQ_FriendRequestRespond::NET_ID, packetSize);
+	SER("	nickname='%ls'", buff.ReadWideStringObj().data());
+	SER("	accept=%u", buff.Read<u8>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_FriendStateChange>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_FriendStateChange(%d, %d) :: {", Cl::CQ_FriendStateChange::NET_ID, packetSize);
+	SER("	state=%u", buff.Read<u32>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SN_FriendList>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SN_FriendList(%d, %d) :: {", Sv::SN_FriendList::NET_ID, packetSize);
+	const u16 count = buff.Read<u16>();
+	SER("	friendList_count=%u", count);
+	for(i32 i = 0; i < count; i++) {
+		SER("	friendList[%d]=(", i);
+		SER("		name='%ls'", buff.ReadWideStringObj().data());
+		SER("		leaderCreatureIndex=%u", buff.Read<u32>());
+		SER("		state=%u", buff.Read<u8>());
+		SER("		level=%u", buff.Read<u16>());
+		SER("		isFavorite=%u", buff.Read<u8>());
+		SER("		isComrade=%u", buff.Read<u8>());
+		SER("		isOnLeavePenalty=%u", buff.Read<u8>());
+		SER("		lastLogoutDate=%lld", (long long)buff.Read<i64>());
+		SER("	)");
+	}
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SN_FriendRequestList>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SN_FriendRequestList(%d, %d) :: {", Sv::SN_FriendRequestList::NET_ID, packetSize);
+	const u16 count = buff.Read<u16>();
+	SER("	friendRequestList_count=%u", count);
+	for(i32 i = 0; i < count; i++) {
+		const eastl::fixed_string<wchar,256> name = buff.ReadWideStringObj();
+		SER("	friendRequestList[%d]=(name='%ls' leaderCreatureIndex=%u)", i, name.data(), buff.Read<u32>());
+	}
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SN_BlockList>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SN_BlockList(%d, %d) :: {", Sv::SN_BlockList::NET_ID, packetSize);
+	const u16 count = buff.Read<u16>();
+	SER("	blocks_count=%u", count);
+	for(i32 i = 0; i < count; i++) {
+		SER("	blocks[%d]=(name='%ls')", i, buff.ReadWideStringObj().data());
+	}
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SN_FriendAdded>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SN_FriendAdded(%d, %d) :: {", Sv::SN_FriendAdded::NET_ID, packetSize);
+	SER("	nickname='%ls'", buff.ReadWideStringObj().data());
+	SER("	leaderCreatureIndex=%u", buff.Read<u32>());
+	SER("	state=%u", buff.Read<u8>());
+	SER("	level=%u", buff.Read<u16>());
+	SER("	isFavorite=%u", buff.Read<u8>());
+	SER("	isComrade=%u", buff.Read<u8>());
+	SER("	isOnLeavePenalty=%u", buff.Read<u8>());
+	SER("	lastLogoutDate=%lld", (long long)buff.Read<i64>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_FriendRequest>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_FriendRequest(%d, %d) :: {", Sv::SA_FriendRequest::NET_ID, packetSize);
+	SER("	retval=%u", buff.Read<u32>());
+	SER("	nickname='%ls'", buff.ReadWideStringObj().data());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_FriendRespond>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_FriendRespond(%d, %d) :: {", Sv::SA_FriendRespond::NET_ID, packetSize);
+	SER("	retval=%u", buff.Read<u32>());
+	SER("	nickname='%ls'", buff.ReadWideStringObj().data());
+	SER("	bAccept=%u", buff.Read<u8>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_FriendRemove>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_FriendRemove(%d, %d) :: {", Sv::SA_FriendRemove::NET_ID, packetSize);
+	SER("	retval=%u", buff.Read<u32>());
+	SER("	targetNickname='%ls'", buff.ReadWideStringObj().data());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_CommunityBlockAdd>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_CommunityBlockAdd(%d, %d) :: {", Sv::SA_CommunityBlockAdd::NET_ID, packetSize);
+	SER("	retval=%u", buff.Read<u32>());
+	SER("	nickname='%ls'", buff.ReadWideStringObj().data());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_CommunityBlockRemove>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_CommunityBlockRemove(%d, %d) :: {", Sv::SA_CommunityBlockRemove::NET_ID, packetSize);
+	SER("	retval=%u", buff.Read<u32>());
+	SER("	userinfo='%ls'", buff.ReadWideStringObj().data());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_FriendSetComrade>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_FriendSetComrade(%d, %d) :: {", Sv::SA_FriendSetComrade::NET_ID, packetSize);
+	SER("	retval=%u", buff.Read<u32>());
+	SER("	friendNickname='%ls'", buff.ReadWideStringObj().data());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_FriendUnsetComrade>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_FriendUnsetComrade(%d, %d) :: {", Sv::SA_FriendUnsetComrade::NET_ID, packetSize);
+	SER("	retval=%u", buff.Read<u32>());
+	SER("	friendNickname='%ls'", buff.ReadWideStringObj().data());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_FriendSetFavorite>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_FriendSetFavorite(%d, %d) :: {", Sv::SA_FriendSetFavorite::NET_ID, packetSize);
+	SER("	result=%u", buff.Read<u32>());
+	SER("	friendNickname='%ls'", buff.ReadWideStringObj().data());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_FriendUnsetFavorite>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_FriendUnsetFavorite(%d, %d) :: {", Sv::SA_FriendUnsetFavorite::NET_ID, packetSize);
+	SER("	result=%u", buff.Read<u32>());
+	SER("	friendNickname='%ls'", buff.ReadWideStringObj().data());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SN_FriendRequested>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SN_FriendRequested(%d, %d) :: {", Sv::SN_FriendRequested::NET_ID, packetSize);
+	SER("	nickname='%ls'", buff.ReadWideStringObj().data());
+	SER("	leaderCreatureIndex=%u", buff.Read<u32>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SN_FriendResponded>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SN_FriendResponded(%d, %d) :: {", Sv::SN_FriendResponded::NET_ID, packetSize);
+	SER("	nickname='%ls'", buff.ReadWideStringObj().data());
+	SER("	accept=%u", buff.Read<u8>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SN_FriendRemoved>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SN_FriendRemoved(%d, %d) :: {", Sv::SN_FriendRemoved::NET_ID, packetSize);
+	SER("	nickname='%ls'", buff.ReadWideStringObj().data());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_FriendStateChange>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_FriendStateChange(%d, %d) :: {", Sv::SA_FriendStateChange::NET_ID, packetSize);
+	SER("	retval=%u", buff.Read<u32>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SN_FriendStateChanged>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SN_FriendStateChanged(%d, %d) :: {", Sv::SN_FriendStateChanged::NET_ID, packetSize);
+	SER("	nickname='%ls'", buff.ReadWideStringObj().data());
+	SER("	newState=%u", buff.Read<u8>());
+	SER("	isOnLeavePenalty=%u", buff.Read<u8>());
+	SER("	stateUpdatedTime=%lld", (long long)buff.Read<i64>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SN_CommunityStatusMessage>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SN_CommunityStatusMessage(%d, %d) :: {", Sv::SN_CommunityStatusMessage::NET_ID, packetSize);
+	SER("	nickname='%ls'", buff.ReadWideStringObj().data());
+	SER("	msg='%ls'", buff.ReadWideStringObj().data());
+	SER("}");
+	return str.data();
+}
+
 #define DEFAULT_SERIALIZE(PACKET)\
 	template<>\
 	inline const char* PacketSerialize<PACKET>(const void* packetData, const i32 packetSize)\
@@ -2562,13 +3167,8 @@ DEFAULT_SERIALIZE(Sv::SN_ProfileTitles);
 DEFAULT_SERIALIZE(Sv::SN_ProfileCharacterSkinList);
 DEFAULT_SERIALIZE(Sv::SN_AccountExtraInfo);
 DEFAULT_SERIALIZE(Sv::SN_GuildChannelEnter);
-DEFAULT_SERIALIZE(Sv::SN_FriendList);
 DEFAULT_SERIALIZE(Sv::SN_PveComradeInfo);
 DEFAULT_SERIALIZE(Sv::SN_AchieveUpdate);
-DEFAULT_SERIALIZE(Sv::SN_FriendRequestList);
-DEFAULT_SERIALIZE(Sv::SN_BlockList);
-DEFAULT_SERIALIZE(Sv::SN_MailUnreadNotice);
-DEFAULT_SERIALIZE(Sv::SN_WarehouseItems);
 DEFAULT_SERIALIZE(Sv::SN_MutualFriendList);
 DEFAULT_SERIALIZE(Sv::SN_GuildMemberStatus);
 DEFAULT_SERIALIZE(Sv::SN_GamePlayerSyncByInt);
@@ -2581,7 +3181,17 @@ DEFAULT_SERIALIZE(Sv::SA_GetGuildMemberList);
 DEFAULT_SERIALIZE(Sv::SA_GetGuildHistoryList);
 DEFAULT_SERIALIZE(Sv::SA_GetGuildRankingSeasonList);
 DEFAULT_SERIALIZE(Sv::SA_TierRecord);
-DEFAULT_SERIALIZE(Sv::SN_ClientSettings);
+template<>
+inline const char* PacketSerialize<Sv::SN_ClientSettings>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SN_ClientSettings(%d, %d) :: {", Sv::SN_ClientSettings::NET_ID, packetSize);
+	SER("	settingType=%u", buff.Read<u8>());
+	SER("	data_len=%u", buff.Read<u16>());
+	SER("}");
+	return str.data();
+}
 DEFAULT_SERIALIZE(Cl::CQ_GetGuildProfile);
 DEFAULT_SERIALIZE(Cl::CQ_GetGuildMemberList);
 DEFAULT_SERIALIZE(Cl::CQ_GetGuildHistoryList);
@@ -3251,6 +3861,536 @@ inline const char* PacketSerialize<Sv::SN_LoadCharacterStart>(const void* packet
 	return str.data();
 }
 */
+
+template<>
+inline const char* PacketSerialize<Cl::SetNickname>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+
+	SER("SetNickname(%d, %d) :: {", Cl::SetNickname::NET_ID, packetSize);
+	SER("	nick='%ls'", buff.ReadWideStringObj().data());
+	SER("}");
+
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CheckDupNickname>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+
+	SER("CheckDupNickname(%d, %d) :: {", Cl::CheckDupNickname::NET_ID, packetSize);
+	SER("	nick='%ls'", buff.ReadWideStringObj().data());
+	SER("}");
+
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SN_NicknameNeeded>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+
+	SER("SN_NicknameNeeded(%d, %d) :: {}", Sv::SN_NicknameNeeded::NET_ID, packetSize);
+
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_NicknameSet>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+
+	SER("SA_NicknameSet(%d, %d) :: {", Sv::SA_NicknameSet::NET_ID, packetSize);
+	SER("	result=%u", buff.Read<u32>());
+	SER("	reqNickname='%ls'", buff.ReadWideStringObj().data());
+	SER("}");
+
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_CheckDupNickname>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+
+	SER("SA_CheckDupNickname(%d, %d) :: {", Sv::SA_CheckDupNickname::NET_ID, packetSize);
+	SER("	result=%u", buff.Read<u32>());
+	SER("	reqNickname='%ls'", buff.ReadWideStringObj().data());
+	SER("}");
+
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CN_RequestShopItemList>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CN_RequestShopItemList(%d, %d) :: {", Cl::CN_RequestShopItemList::NET_ID, packetSize);
+	SER("	creatureDocIndex=%u", buff.Read<u32>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_ItemChange>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_ItemChange(%d, %d) :: {", Cl::CQ_ItemChange::NET_ID, packetSize);
+	SER("	itemUID=0x%08x", buff.Read<u32>());
+	SER("	dstSlot=%u", buff.Read<u32>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_ItemMerge>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_ItemMerge(%d, %d) :: {", Cl::CQ_ItemMerge::NET_ID, packetSize);
+	SER("	srcUID=0x%08x", buff.Read<u32>());
+	SER("	dstUID=0x%08x", buff.Read<u32>());
+	SER("	remainder=%u", buff.Read<u32>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_WarehouseExpand>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_WarehouseExpand(%d, %d) :: {", Cl::CQ_WarehouseExpand::NET_ID, packetSize);
+	SER("	one=%u", buff.Read<u32>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_ItemChange>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_ItemChange(%d, %d) :: {", Sv::SA_ItemChange::NET_ID, packetSize);
+	SER("	nEquipKey=0x%08x", buff.Read<u32>());
+	SER("	nESlot=%u", buff.Read<u32>());
+	SER("	nErrorType=%u", buff.Read<u32>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_ItemMerge>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_ItemMerge(%d, %d) :: {", Sv::SA_ItemMerge::NET_ID, packetSize);
+	SER("	nEquipKey=0x%08x", buff.Read<u32>());
+	SER("	nCount=%u", buff.Read<u32>());
+	SER("	nEquipKey2=0x%08x", buff.Read<u32>());
+	SER("	nCount2=%u", buff.Read<u32>());
+	SER("	nErrorType=%u", buff.Read<u32>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_WarehouseExpand>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_WarehouseExpand(%d, %d) :: {", Sv::SA_WarehouseExpand::NET_ID, packetSize);
+	SER("	result=%u", buff.Read<u32>());
+	SER("	lineCount=%u", buff.Read<u32>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_ItemTrade>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_ItemTrade(%d, %d) :: {", Cl::CQ_ItemTrade::NET_ID, packetSize);
+	SER("	traderActorID=%u", buff.Read<u32>());
+	SER("	tradeItemID=%u", buff.Read<u32>());
+	SER("	count=%u", buff.Read<u8>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_BuyShopItem>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_BuyShopItem(%d, %d) :: {", Cl::CQ_BuyShopItem::NET_ID, packetSize);
+	SER("	localActorID=%u", buff.Read<u32>());
+	SER("	itemDocIndex=%u", buff.Read<u32>());
+	SER("	count=%u", buff.Read<u32>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_SellShopItem>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_SellShopItem(%d, %d) :: {", Cl::CQ_SellShopItem::NET_ID, packetSize);
+	SER("	localActorID=%u", buff.Read<u32>());
+	const u16 count = buff.Read<u16>();
+	SER("	sellItems(%d)=[", count);
+	for(int i = 0; i < count && i < 64; i++) {
+		const u32 uid = buff.Read<u32>();
+		const u32 n = buff.Read<u32>();
+		SER("		{ itemUID=0x%08x count=%u }", uid, n);
+	}
+	if(count > 64) SER("		...");
+	SER("	]");
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SN_ShopItemList>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SN_ShopItemList(%d, %d) :: {", Sv::SN_ShopItemList::NET_ID, packetSize);
+	const u16 count = buff.Read<u16>();
+	SER("	m_ShopItem(%d)=[", count);
+	for(int i = 0; i < count; i++) {
+		const u32 key = buff.Read<u32>();
+		const u32 idx = buff.Read<u32>();
+		const u32 n = buff.Read<u32>();
+		const u32 price = buff.Read<u32>();
+		const u32 upgrade = buff.Read<u32>();
+		SER("		{ m_ItemKey=%u m_IDX=%u m_Count=%u m_Price=%u UpgradeIndex=%u }", key, idx, n, price, upgrade);
+	}
+	SER("	]");
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_BuyShopItem>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_BuyShopItem(%d, %d) :: {", Sv::SA_BuyShopItem::NET_ID, packetSize);
+	SER("	Result=%u", buff.Read<u32>());
+	SER("	m_IDX=%u", buff.Read<u32>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_SellShopItem>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_SellShopItem(%d, %d) :: {", Sv::SA_SellShopItem::NET_ID, packetSize);
+	SER("	Result=%u", buff.Read<u32>());
+	const u16 count = buff.Read<u16>();
+	SER("	sellItemDocIndexes(%d)=[", count);
+	for(int i = 0; i < count; i++) {
+		SER("		%u", buff.Read<u32>());
+	}
+	SER("	]");
+	SER("	sellAmount=%lld", buff.Read<i64>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_ItemTrade>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_ItemTrade(%d, %d) :: {", Sv::SA_ItemTrade::NET_ID, packetSize);
+	SER("	result=%u", buff.Read<u32>());
+	SER("	goldAmount=%lld", buff.Read<i64>());
+	const u16 count = buff.Read<u16>();
+	SER("	tradedItemList(%d)=[", count);
+	for(int i = 0; i < count; i++) {
+		const u32 uid = buff.Read<u32>();
+		const u32 doc = buff.Read<u32>();
+		SER("		(itemId=%u itemDocIndex=%u itemCount=%u)", uid, doc, buff.Read<u32>());
+	}
+	SER("	]");
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_MailShowList>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_MailShowList(%d, %d) :: {", Cl::CQ_MailShowList::NET_ID, packetSize);
+	SER("	mailboxType=%u", buff.Read<u8>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_MailWrite>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_MailWrite(%d, %d) :: {", Cl::CQ_MailWrite::NET_ID, packetSize);
+	SER("	nickname='%ls'", buff.ReadWideStringObj().data());
+	SER("	subject='%ls'", buff.ReadWideStringObj().data());
+	u16 contentLen = 0;
+	buff.ReadWideStringObj(&contentLen);
+	SER("	content=<%u chars>", contentLen);
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_MailRead>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_MailRead(%d, %d) :: {", Cl::CQ_MailRead::NET_ID, packetSize);
+	SER("	mailUID=%llu", (unsigned long long)buff.Read<u64>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_MailGetAttachment>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_MailGetAttachment(%d, %d) :: {", Cl::CQ_MailGetAttachment::NET_ID, packetSize);
+	SER("	mailUID=%llu", (unsigned long long)buff.Read<u64>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_MailGetAttachmentMulti>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_MailGetAttachmentMulti(%d, %d) :: {", Cl::CQ_MailGetAttachmentMulti::NET_ID, packetSize);
+	const u16 count = buff.Read<u16>();
+	SER("	mailUIDs(%u)=[", count);
+	for(i32 i = 0; i < count; i++) {
+		SER("		%llu", (unsigned long long)buff.Read<u64>());
+	}
+	SER("	]");
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_MailMove>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_MailMove(%d, %d) :: {", Cl::CQ_MailMove::NET_ID, packetSize);
+	SER("	moveType=%u", buff.Read<u8>());
+	const u16 count = buff.Read<u16>();
+	SER("	mailUIDs(%u)=[", count);
+	for(i32 i = 0; i < count; i++) {
+		SER("		%llu", (unsigned long long)buff.Read<u64>());
+	}
+	SER("	]");
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_MailGetNewMail>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	SER("CQ_MailGetNewMail(%d, %d) :: {}", Cl::CQ_MailGetNewMail::NET_ID, packetSize);
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_MailReportSpam>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_MailReportSpam(%d, %d) :: {", Cl::CQ_MailReportSpam::NET_ID, packetSize);
+	SER("	senderNickname='%ls'", buff.ReadWideStringObj().data());
+	SER("	mailUID=%llu", (unsigned long long)buff.Read<u64>());
+	SER("	text1='%ls'", buff.ReadWideStringObj().data());
+	SER("	text2='%ls'", buff.ReadWideStringObj().data());
+	const u16 dateLen = buff.Read<u16>();
+	const eastl::fixed_string<char,64> date((const char*)buff.ReadRaw(dateLen), dateLen);
+	SER("	dateText='%s'", date.c_str());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SN_MailUnreadNotice>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SN_MailUnreadNotice(%d, %d) :: {", Sv::SN_MailUnreadNotice::NET_ID, packetSize);
+	SER("	unreadInboxMailCount=%u", buff.Read<u16>());
+	SER("	unreadArchivedMailCount=%u", buff.Read<u16>());
+	SER("	unreadShopMailCount=%u", buff.Read<u16>());
+	SER("	inboxMailCount=%u", buff.Read<u16>());
+	SER("	archivedMailCount=%u", buff.Read<u16>());
+	SER("	shopMailCount=%u", buff.Read<u16>());
+	const u16 count = buff.Read<u16>();
+	SER("	newAttachmentsPending(%u)=[", count);
+	for(i32 i = 0; i < count; i++) {
+		SER("		%d", buff.Read<i32>());
+	}
+	SER("	]");
+	SER("}");
+	return str.data();
+}
+
+inline void SerializeMailExList(eastl::fixed_string<char,8192,true>& str, ConstBuffer& buff)
+{
+	const u16 count = buff.Read<u16>();
+	SER("	mailList(%u)=[", count);
+	for(i32 i = 0; i < count; i++) {
+		const i64 mailId = buff.Read<i64>();
+		const i64 sent = buff.Read<i64>();
+		const i64 expire = buff.Read<i64>();
+		const u8 isRead = buff.Read<u8>();
+		const u8 isGM = buff.Read<u8>();
+		const u8 hasAttachment = buff.Read<u8>();
+		const eastl::fixed_string<wchar,256> from = buff.ReadWideStringObj();
+		const eastl::fixed_string<wchar,256> subject = buff.ReadWideStringObj();
+		SER("		(mailId=%lld sendUTCDate=%lld expireUTCDate=%lld isRead=%u isGMMail=%u hasAttachment=%u from='%ls' subject='%ls'", (long long)mailId, (long long)sent, (long long)expire, isRead, isGM, hasAttachment, from.data(), subject.data());
+		const u16 items = buff.Read<u16>();
+		for(i32 j = 0; j < items; j++) {
+			SER("			item=%u", buff.Read<u32>());
+		}
+		SER("		)");
+	}
+	SER("	]");
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SN_MailList>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SN_MailList(%d, %d) :: {", Sv::SN_MailList::NET_ID, packetSize);
+	SER("	packetNum=%u", buff.Read<u8>());
+	SER("	mailboxType=%u", buff.Read<u8>());
+	SerializeMailExList(str, buff);
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SN_MailListNewInbox>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SN_MailListNewInbox(%d, %d) :: {", Sv::SN_MailListNewInbox::NET_ID, packetSize);
+	SER("	mailboxType=%u", buff.Read<u8>());
+	SerializeMailExList(str, buff);
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SN_MailRead>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SN_MailRead(%d, %d) :: {", Sv::SN_MailRead::NET_ID, packetSize);
+	SER("	mailId=%lld", (long long)buff.Read<i64>());
+	SER("	isRead=%u", buff.Read<u8>());
+	SER("	isGMMail=%u", buff.Read<u8>());
+	SER("	fromNickname='%ls'", buff.ReadWideStringObj().data());
+	SER("	subject='%ls'", buff.ReadWideStringObj().data());
+	u16 contentLen = 0;
+	buff.ReadWideStringObj(&contentLen);
+	SER("	content=<%u chars>", contentLen);
+	SER("	sendUTCDate=%lld", (long long)buff.Read<i64>());
+	SER("	expireUTCDate=%lld", (long long)buff.Read<i64>());
+	SER("	money=%lld", (long long)buff.Read<i64>());
+	SER("	exp=%lld", (long long)buff.Read<i64>());
+	SER("	ccoin=%lld", (long long)buff.Read<i64>());
+	SER("	guildFund=%u", buff.Read<u32>());
+	const u16 count = buff.Read<u16>();
+	SER("	itemList(%u)=[", count);
+	for(i32 i = 0; i < count; i++) {
+		const u32 index = buff.Read<u32>();
+		SER("		(itemIndex=%u itemCount=%u)", index, buff.Read<u32>());
+	}
+	SER("	]");
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SN_MailGetAttachmentResult>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SN_MailGetAttachmentResult(%d, %d) :: {", Sv::SN_MailGetAttachmentResult::NET_ID, packetSize);
+	SER("	nErrorType=%u", buff.Read<u32>());
+	SER("	mailId=%lld", (long long)buff.Read<i64>());
+	SER("	expireUTCDate=%lld", (long long)buff.Read<i64>());
+	for(i32 list = 0; list < 2; list++) {
+		const u16 count = buff.Read<u16>();
+		SER("	%s(%u)=[", list == 0 ? "takenItems" : "remainItems", count);
+		for(i32 i = 0; i < count; i++) {
+			const u32 index = buff.Read<u32>();
+			SER("		(itemIndex=%u itemCount=%u)", index, buff.Read<u32>());
+		}
+		SER("	]");
+	}
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SN_MailWriteResult>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SN_MailWriteResult(%d, %d) :: {", Sv::SN_MailWriteResult::NET_ID, packetSize);
+	SER("	nErrorType=%u", buff.Read<u32>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SN_MailMoveResult>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SN_MailMoveResult(%d, %d) :: {", Sv::SN_MailMoveResult::NET_ID, packetSize);
+	SER("	nErrorType=%u", buff.Read<u32>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_NpReportMail>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_NpReportMail(%d, %d) :: {", Sv::SA_NpReportMail::NET_ID, packetSize);
+	SER("	result=%u", buff.Read<u32>());
+	SER("}");
+	return str.data();
+}
 
 #undef SER_BEGIN
 #undef SER

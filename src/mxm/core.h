@@ -334,18 +334,6 @@ enum class ItemType : i32
 };
 
 // values from decompile
-enum class MailBox : i32
-{
-	MAILBOX_INVALID = -1, //default case is UKNOWN_MAILBOX_TYPE
-	MAILBOX_INBOX = 0,
-	MAILBOX_ARCHIVE,
-	MAILBOX_DELETED,
-	MAILBOX_BLOCKED,
-	MAILBOX_SHOP,
-	MAILBOX_MAX
-};
-
-// values from decompile
 enum class MailStatus : i32
 {
 	MAIL_INVALID = -1, //default case is UKNOWN_MAIL_STATUS_TYPE

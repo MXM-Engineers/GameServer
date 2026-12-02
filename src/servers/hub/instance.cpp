@@ -25,11 +25,9 @@ void HubInstance::OnClientsConnected(const NewUser* clientList, const i32 count)
 		plidMap.Push(clientList[i].clientHd);
 	}
 
-	// FIXME: we should pull account data at the last moment and just pass AccountUIDs
-	const AccountManager& am = GetAccountManager();
-	eastl::fixed_vector<eastl::pair<ClientHandle, const Account*>,MAX_CLIENTS> list;
+	eastl::fixed_vector<eastl::pair<ClientHandle, Account*>,MAX_CLIENTS> list;
 	for(int i = 0; i < count; i++) {
-		list.push_back({ clientList[i].clientHd, &*am.accountMap.at(clientList[i].accountUID) });
+		list.push_back({ clientList[i].clientHd, clientList[i].account });
 	}
 
 	packetHandler.OnClientsConnected(list.data(), count);
@@ -77,6 +75,8 @@ struct SentToGameEntry
 
 typedef eastl::fixed_vector<SentToGameEntry,64,true> SentToGameList;
 
+static Mutex g_SentToGameMutex;
+
 static SentToGameList& GetSentToGameList()
 {
 	static SentToGameList list;
@@ -91,6 +91,7 @@ static SentToGameList& GetSentToGameList()
 
 void MarkAccountSentToGame(const WideString& nickname)
 {
+	LOCK_MUTEX(g_SentToGameMutex);
 	SentToGameList& list = GetSentToGameList();
 	const Time now = TimeRelNow();
 	bool found = false;
@@ -103,11 +104,22 @@ void MarkAccountSentToGame(const WideString& nickname)
 
 bool TakeAccountReturningFromGame(const WideString& nickname)
 {
+	LOCK_MUTEX(g_SentToGameMutex);
 	SentToGameList& list = GetSentToGameList();
 	foreach(it, list) {
 		if(it->nickname != nickname) continue;
 		list.erase(it);
 		return true;
+	}
+	return false;
+}
+
+bool IsAccountSentToGame(const WideString& nickname)
+{
+	LOCK_MUTEX(g_SentToGameMutex);
+	const SentToGameList& list = GetSentToGameList();
+	foreach_const(it, list) {
+		if(it->nickname == nickname) return true;
 	}
 	return false;
 }
@@ -133,6 +145,7 @@ void RoomInstance::Init(Server* server_, const NewUser* userlist, const i32 user
 	for(const NewUser* nu = userlist; nu != userlist+userCount; ++nu) {
 		userList.emplace_back(nu->clientHd, nu->accountUID, nu->name, UserID(nu->userID+1), nu->isBot, Team(nu->team));
 		User* user = &userList.back();
+		user->staffType = nu->staffType;
 
 		// has account when client is connected
 		ASSERT(nu->clientHd == ClientHandle::INVALID || nu->accountUID != AccountUID::INVALID);
@@ -396,6 +409,7 @@ void RoomInstance::Update(Time localTime_)
 				rp.masterGearNo[1] = u->masters[1].masterGearNo;
 				rp.characterType[0] = u->masters[0].characterType;
 				rp.characterType[1] = u->masters[1].characterType;
+				rp.staffType = u->staffType;
 				rpList.push_back(rp);
 			}
 

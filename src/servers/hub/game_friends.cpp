@@ -23,6 +23,7 @@ SocialPeer PeerOf(const Account& account)
 {
 	SocialPeer peer;
 	peer.leaderClass = account.profile.leaderClass;
+	peer.accountLevel = account.profile.accountLevel;
 	peer.lastLogoutAt = account.profile.lastLogoutAt;
 	peer.statusMessage = account.profile.statusMessage;
 	return peer;
@@ -109,11 +110,13 @@ FriendWire HubGame::MakeFriendWire(const ProfileFriend& entry)
 	if(online) {
 		wire.state = FindPlayer(clientHd)->friendState;
 		wire.leaderCreatureIndex = LeaderCreatureIndex(online->profile.leaderClass);
+		wire.level = (u16)online->profile.accountLevel;
 		wire.lastLogoutDate = FriendWireTime(online->profile.lastLogoutAt);
 	}
 	else {
 		wire.state = FRIEND_STATE_OFFLINE;
 		wire.leaderCreatureIndex = LeaderCreatureIndex(entry.peer.leaderClass);
+		wire.level = (u16)entry.peer.accountLevel;
 		wire.lastLogoutDate = FriendWireTime(entry.peer.lastLogoutAt);
 	}
 	return wire;

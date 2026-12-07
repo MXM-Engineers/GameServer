@@ -5,6 +5,7 @@ static void ReadPeerColumns(Statement& st, i32 first, SocialPeer* out)
 	*out = SocialPeer();
 	out->leaderClass = st.ColumnIsNull(first) ? ClassType::NONE : (ClassType)st.ColumnInt(first);
 	out->lastLogoutAt = st.ColumnIsNull(first + 1) ? 0 : st.ColumnInt(first + 1);
+	if(!st.ColumnIsNull(first + 3)) out->accountLevel = (i32)st.ColumnInt(first + 3);
 	if(st.ColumnIsNull(first + 2)) return;
 	i32 len = 0;
 	const wchar* msg = st.ColumnWide(first + 2, &len);
@@ -16,7 +17,7 @@ bool SqliteGameStore::LoadSocial(AccountUID accountUID, PlayerProfile* out)
 	out->friends.clear();
 
 	{
-		Statement select(db, "SELECT f.friend_uid, f.is_favorite, f.is_comrade, f.added_at, p.leader_class, p.last_logout_at, p.status_message "
+		Statement select(db, "SELECT f.friend_uid, f.is_favorite, f.is_comrade, f.added_at, p.leader_class, p.last_logout_at, p.status_message, p.account_level "
 			"FROM friendships f LEFT JOIN players p ON p.account_uid=f.friend_uid WHERE f.owner_uid=?1 ORDER BY f.added_at, f.friend_uid");
 		select.BindInt(1, (u32)accountUID);
 		StepResult r;
@@ -32,11 +33,11 @@ bool SqliteGameStore::LoadSocial(AccountUID accountUID, PlayerProfile* out)
 		if(r != StepResult::DONE) return false;
 	}
 
-	return LoadContacts("SELECT r.from_uid, r.created_at, p.leader_class, p.last_logout_at, p.status_message "
+	return LoadContacts("SELECT r.from_uid, r.created_at, p.leader_class, p.last_logout_at, p.status_message, p.account_level "
 			"FROM friend_requests r LEFT JOIN players p ON p.account_uid=r.from_uid WHERE r.to_uid=?1 ORDER BY r.created_at, r.from_uid", accountUID, &out->requestsIn) &&
-		LoadContacts("SELECT r.to_uid, r.created_at, p.leader_class, p.last_logout_at, p.status_message "
+		LoadContacts("SELECT r.to_uid, r.created_at, p.leader_class, p.last_logout_at, p.status_message, p.account_level "
 			"FROM friend_requests r LEFT JOIN players p ON p.account_uid=r.to_uid WHERE r.from_uid=?1 ORDER BY r.created_at, r.to_uid", accountUID, &out->requestsOut) &&
-		LoadContacts("SELECT b.blocked_uid, b.created_at, p.leader_class, p.last_logout_at, p.status_message "
+		LoadContacts("SELECT b.blocked_uid, b.created_at, p.leader_class, p.last_logout_at, p.status_message, p.account_level "
 			"FROM blocks b LEFT JOIN players p ON p.account_uid=b.blocked_uid WHERE b.owner_uid=?1 ORDER BY b.created_at, b.blocked_uid", accountUID, &out->blocks);
 }
 
@@ -87,7 +88,7 @@ static const char* SQL_COUNT_BLOCKS = "SELECT COUNT(*) FROM blocks WHERE owner_u
 bool SqliteGameStore::ReadPeer(AccountUID accountUID, SocialPeer* out)
 {
 	*out = SocialPeer();
-	Statement select(db, "SELECT leader_class, last_logout_at, status_message FROM players WHERE account_uid=?1");
+	Statement select(db, "SELECT leader_class, last_logout_at, status_message, account_level FROM players WHERE account_uid=?1");
 	select.BindInt(1, (u32)accountUID);
 	const StepResult r = select.Step();
 	if(r == StepResult::FAILED) return false;

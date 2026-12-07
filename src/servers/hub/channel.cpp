@@ -495,6 +495,8 @@ void HubPacketHandler::HandlePacket_CN_CommunityChat(ClientHandle clientHd, cons
 	}
 	ConstBuffer buff(packetData, packetSize);
 	const u32 cmdType = buff.Read<u32>();
+	const u16 accountNameLen = buff.Read<u16>();
+	buff.ReadRaw(accountNameLen * sizeof(wchar));
 	const u16 textLen = buff.Read<u16>();
 	const wchar* text = (wchar*)buff.ReadRaw(textLen * sizeof(wchar));
 	eastl::fixed_string<wchar,256,true> textBuff;

@@ -43,6 +43,11 @@ enum {
 	STAFF_TYPE_NC = 2
 };
 
+enum {
+	ACCOUNT_LEVEL_MIN = 1,
+	ACCOUNT_LEVEL_WIRE_MAX = 0x7FFF
+};
+
 const i64 STATUS_MESSAGE_INTERVAL_SEC = 60;
 
 enum class SettingsSaveCheck: u8
@@ -173,6 +178,7 @@ enum class FriendFlag: u8
 struct SocialPeer
 {
 	ClassType leaderClass = ClassType::NONE;
+	i32 accountLevel = ACCOUNT_LEVEL_MIN;
 	i64 lastLogoutAt = 0;
 	WideString statusMessage;
 };
@@ -277,6 +283,8 @@ struct PlayerProfile
 	eastl::array<ProfileSettings,PROFILE_SETTINGS_SLOTS> settings;
 	i32 tutorialState = TUTORIAL_STATE_TOWN;
 	i32 staffType = STAFF_TYPE_NONE;
+	i32 accountLevel = ACCOUNT_LEVEL_MIN;
+	i64 accountExp = 0;
 	WideString statusMessage;
 	i64 statusMessageAt = 0;
 	i64 lastLogoutAt = 0;
@@ -359,6 +367,7 @@ struct ProfileSeed
 	bool dev = false;
 	ClassType leaderClass = ClassType::NONE;
 	i32 tutorialState = TUTORIAL_STATE_TOWN;
+	i32 accountLevel = ACCOUNT_LEVEL_MIN;
 	eastl::vector<ClassType> masters;
 	eastl::vector<Skin> skins;
 
@@ -396,6 +405,7 @@ struct GameStoreBackend
 	virtual bool SetStatusMessage(AccountUID accountUID, const wchar* msg, i32 len, i64 at) = 0;
 	virtual bool SetLastLogout(AccountUID accountUID, i64 at) = 0;
 	virtual bool SetTutorialState(AccountUID accountUID, i32 tutorialState) = 0;
+	virtual bool SetAccountLevel(AccountUID accountUID, i32 level, i64 exp) = 0;
 
 	virtual bool GrantCurrency(AccountUID accountUID, Currency currency, i64 amount, const LedgerNote& note) = 0;
 	virtual bool SpendCurrency(AccountUID accountUID, Currency currency, i64 amount, const LedgerNote& note) = 0;

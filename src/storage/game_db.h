@@ -19,6 +19,7 @@ struct SqliteGameStore: GameStoreBackend
 	bool SetStatusMessage(AccountUID accountUID, const wchar* msg, i32 len, i64 at) override;
 	bool SetLastLogout(AccountUID accountUID, i64 at) override;
 	bool SetTutorialState(AccountUID accountUID, i32 tutorialState) override;
+	bool SetAccountLevel(AccountUID accountUID, i32 level, i64 exp) override;
 
 	bool GrantCurrency(AccountUID accountUID, Currency currency, i64 amount, const LedgerNote& note) override;
 	bool SpendCurrency(AccountUID accountUID, Currency currency, i64 amount, const LedgerNote& note) override;

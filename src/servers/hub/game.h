@@ -12,6 +12,9 @@
 #include "world.h"
 #include "matchmaker_connector.h"
 
+struct ExpGrantPlan;
+struct GmCommand;
+
 struct HubGame
 {
 	enum {
@@ -180,6 +183,13 @@ struct HubGame
 	bool SendSystemMail(const WideString& recipientNickname, const ProfileMail& draft, AccountUID replyTo);
 	void SweepExpiredMail(i64 now);
 	bool ParseMailCommand(ClientHandle clientHd, const wchar* args, i32 len);
+	void SendOwnAccountLevel(ClientHandle clientHd, bool isLevelUp);
+	void BroadcastAccountLevel(const Account& account);
+	void ApplyAccountLevelPlan(ClientHandle clientHd, const ExpGrantPlan& plan, const char* source);
+	void GrantAccountExp(ClientHandle clientHd, i64 amount, const char* source);
+	void SetAccountLevel(ClientHandle clientHd, i64 level, i64 exp, const char* source);
+	bool ParseLevelDevCommand(ClientHandle clientHd, const wchar* msg, i32 len);
+	void RunLevelGmCommand(ClientHandle clientHd, const GmCommand& cmd);
 };
 
 SocialPeer PeerOf(const Account& account);

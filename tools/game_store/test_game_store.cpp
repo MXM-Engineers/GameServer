@@ -4,6 +4,7 @@
 #include <mxm/item_content.h>
 #include <servers/hub/shop.h>
 #include <servers/hub/mail.h>
+#include <servers/hub/level.h>
 #include <EASTL/vector.h>
 #include <stdio.h>
 #include <string.h>
@@ -2433,6 +2434,314 @@ static void TestMailTakeRollsBack()
 	store.Shutdown();
 }
 
+static i64 SchemaVersionOf(Database& db)
+{
+	Statement select(db, "PRAGMA user_version");
+	if(select.Step() != StepResult::ROW) return -1;
+	return select.ColumnInt(0);
+}
+
+static void TestAccountLevelMigration()
+{
+	const char* path = "test_game_store_level.db";
+	RemoveDatabase(path);
+	const AccountUID uid = AccountUID(70);
+
+	{
+		SqliteGameStore backend;
+		CHECK(backend.Open(path));
+		CHECK(SchemaVersionOf(backend.db) == 8);
+		PlayerProfile profile;
+		CHECK(LoadIn(backend, uid, RetailSeed(), &profile));
+		CHECK(profile.accountLevel == 1 && profile.accountExp == 0);
+		CHECK(backend.db.Exec("ALTER TABLE players DROP COLUMN account_exp"));
+		CHECK(backend.db.Exec("ALTER TABLE players DROP COLUMN account_level"));
+		CHECK(backend.db.Exec("PRAGMA user_version=7"));
+		backend.Close();
+	}
+
+	{
+		SqliteGameStore backend;
+		CHECK(backend.Open(path));
+		CHECK(SchemaVersionOf(backend.db) == 8);
+		PlayerProfile profile;
+		CHECK(LoadIn(backend, uid, RetailSeed(), &profile));
+		CHECK(profile.accountLevel == 1 && profile.accountExp == 0);
+
+		ProfileSeed seeded = RetailSeed();
+		seeded.accountLevel = 3;
+		CHECK(LoadIn(backend, AccountUID(71), seeded, &profile));
+		CHECK(profile.accountLevel == 3 && profile.accountExp == 0);
+		CHECK(LoadIn(backend, uid, seeded, &profile));
+		CHECK(profile.accountLevel == 1);
+
+		CHECK(InJob(backend, [&]() { return backend.SetAccountLevel(uid, 12, 345); }));
+		CHECK(!InJob(backend, [&]() { return backend.SetAccountLevel(uid, 0, 0); }));
+		CHECK(!InJob(backend, [&]() { return backend.SetAccountLevel(uid, 5, -1); }));
+		CHECK(!InJob(backend, [&]() { return backend.SetAccountLevel(AccountUID(72), 5, 0); }));
+		{
+			Statement update(backend.db, "UPDATE players SET account_level=0 WHERE account_uid=70");
+			CHECK(update.Step() != StepResult::DONE);
+		}
+		{
+			Statement update(backend.db, "UPDATE players SET account_exp=-5 WHERE account_uid=70");
+			CHECK(update.Step() != StepResult::DONE);
+		}
+		backend.Close();
+	}
+
+	{
+		SqliteGameStore backend;
+		CHECK(backend.Open(path));
+		PlayerProfile profile;
+		CHECK(LoadIn(backend, uid, RetailSeed(), &profile));
+		CHECK(profile.accountLevel == 12 && profile.accountExp == 345);
+		backend.Close();
+	}
+
+	RemoveDatabase(path);
+}
+
+static void TestAccountLevelInFriendLists()
+{
+	SqliteGameStore backend;
+	OpenSocial(&backend);
+	CHECK(Request(backend, ALICE, BOB) == ErrorType::SUCCESS);
+	CHECK(Request(backend, CAROL, ALICE) == ErrorType::SUCCESS);
+	CHECK(Respond(backend, BOB, ALICE, true) == ErrorType::SUCCESS);
+	CHECK(InJob(backend, [&]() { return backend.SetAccountLevel(BOB, 27, 10) && backend.SetAccountLevel(CAROL, 4, 0); }));
+
+	PlayerProfile alice;
+	CHECK(LoadIn(backend, ALICE, RetailSeed(), &alice));
+	CHECK(alice.friends.size() == 1 && alice.friends[0].peer.accountLevel == 27);
+	CHECK(alice.requestsIn.size() == 1 && alice.requestsIn[0].peer.accountLevel == 4);
+
+	SocialPeer peer;
+	CHECK(InJob(backend, [&]() { return backend.ReadPeer(BOB, &peer); }));
+	CHECK(peer.accountLevel == 27);
+	CHECK(InJob(backend, [&]() { return backend.ReadPeer(AccountUID(999), &peer); }));
+	CHECK(peer.accountLevel == ACCOUNT_LEVEL_MIN);
+	backend.Close();
+}
+
+static const u32 LEVEL_UP_COIN = 130000000;
+static ExpTable g_ExpTable;
+
+static void TestExpTable()
+{
+	CHECK(g_ExpTable.Validate(g_Catalogue));
+	CHECK(g_ExpTable.levels.size() == 999);
+	CHECK(g_ExpTable.MinLevel() == 1 && g_ExpTable.MaxLevel() == 999);
+	CHECK(!g_ExpTable.Find(0) && !g_ExpTable.Find(1000));
+
+	const LevelInfo* one = g_ExpTable.Find(1);
+	CHECK(one && one->requiredExp == 1000 && one->rewards.empty() && !one->broadcast);
+	const LevelInfo* three = g_ExpTable.Find(3);
+	CHECK(three && three->requiredExp == 1000 && three->rewards.size() == 3);
+	if(three && three->rewards.size() == 3) {
+		CHECK(three->rewards[0].type == LevelRewardType::ITEM && three->rewards[0].docIndex == (ItemDocIndex)LEVEL_UP_COIN && three->rewards[0].amount == 1);
+		CHECK(three->rewards[1].type == LevelRewardType::GOLD && three->rewards[1].amount == 1000);
+		CHECK(three->rewards[2].docIndex == (ItemDocIndex)136020013 && three->rewards[2].amount == 3);
+	}
+	const LevelInfo* five = g_ExpTable.Find(5);
+	CHECK(five && five->requiredExp == 1500 && five->broadcast);
+	const LevelInfo* thirtyFive = g_ExpTable.Find(35);
+	CHECK(thirtyFive && thirtyFive->rewards.size() == 2);
+	const LevelInfo* top = g_ExpTable.Find(999);
+	CHECK(top && top->requiredExp == 40000);
+
+	CHECK(g_ExpTable.IsValidState(1, 0) && g_ExpTable.IsValidState(1, 999) && !g_ExpTable.IsValidState(1, 1000));
+	CHECK(g_ExpTable.IsValidState(999, 0) && !g_ExpTable.IsValidState(999, 1) && !g_ExpTable.IsValidState(0, 0) && !g_ExpTable.IsValidState(3, -1));
+}
+
+static void TestExpGrantAcrossLevels()
+{
+	SqliteGameStore backend;
+	CHECK(backend.Open(":memory:"));
+	const AccountUID uid = AccountUID(73);
+	PlayerProfile profile;
+	CHECK(LoadIn(backend, uid, RetailSeed(), &profile));
+	CHECK(profile.accountLevel == 1 && profile.gold == 1000);
+
+	ExpGrantPlan plan;
+	CHECK(!PlanExpGrant(g_ExpTable, g_Catalogue, profile, 0, backend.itemUIDs, &plan));
+	CHECK(!PlanExpGrant(g_ExpTable, g_Catalogue, profile, (i64)EXP_GRANT_MAX + 1, backend.itemUIDs, &plan));
+
+	CHECK(PlanExpGrant(g_ExpTable, g_Catalogue, profile, 999, backend.itemUIDs, &plan));
+	CHECK(plan.levelAfter == 1 && plan.expAfter == 999 && plan.granted == 999 && !plan.LeveledUp());
+	CHECK(plan.gold == 0 && plan.rewardItems.empty() && plan.added.empty() && plan.grown.empty());
+
+	CHECK(PlanExpGrant(g_ExpTable, g_Catalogue, profile, 2500, backend.itemUIDs, &plan));
+	CHECK(plan.levelBefore == 1 && plan.levelAfter == 3 && plan.expAfter == 500 && plan.granted == 2500 && plan.LeveledUp());
+	CHECK(plan.gold == 2000 && plan.mailGold == 0 && plan.mailItems.empty());
+	CHECK(plan.rewardItems.size() == 2);
+	if(plan.rewardItems.size() == 2) {
+		CHECK(plan.rewardItems[0].docIndex == (ItemDocIndex)LEVEL_UP_COIN && plan.rewardItems[0].count == 2);
+		CHECK(plan.rewardItems[1].docIndex == (ItemDocIndex)136020013 && plan.rewardItems[1].count == 3);
+	}
+	CHECK(plan.added.size() == 2 && plan.grown.empty());
+
+	const i64 ledgerBefore = CountLedger(backend, uid);
+	ApplyExpGrant(&profile, plan);
+	CHECK(profile.accountLevel == 3 && profile.accountExp == 500 && profile.gold == 3000);
+	CHECK(InJob(backend, [&]() { return WriteExpGrant(backend, uid, plan, 5000); }));
+	CHECK(CountLedger(backend, uid) == ledgerBefore + 3);
+	LedgerRow last = {};
+	CHECK(LastLedger(backend, uid, &last));
+	CHECK(last.asset == (i64)LedgerAsset::ITEM && last.reason == (i64)AssetChangeReason::LEVEL_UP_REWARD && last.docIndex == 136020013 && last.quantity == 3);
+
+	PlayerProfile reloaded;
+	CHECK(LoadIn(backend, uid, RetailSeed(), &reloaded));
+	CHECK(reloaded.accountLevel == 3 && reloaded.accountExp == 500 && reloaded.gold == 3000);
+	CHECK(plan.added.size() == 2 && reloaded.FindItem(plan.added[0].uid) && reloaded.FindItem(plan.added[0].uid)->count == 2);
+	CHECK(plan.added.size() == 2 && reloaded.FindItem(plan.added[1].uid) && reloaded.FindItem(plan.added[1].uid)->docIndex == (ItemDocIndex)136020013);
+
+	CHECK(PlanExpGrant(g_ExpTable, g_Catalogue, reloaded, 500, backend.itemUIDs, &plan));
+	CHECK(plan.levelAfter == 4 && plan.expAfter == 0 && plan.gold == 1000);
+	CHECK(plan.grown.size() == 1 && plan.grown[0].docIndex == (ItemDocIndex)LEVEL_UP_COIN && plan.grown[0].count == 1);
+	CHECK(plan.added.size() == 1 && plan.added[0].docIndex == (ItemDocIndex)136020002 && plan.added[0].count == 5);
+	ApplyExpGrant(&reloaded, plan);
+	CHECK(InJob(backend, [&]() { return WriteExpGrant(backend, uid, plan, 5100); }));
+	CHECK(LoadIn(backend, uid, RetailSeed(), &profile));
+	CHECK(profile.accountLevel == 4 && profile.accountExp == 0 && profile.gold == 4000);
+	CHECK(profile.FindItem(reloaded.items[2].uid) && profile.items.size() == reloaded.items.size());
+
+	PlayerProfile wrong = profile;
+	wrong.accountExp = 1000000;
+	CHECK(!PlanExpGrant(g_ExpTable, g_Catalogue, wrong, 10, backend.itemUIDs, &plan));
+	backend.Close();
+}
+
+static void TestExpGrantCapAndSetLevel()
+{
+	ItemUIDAllocator uids;
+	uids.Reset(900);
+	PlayerProfile profile = ShopProfile(0);
+	profile.accountLevel = 998;
+
+	ExpGrantPlan plan;
+	CHECK(PlanExpGrant(g_ExpTable, g_Catalogue, profile, 100000, uids, &plan));
+	CHECK(plan.levelAfter == 999 && plan.expAfter == 0 && plan.granted == 40000);
+	CHECK(plan.gold == 4000 && plan.rewardItems.size() == 1 && plan.rewardItems[0].count == 1);
+	ApplyExpGrant(&profile, plan);
+	CHECK(profile.accountLevel == 999 && profile.accountExp == 0 && profile.gold == 4000);
+
+	CHECK(PlanExpGrant(g_ExpTable, g_Catalogue, profile, 5, uids, &plan));
+	CHECK(plan.granted == 0 && plan.levelAfter == 999 && plan.expAfter == 0 && plan.gold == 0 && plan.added.empty());
+
+	PlayerProfile fresh = ShopProfile(0);
+	CHECK(PlanExpGrant(g_ExpTable, g_Catalogue, fresh, EXP_GRANT_MAX, uids, &plan));
+	CHECK(plan.levelAfter > 900 && plan.levelAfter <= 999 && plan.granted <= EXP_GRANT_MAX);
+	CHECK(g_ExpTable.IsValidState(plan.levelAfter, plan.expAfter));
+	CHECK(plan.mailItems.empty() && plan.rewardItems.size() > 2);
+	eastl::vector<ProfileMail> mails;
+	LevelRewardMails(plan, &mails);
+	CHECK(mails.empty());
+
+	CHECK(!PlanSetLevel(g_ExpTable, profile, 0, 0, &plan));
+	CHECK(!PlanSetLevel(g_ExpTable, profile, 1000, 0, &plan));
+	CHECK(!PlanSetLevel(g_ExpTable, profile, 999, 1, &plan));
+	CHECK(!PlanSetLevel(g_ExpTable, profile, 5, 1500, &plan));
+	CHECK(PlanSetLevel(g_ExpTable, profile, 5, 1499, &plan));
+	CHECK(plan.levelBefore == 999 && plan.levelAfter == 5 && plan.expAfter == 1499 && plan.granted == 0 && plan.gold == 0 && plan.rewardItems.empty());
+	ApplyExpGrant(&profile, plan);
+	CHECK(profile.accountLevel == 5 && profile.accountExp == 1499 && profile.gold == 4000);
+}
+
+static void TestExpGrantRewardsByMailWhenFull()
+{
+	ItemUIDAllocator uids;
+	uids.Reset(1000);
+	const ItemInfo* coin = g_Catalogue.FindItem((ItemDocIndex)LEVEL_UP_COIN);
+	CHECK(coin && coin->inventoryTab == 1);
+	if(!coin) return;
+
+	PlayerProfile profile = ShopProfile(CURRENCY_MAX - 10);
+	for(i32 i = 0; i < profile.lines[1] * ContainerSlotsPerLine(1); i++) {
+		profile.AddItem(MakeItem(uids.Next(), InvenType::INVENTORY, InventorySlot(1, i), JUKEBOX_COIN, 99));
+	}
+
+	ExpGrantPlan plan;
+	CHECK(PlanExpGrant(g_ExpTable, g_Catalogue, profile, 2000, uids, &plan));
+	CHECK(plan.levelAfter == 3 && plan.expAfter == 0);
+	CHECK(plan.gold == 0 && plan.mailGold == 2000);
+	CHECK(plan.added.empty() && plan.grown.empty());
+	CHECK(plan.mailItems.size() == 2 && plan.mailItems.size() == plan.rewardItems.size());
+
+	eastl::vector<ProfileMail> mails;
+	LevelRewardMails(plan, &mails);
+	CHECK(mails.size() == 1);
+	if(mails.size() == 1) {
+		CHECK(mails[0].money == 2000 && mails[0].items.size() == 2 && mails[0].exp == 0);
+		CHECK(mails[0].items[0].docIndex == (ItemDocIndex)LEVEL_UP_COIN && mails[0].items[0].count == 2);
+		CHECK(CheckSystemMailItems(g_Catalogue, mails[0].items));
+		CHECK((i32)mails[0].subject.size() <= MAIL_SUBJECT_MAX_LEN && (i32)mails[0].content.size() <= MAIL_CONTENT_MAX_LEN);
+	}
+
+	const i64 goldBefore = profile.gold;
+	const size_t itemsBefore = profile.items.size();
+	ApplyExpGrant(&profile, plan);
+	CHECK(profile.gold == goldBefore && profile.items.size() == itemsBefore && profile.accountLevel == 3);
+
+	ExpGrantPlan many;
+	many.levelAfter = 50;
+	for(i32 i = 0; i < MAIL_MAX_ITEMS + 3; i++) {
+		LevelRewardItem item;
+		item.docIndex = (ItemDocIndex)LEVEL_UP_COIN;
+		item.count = 1;
+		many.mailItems.push_back(item);
+	}
+	LevelRewardMails(many, &mails);
+	CHECK(mails.size() == 2 && mails[0].items.size() == MAIL_MAX_ITEMS && mails[1].items.size() == 3 && mails[0].money == 0);
+}
+
+static void TestAccountLevelPersistsThroughStore()
+{
+	const char* path = "test_game_store_level_store.db";
+	RemoveDatabase(path);
+	const AccountUID uid = AccountUID(74);
+
+	{
+		SqliteGameStore backend;
+		GameStore store;
+		GameStoreOptions options = TestOptions();
+		options.seed = RetailSeed();
+		CHECK(store.Start(&backend, path, options));
+
+		PlayerProfile profile;
+		CHECK(LoadVia(store, 1, uid, &profile));
+		ExpGrantPlan plan;
+		CHECK(PlanExpGrant(g_ExpTable, g_Catalogue, profile, 4321, store.ItemUIDs(), &plan));
+		CHECK(plan.levelAfter == 5 && plan.expAfter == 321);
+		ApplyExpGrant(&profile, plan);
+		store.QueueWrite("AccountLevel", [uid, plan](GameStoreBackend& b) { return WriteExpGrant(b, uid, plan, 6000); });
+
+		PlayerProfile reloaded;
+		CHECK(LoadVia(store, 2, uid, &reloaded));
+		CHECK(reloaded.accountLevel == 5 && reloaded.accountExp == 321 && reloaded.gold == profile.gold && reloaded.items.size() == profile.items.size());
+
+		ExpGrantPlan set;
+		CHECK(PlanSetLevel(g_ExpTable, reloaded, 40, 77, &set));
+		store.QueueWrite("AccountLevel", [uid, set](GameStoreBackend& b) { return WriteExpGrant(b, uid, set, 6100); });
+		store.Shutdown();
+		CHECK(store.FailedJobCount() == 0);
+	}
+
+	{
+		SqliteGameStore backend;
+		GameStore store;
+		GameStoreOptions options = TestOptions();
+		options.seed = RetailSeed();
+		CHECK(store.Start(&backend, path, options));
+		PlayerProfile profile;
+		CHECK(LoadVia(store, 3, uid, &profile));
+		CHECK(profile.accountLevel == 40 && profile.accountExp == 77);
+		store.Shutdown();
+	}
+
+	RemoveDatabase(path);
+}
+
 int main(int argc, char** argv)
 {
 	PlatformInit();
@@ -2473,6 +2782,8 @@ int main(int argc, char** argv)
 	TestSocialReloadAcrossRestart();
 	TestStoreSeqOrdersLoadsAndTasks();
 	TestNicknameRules();
+	TestAccountLevelMigration();
+	TestAccountLevelInFriendLists();
 
 	if(!LoadCatalogue()) {
 		LOG("FAILED: item catalogue did not load from gamedata (run from build/)");
@@ -2495,6 +2806,16 @@ int main(int argc, char** argv)
 	TestMailTakePartialAndRefused();
 	TestMailTakeTopsUpStacks();
 	TestMailTakeRollsBack();
+
+	if(!g_ExpTable.Load(L"gamedata")) {
+		LOG("FAILED: exp table did not load from gamedata (run from build/)");
+		return 1;
+	}
+	TestExpTable();
+	TestExpGrantAcrossLevels();
+	TestExpGrantCapAndSetLevel();
+	TestExpGrantRewardsByMailWhenFull();
+	TestAccountLevelPersistsThroughStore();
 
 	if(failures > 0) {
 		LOG("test_game_store: %d check(s) failed", failures);

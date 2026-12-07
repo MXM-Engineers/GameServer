@@ -335,6 +335,8 @@ void SeedProfileInMemory(const ProfileSeed& seed, ItemUIDAllocator& uids, Player
 	}
 	profile->leaderClass = seed.leaderClass;
 	profile->leaderSkin = SkinIndex::DEFAULT;
+	profile->accountLevel = seed.accountLevel;
+	profile->accountExp = 0;
 
 	profile->gold = seed.gold;
 	profile->ccoin = seed.ccoin;

@@ -159,7 +159,7 @@ class ClientSerializer:
         print('CQ_GetGuildHistoryList {')
         print('}')
     def serialize_60151(netid, p: common.PacketReader):
-        print('CQ_TierRecord {')
+        print('CQ_GetGuildMemberStatusList {')
         print('}')
     def serialize_60167(netid, p: common.PacketReader):
         print('CQ_GetGuildRankingSeasonList {')
@@ -699,7 +699,7 @@ class ClientSerializer:
         print('    field1=%s' % p.read_wstr())
         print('}')
     def serialize_60150(netid, p: common.PacketReader):
-        print('Cl_60150 {')
+        print('CQ_GetGuildPublicProfileFromUser {')
         print('    field1=%s' % p.read_wstr())
         print('}')
     def serialize_60152(netid, p: common.PacketReader):
@@ -1704,7 +1704,7 @@ class ClientSerializer:
         print('CQ_DissolveGuild {')
         print('}')
     def serialize_60135(netid, p: common.PacketReader):
-        print('Cl_60135 {')
+        print('CQ_CancelGuildDissolution {')
         print('}')
     def serialize_60138(netid, p: common.PacketReader):
         print('CQ_QuitGuild {')
@@ -1716,7 +1716,7 @@ class ClientSerializer:
         print('CQ_GetGuildInvitationList {')
         print('}')
     def serialize_60147(netid, p: common.PacketReader):
-        print('CQ_GetGuildMemberStatusList {')
+        print('CQ_GetGuildEmblemList {')
         print('}')
     def serialize_60164(netid, p: common.PacketReader):
         print('CQ_GetGuildRankList {')

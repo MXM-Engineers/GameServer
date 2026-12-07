@@ -269,6 +269,131 @@ struct MailCounts
 	u16 shop = 0;
 };
 
+enum {
+	GUILD_NAME_MIN_LEN = 2,
+	GUILD_NAME_MAX_LEN = 15,
+	GUILD_TAG_MIN_LEN = 2,
+	GUILD_TAG_MAX_LEN = 4,
+	GUILD_MASTER_CLASS_ID = 0,
+	GUILD_REGULAR_CLASS_ID = 1,
+	GUILD_INTEREST_BITS = 7,
+	GUILD_RIGHTS_BITS = 10
+};
+
+enum class GuildJoinType: u8
+{
+	INVALID = 0,
+	PUBLIC = 1,
+	APPROVAL = 2,
+	PRIVATE = 3
+};
+
+enum class GuildHistoryType: u8
+{
+	MANAGEMENT = 10,
+	MISSION = 20,
+	ASSET = 30,
+	LEVEL = 40,
+	GUILDPVP = 50,
+	GUILDZONE = 60
+};
+
+enum class GuildHistoryEvent: u8
+{
+	JOIN = 11,
+	QUIT = 12,
+	KICK = 13,
+	ASSIGN = 14,
+	DELEGATION = 15,
+	TAGCHANGE = 16,
+	NICKCHANGE = 17,
+	MISSIONCOMPLETE = 21,
+	DONATION = 31,
+	EMBLEMACQUISITION = 32,
+	LEVELUP = 41,
+	SKILLACQUISITION = 42,
+	SKILLUPGRADE = 43,
+	SKILLEXTENSION = 44,
+	GUILDPVPPLAY = 51
+};
+
+struct GuildClass
+{
+	i32 classId = GUILD_REGULAR_CLASS_ID;
+	GuildRankType type = GuildRankType::Default;
+	u8 iconIndex = 0;
+	WideString name;
+	u16 rights = 0;
+};
+
+struct GuildMember
+{
+	AccountUID accountUID = AccountUID::INVALID;
+	WideString nickname;
+	i32 classId = GUILD_REGULAR_CLASS_ID;
+	i64 joinedAt = 0;
+	i64 contributedPoint = 0;
+	i64 contributedFund = 0;
+	i32 pvpWin = 0;
+	i32 pvpPlay = 0;
+	i32 masterCount = 0;
+	SocialPeer peer;
+};
+
+struct GuildRow
+{
+	u32 guildId = 0;
+	WideString name;
+	WideString tag;
+	i32 emblemIndex = 0;
+	AccountUID ownerUID = AccountUID::INVALID;
+	GuildJoinType joinType = GuildJoinType::APPROVAL;
+	u8 interest = 0;
+	WideString intro;
+	WideString notice;
+	i64 guildPoint = 0;
+	i32 level = 1;
+	i64 fund = 0;
+	i32 rp = 0;
+	i32 pvpWin = 0;
+	i32 pvpDraw = 0;
+	i32 pvpLose = 0;
+	i64 createdAt = 0;
+	i64 dissolveAt = 0;
+	eastl::vector<GuildClass> classes;
+	eastl::vector<GuildMember> members;
+
+	GuildMember* FindMember(AccountUID accountUID);
+	const GuildMember* FindMember(AccountUID accountUID) const;
+	const GuildMember* FindMemberByNickname(const wchar* nickname, i32 len) const;
+	const GuildClass* FindClass(i32 classId) const;
+	bool RemoveMember(AccountUID accountUID);
+};
+
+struct GuildHistoryEntry
+{
+	GuildHistoryType historyType = GuildHistoryType::MANAGEMENT;
+	GuildHistoryEvent eventType = GuildHistoryEvent::JOIN;
+	i64 at = 0;
+	WideString strParam1;
+	WideString strParam2;
+	i32 lParam1 = 0;
+	i32 lParam2 = 0;
+};
+
+struct GuildCreation
+{
+	WideString name;
+	WideString nameKey;
+	WideString tag;
+	i32 emblemIndex = 0;
+	GuildClass regularClass;
+	i64 cost = 0;
+	i64 at = 0;
+};
+
+WideString GuildNameKey(const wchar* name, i32 len);
+
 struct PlayerProfile
 {
 	AccountUID accountUID = AccountUID::INVALID;
@@ -432,6 +557,15 @@ struct GameStoreBackend
 	virtual bool TakeMailAttachments(AccountUID owner, u64 mailId, const i32* itemSlots, i32 itemSlotCount, i64 money, i64 ccoin) = 0;
 	virtual bool AddMailReport(AccountUID reporter, u64 mailId, i64 at) = 0;
 
+	virtual bool LoadGuilds(eastl::vector<GuildRow>* out) = 0;
+	virtual bool CreateGuild(AccountUID master, const GuildCreation& creation, u32* outGuildId, ErrorType* out) = 0;
+	virtual bool SetGuildEmblem(u32 guildId, i32 emblemIndex) = 0;
+	virtual bool LeaveGuild(u32 guildId, AccountUID accountUID, i64 at, ErrorType* out) = 0;
+	virtual bool SetGuildDissolution(u32 guildId, i64 dissolveAt) = 0;
+	virtual bool DissolveGuild(u32 guildId, i64 at) = 0;
+	virtual bool AddGuildHistory(u32 guildId, const GuildHistoryEntry& entry) = 0;
+	virtual bool LoadGuildHistory(u32 guildId, i32 limit, eastl::vector<GuildHistoryEntry>* out) = 0;
+
 	ItemUIDAllocator itemUIDs;
 };
 
@@ -472,6 +606,7 @@ struct GameStore
 	i32 FailedJobCount();
 	ItemUID AllocateItemUID();
 	ItemUIDAllocator& ItemUIDs();
+	void TakeLoadedGuilds(eastl::vector<GuildRow>* out);
 
 private:
 	enum class JobKind: u8
@@ -516,10 +651,13 @@ private:
 	eastl::deque<Finished> finished;
 	i32 failedJobs = 0;
 	EA::Thread::ThreadId finishedConsumer = EA::Thread::kThreadIdInvalid;
+	eastl::vector<GuildRow> loadedGuilds;
+	bool guildsTaken = false;
 
 	static intptr_t ThreadStorage(void* pData);
 	void Run();
 	void RunJob(const Job& job);
 	bool ResolveSocialNicknames(PlayerProfile* profile);
+	bool LoadGuildsAtStart();
 	void Push(Job&& job);
 };

@@ -5,8 +5,10 @@
 #include <servers/hub/shop.h>
 #include <servers/hub/mail.h>
 #include <servers/hub/level.h>
+#include <servers/hub/guild.h>
 #include <EASTL/vector.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define CHECK(cond) do { if(!(cond)) { LOG("FAILED: %s (line %d)", #cond, __LINE__); failures++; } } while(0)
@@ -2441,6 +2443,19 @@ static i64 SchemaVersionOf(Database& db)
 	return select.ColumnInt(0);
 }
 
+static const char* const GUILD_TABLES[] = {
+	"guilds", "guild_classes", "guild_members", "guild_invitations", "guild_join_requests", "guild_history",
+	"guild_skills", "guild_emblems", "guild_daily", "guild_fund_ledger", "guild_rank_seasons", "guild_rank_entries"
+};
+
+static bool DropGuildTables(Database& db)
+{
+	for(i32 i = 0; i < ARRAY_COUNT(GUILD_TABLES); i++) {
+		if(!db.Exec(FMT("DROP TABLE %s", GUILD_TABLES[i]))) return false;
+	}
+	return true;
+}
+
 static void TestAccountLevelMigration()
 {
 	const char* path = "test_game_store_level.db";
@@ -2450,12 +2465,13 @@ static void TestAccountLevelMigration()
 	{
 		SqliteGameStore backend;
 		CHECK(backend.Open(path));
-		CHECK(SchemaVersionOf(backend.db) == 8);
+		CHECK(SchemaVersionOf(backend.db) == 9);
 		PlayerProfile profile;
 		CHECK(LoadIn(backend, uid, RetailSeed(), &profile));
 		CHECK(profile.accountLevel == 1 && profile.accountExp == 0);
 		CHECK(backend.db.Exec("ALTER TABLE players DROP COLUMN account_exp"));
 		CHECK(backend.db.Exec("ALTER TABLE players DROP COLUMN account_level"));
+		CHECK(DropGuildTables(backend.db));
 		CHECK(backend.db.Exec("PRAGMA user_version=7"));
 		backend.Close();
 	}
@@ -2463,7 +2479,7 @@ static void TestAccountLevelMigration()
 	{
 		SqliteGameStore backend;
 		CHECK(backend.Open(path));
-		CHECK(SchemaVersionOf(backend.db) == 8);
+		CHECK(SchemaVersionOf(backend.db) == 9);
 		PlayerProfile profile;
 		CHECK(LoadIn(backend, uid, RetailSeed(), &profile));
 		CHECK(profile.accountLevel == 1 && profile.accountExp == 0);
@@ -2742,6 +2758,493 @@ static void TestAccountLevelPersistsThroughStore()
 	RemoveDatabase(path);
 }
 
+
+static i64 CountRows(Database& db, const char* sql)
+{
+	Statement select(db, sql);
+	if(select.Step() != StepResult::ROW) return -1;
+	return select.ColumnInt(0);
+}
+
+static GuildRules g_GuildRules;
+
+static GuildCreation Creation(const wchar* name, const wchar* tag, i64 at = 7000)
+{
+	GuildCreation c;
+	c.name = name;
+	c.nameKey = GuildNameKey(c.name.data(), (i32)c.name.size());
+	c.tag = tag;
+	c.emblemIndex = g_GuildRules.DefaultEmblem();
+	c.regularClass = g_GuildRules.RegularClass();
+	c.cost = g_GuildRules.creationGold;
+	c.at = at;
+	return c;
+}
+
+static ErrorType CreateGuildIn(SqliteGameStore& backend, AccountUID master, const GuildCreation& creation, u32* outGuildId = nullptr)
+{
+	ErrorType r = ErrorType::SUCCESS;
+	u32 guildId = 0;
+	if(!InJob(backend, [&]() { return backend.CreateGuild(master, creation, &guildId, &r); })) return ErrorType::GUILD_DB_ERROR;
+	if(outGuildId) *outGuildId = guildId;
+	return r;
+}
+
+static ErrorType LeaveGuildIn(SqliteGameStore& backend, u32 guildId, AccountUID uid)
+{
+	ErrorType r = ErrorType::SUCCESS;
+	if(!InJob(backend, [&]() { return backend.LeaveGuild(guildId, uid, 7500, &r); })) return ErrorType::GUILD_DB_ERROR;
+	return r;
+}
+
+static bool LoadGuildsIn(SqliteGameStore& backend, eastl::vector<GuildRow>* out)
+{
+	return InJob(backend, [&]() { return backend.LoadGuilds(out); });
+}
+
+static bool AddMemberRow(SqliteGameStore& backend, u32 guildId, AccountUID uid)
+{
+	return backend.db.Exec(FMT("INSERT INTO guild_members(account_uid, guild_id, class_id, joined_at) VALUES(%u, %u, 1, 7100)", (u32)uid, guildId));
+}
+
+static void GiveGold(SqliteGameStore& backend, AccountUID uid, i64 amount)
+{
+	CHECK(InJob(backend, [&]() { return backend.GrantCurrency(uid, Currency::GOLD, amount, Note(AssetChangeReason::BUILDER_COMMAND)); }));
+}
+
+static void TestGuildMigration()
+{
+	const char* path = "test_game_store_guild.db";
+	RemoveDatabase(path);
+
+	{
+		SqliteGameStore backend;
+		CHECK(backend.Open(path));
+		CHECK(SchemaVersionOf(backend.db) == 9);
+		CHECK(CountRows(backend.db, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name LIKE 'guild%'") == ARRAY_COUNT(GUILD_TABLES));
+		PlayerProfile profile;
+		CHECK(LoadIn(backend, AccountUID(80), RetailSeed(), &profile));
+		CHECK(DropGuildTables(backend.db));
+		CHECK(backend.db.Exec("PRAGMA user_version=8"));
+		backend.Close();
+	}
+
+	{
+		SqliteGameStore backend;
+		CHECK(backend.Open(path));
+		CHECK(SchemaVersionOf(backend.db) == 9);
+		CHECK(CountRows(backend.db, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name LIKE 'guild%'") == ARRAY_COUNT(GUILD_TABLES));
+		PlayerProfile profile;
+		CHECK(LoadIn(backend, AccountUID(80), RetailSeed(), &profile));
+		CHECK(profile.gold == 1000);
+		eastl::vector<GuildRow> guilds;
+		CHECK(LoadGuildsIn(backend, &guilds) && guilds.empty());
+
+		CHECK(!backend.db.Exec("INSERT INTO guilds(guild_id, name, name_key, tag, emblem_index, owner_uid, created_at) VALUES(1, 'Ab', NULL, 'AB', 100000, 80, 1)"));
+		CHECK(!backend.db.Exec("INSERT INTO guilds(guild_id, name, name_key, tag, emblem_index, owner_uid, join_type, created_at) VALUES(1, 'Ab', 'ab', 'AB', 100000, 80, 4, 1)"));
+		CHECK(!backend.db.Exec("INSERT INTO guild_classes(guild_id, class_id, class_type, icon_index, name, rights) VALUES(1, 0, 2, 0, 'x', 0)"));
+		CHECK(!backend.db.Exec("INSERT INTO guild_classes(guild_id, class_id, class_type, icon_index, name, rights) VALUES(1, 1, 1, 0, 'x', 0)"));
+		CHECK(backend.db.Exec("INSERT INTO guilds(guild_id, name, name_key, tag, emblem_index, owner_uid, created_at) VALUES(1, 'Ab', 'ab', 'AB', 100000, 80, 1)"));
+		CHECK(!backend.db.Exec("INSERT INTO guilds(guild_id, name, name_key, tag, emblem_index, owner_uid, created_at) VALUES(2, 'AB', 'ab', 'AB', 100000, 81, 1)"));
+		backend.Close();
+	}
+
+	RemoveDatabase(path);
+}
+
+static void TestGuildRulesFromGamedata()
+{
+	CHECK(g_GuildRules.requiredAccountLevel == 10);
+	CHECK(g_GuildRules.creationGold == 18000);
+	CHECK(g_GuildRules.validEmblems.size() == 21);
+	CHECK(g_GuildRules.DefaultEmblem() == 100000);
+	CHECK(g_GuildRules.IsValidEmblem(300101) && !g_GuildRules.IsValidEmblem(100106) && !g_GuildRules.IsValidEmblem(0));
+	CHECK(g_GuildRules.filter.WordCount() > 20000);
+
+	const GuildClass regular = g_GuildRules.RegularClass();
+	CHECK(regular.classId == GUILD_REGULAR_CLASS_ID && regular.type == GuildRankType::Default && regular.rights == 0);
+
+	GuildNameFilter tiny;
+	const char text[] = "97 2 1 NONE\n99 0 0 WORD\n98 0 0 WORD\n";
+	CHECK(tiny.LoadFromText(text, (i32)strlen(text)));
+	CHECK(tiny.rootCount == 2 && tiny.WordCount() == 2);
+	CHECK(tiny.Contains(L"ab", 2) && tiny.Contains(L"AB", 2) && tiny.Contains(L"x ab", 4) && tiny.Contains(L"ab y", 4));
+	CHECK(!tiny.Contains(L"xab", 3) && !tiny.Contains(L"abx", 3) && !tiny.Contains(L"a", 1));
+	CHECK(tiny.Contains(L"c", 1) && !tiny.Contains(L"cc", 2));
+	const char broken[] = "97 9 1 NONE\n";
+	CHECK(!tiny.LoadFromText(broken, (i32)strlen(broken)));
+	const char badKind[] = "97 0 0 MAYBE\n";
+	CHECK(!tiny.LoadFromText(badKind, (i32)strlen(badKind)));
+	const char kinds[] = "120 0 0 ANY\n121 4 1 NONE\n122 5 1 NONE\n119 6 1 NONE\n110 0 0 ADJACENT\n115 0 0 START\n101 0 0 WORD\n";
+	CHECK(tiny.LoadFromText(kinds, (i32)strlen(kinds)));
+	CHECK(tiny.rootCount == 4 && tiny.WordCount() == 4);
+	CHECK(tiny.Contains(L"axb", 3) && tiny.Contains(L"q x", 3));
+	CHECK(tiny.Contains(L"ayn", 3) && !tiny.Contains(L"y n", 3));
+	CHECK(tiny.Contains(L"zsa", 3) && tiny.Contains(L"a zs", 4) && !tiny.Contains(L"azs", 3) && !tiny.Contains(L"z s", 3));
+	CHECK(tiny.Contains(L"we", 2) && tiny.Contains(L"a we b", 6) && !tiny.Contains(L"awe", 3) && !tiny.Contains(L"wea", 3) && !tiny.Contains(L"w e", 3));
+
+	CHECK(CheckGuildName(g_GuildRules, L"Alpha Testers", 13) == ErrorType::SUCCESS);
+	CHECK(CheckGuildName(g_GuildRules, L"A", 1) == ErrorType::GUILD_PARAMETER_ERROR);
+	CHECK(CheckGuildName(g_GuildRules, L"Sixteen letters!", 16) == ErrorType::GUILD_PARAMETER_ERROR);
+	CHECK(CheckGuildName(g_GuildRules, L"Fifteen letters", 15) == ErrorType::SUCCESS);
+	CHECK(CheckGuildName(g_GuildRules, L" Lead", 5) == ErrorType::GUILD_ILLEGAL_LETTER_IN_NAME);
+	CHECK(CheckGuildName(g_GuildRules, L"Trail ", 6) == ErrorType::GUILD_ILLEGAL_LETTER_IN_NAME);
+	CHECK(CheckGuildName(g_GuildRules, L"Tab\tName", 8) == ErrorType::GUILD_ILLEGAL_LETTER_IN_NAME);
+	CHECK(CheckGuildName(g_GuildRules, L"Guild Master", 12) == ErrorType::GUILD_ILLEGAL_LETTER_IN_NAME);
+	CHECK(CheckGuildName(g_GuildRules, L"ADMIN", 5) == ErrorType::GUILD_ILLEGAL_LETTER_IN_NAME);
+	CHECK(CheckGuildName(g_GuildRules, L"Masterful", 9) == ErrorType::SUCCESS);
+	CHECK(CheckGuildTag(g_GuildRules, L"ABC", 3) == ErrorType::SUCCESS);
+	CHECK(CheckGuildTag(g_GuildRules, L"A", 1) == ErrorType::GUILD_PARAMETER_ERROR);
+	CHECK(CheckGuildTag(g_GuildRules, L"ABCDE", 5) == ErrorType::GUILD_PARAMETER_ERROR);
+	CHECK(CheckGuildTag(g_GuildRules, L"A B", 3) == ErrorType::GUILD_ILLEGAL_LETTER_IN_TAG);
+	CHECK(CheckGuildTag(g_GuildRules, L"GM", 2) == ErrorType::GUILD_ILLEGAL_LETTER_IN_TAG);
+	CHECK(CheckGuildTag(g_GuildRules, L"gm", 2) == ErrorType::GUILD_ILLEGAL_LETTER_IN_TAG);
+	CHECK(GuildNameKey(L"AbC d", 5) == WideString(L"abc d"));
+}
+
+static GuildRow MakeGuild(u32 guildId, const wchar* name, AccountUID owner)
+{
+	GuildRow g;
+	g.guildId = guildId;
+	g.name = name;
+	g.tag = L"TG";
+	g.emblemIndex = g_GuildRules.DefaultEmblem();
+	g.ownerUID = owner;
+	g.classes.push_back(g_GuildRules.RegularClass());
+	GuildMember m;
+	m.accountUID = owner;
+	m.nickname = L"Owner";
+	m.classId = GUILD_MASTER_CLASS_ID;
+	g.members.push_back(m);
+	return g;
+}
+
+static void TestGuildCreateRefusals()
+{
+	GuildRegistry registry;
+	eastl::vector<GuildRow> rows;
+	rows.push_back(MakeGuild(1, L"Alpha", AccountUID(101)));
+	registry.Load(&rows);
+	CHECK(registry.guilds.size() == 1 && rows.empty());
+
+	const GuildRules& r = g_GuildRules;
+	const AccountUID bob = AccountUID(102);
+	CHECK(registry.CheckCreate(r, AccountUID(101), 50, 99999, L"Other", 5, L"OT", 2) == ErrorType::GUILD_ALREADY_JOINED);
+	CHECK(registry.CheckCreate(r, bob, 9, 99999, L"Other", 5, L"OT", 2) == ErrorType::GUILD_NOT_ALLOWED_LEVEL_TO_CREATE);
+	CHECK(registry.CheckCreate(r, bob, 10, 17999, L"Other", 5, L"OT", 2) == ErrorType::GUILD_NOT_ENOUGH_GOLD_TO_CREATE);
+	CHECK(registry.CheckCreate(r, bob, 10, 18000, L"O", 1, L"OT", 2) == ErrorType::GUILD_PARAMETER_ERROR);
+	CHECK(registry.CheckCreate(r, bob, 10, 18000, L"Other", 5, L"OTHER", 5) == ErrorType::GUILD_PARAMETER_ERROR);
+	CHECK(registry.CheckCreate(r, bob, 10, 18000, L"admin", 5, L"OT", 2) == ErrorType::GUILD_ILLEGAL_LETTER_IN_NAME);
+	CHECK(registry.CheckCreate(r, bob, 10, 18000, L"Other", 5, L"GM", 2) == ErrorType::GUILD_ILLEGAL_LETTER_IN_TAG);
+	CHECK(registry.CheckCreate(r, bob, 10, 18000, L"ALPHA", 5, L"OT", 2) == ErrorType::GUILD_CREATE_DUPLICATED_NAME);
+	CHECK(registry.CheckCreate(r, bob, 10, 18000, L"Other", 5, L"OT", 2) == ErrorType::SUCCESS);
+	CHECK(registry.CheckCreate(r, bob, 10, 18000, L"Other", 5, L"TG", 2) == ErrorType::SUCCESS);
+
+	registry.BeginCreate(bob, GuildNameKey(L"Other", 5));
+	CHECK(registry.CheckCreate(r, bob, 10, 99999, L"Third", 5, L"TH", 2) == ErrorType::GUILD_ALREADY_JOINED);
+	CHECK(registry.CheckCreate(r, AccountUID(103), 10, 99999, L"OTHER", 5, L"TH", 2) == ErrorType::GUILD_CREATE_DUPLICATED_NAME);
+	registry.EndCreate(bob, GuildNameKey(L"Other", 5));
+	CHECK(registry.CheckCreate(r, AccountUID(103), 10, 99999, L"OTHER", 5, L"TH", 2) == ErrorType::SUCCESS);
+	CHECK(registry.pendingCreators.empty() && registry.pendingNameKeys.empty());
+
+	registry.Add(MakeGuild(2, L"Other", bob));
+	CHECK(registry.GuildOf(bob) && registry.GuildOf(bob)->guildId == 2);
+	CHECK(registry.FindByName(L"oTHER", 5) == registry.Find(2));
+	CHECK(!registry.FindByName(L"Nobody", 6));
+}
+
+static void TestGuildCreateInStore()
+{
+	const char* path = "test_game_store_guild_create.db";
+	RemoveDatabase(path);
+	FakeDirectory directory;
+	FillDirectory(&directory);
+	u32 alphaId = 0;
+
+	{
+		SqliteGameStore backend;
+		CHECK(backend.Open(path));
+		PlayerProfile ignored;
+		for(u32 uid = 101; uid <= 104; uid++) {
+			CHECK(LoadIn(backend, (AccountUID)uid, RetailSeed(), &ignored));
+		}
+		CHECK(CreateGuildIn(backend, ALICE, Creation(L"Alpha", L"ALP")) == ErrorType::GUILD_NOT_ENOUGH_GOLD_TO_CREATE);
+		CHECK(CountRows(backend.db, "SELECT COUNT(*) FROM guilds") == 0);
+		GiveGold(backend, ALICE, 20000);
+		GiveGold(backend, BOB, 18000);
+		GiveGold(backend, CAROL, 16999);
+
+		CHECK(CreateGuildIn(backend, ALICE, Creation(L"Alpha", L"ALP"), &alphaId) == ErrorType::SUCCESS);
+		CHECK(alphaId == 1);
+		CHECK(CreateGuildIn(backend, ALICE, Creation(L"Second", L"SEC")) == ErrorType::GUILD_ALREADY_JOINED);
+		CHECK(CreateGuildIn(backend, BOB, Creation(L"aLpHa", L"BOB")) == ErrorType::GUILD_CREATE_DUPLICATED_NAME);
+		CHECK(CreateGuildIn(backend, CAROL, Creation(L"Carols", L"CAR")) == ErrorType::GUILD_NOT_ENOUGH_GOLD_TO_CREATE);
+		u32 bobId = 0;
+		CHECK(CreateGuildIn(backend, BOB, Creation(L"Bobs", L"ALP"), &bobId) == ErrorType::SUCCESS);
+		CHECK(bobId == 2);
+
+		PlayerProfile alice, bob, carol;
+		CHECK(LoadIn(backend, ALICE, RetailSeed(), &alice));
+		CHECK(LoadIn(backend, BOB, RetailSeed(), &bob));
+		CHECK(LoadIn(backend, CAROL, RetailSeed(), &carol));
+		CHECK(alice.gold == 1000 + 20000 - 18000);
+		CHECK(bob.gold == 1000);
+		CHECK(carol.gold == 1000 + 16999);
+		CHECK(CountRows(backend.db, "SELECT COUNT(*) FROM asset_ledger WHERE account_uid=101 AND reason=36 AND delta=-18000 AND balance=3000") == 1);
+		CHECK(CountRows(backend.db, "SELECT COUNT(*) FROM asset_ledger WHERE reason=36") == 2);
+		CHECK(CountRows(backend.db, "SELECT COUNT(*) FROM guild_classes") == 2);
+		CHECK(CountRows(backend.db, "SELECT COUNT(*) FROM guild_members WHERE class_id=0") == 2);
+
+		GuildCreation bad = Creation(L"Bad", L"BAD");
+		bad.nameKey = L"x";
+		ErrorType r = ErrorType::SUCCESS;
+		u32 id = 0;
+		CHECK(!InJob(backend, [&]() { return backend.CreateGuild(CAROL, bad, &id, &r); }));
+		bad = Creation(L"Bad", L"TOOLONG");
+		CHECK(!InJob(backend, [&]() { return backend.CreateGuild(CAROL, bad, &id, &r); }));
+		CHECK(CountRows(backend.db, "SELECT COUNT(*) FROM guilds") == 2);
+
+		CHECK(InJob(backend, [&]() { return backend.SetGuildEmblem(alphaId, 300101); }));
+		CHECK(!InJob(backend, [&]() { return backend.SetGuildEmblem(99, 300101); }));
+		backend.Close();
+	}
+
+	{
+		SqliteGameStore backend;
+		GameStore store;
+		GameStoreOptions options = SocialOptions(&directory);
+		CHECK(store.Start(&backend, path, options));
+		eastl::vector<GuildRow> guilds;
+		store.TakeLoadedGuilds(&guilds);
+		CHECK(guilds.size() == 2);
+		if(guilds.size() == 2) {
+			const GuildRow& g = guilds[0];
+			CHECK(g.guildId == alphaId && g.name == WideString(L"Alpha") && g.tag == WideString(L"ALP"));
+			CHECK(g.emblemIndex == 300101 && g.ownerUID == ALICE && g.createdAt == 7000 && g.dissolveAt == 0);
+			CHECK(g.joinType == GuildJoinType::APPROVAL && g.level == 1 && g.fund == 0 && g.interest == 0);
+			CHECK(g.classes.size() == 1 && g.classes[0].name == WideString(L"G_MEMBER") && g.classes[0].iconIndex == GUILD_REGULAR_CLASS_ICON);
+			CHECK(g.members.size() == 1 && g.members[0].accountUID == ALICE && g.members[0].nickname == WideString(L"Alice"));
+			CHECK(g.members[0].classId == GUILD_MASTER_CLASS_ID && g.members[0].masterCount == 2 && g.members[0].peer.leaderClass == ClassType::LAUNCHER);
+			CHECK(guilds[1].name == WideString(L"Bobs") && guilds[1].tag == WideString(L"ALP") && guilds[1].members[0].nickname == WideString(L"Bob"));
+		}
+		store.Shutdown();
+	}
+
+	{
+		FakeDirectory partial;
+		partial.Add(101, L"Alice");
+		SqliteGameStore backend;
+		GameStore store;
+		CHECK(!store.Start(&backend, path, SocialOptions(&partial)));
+	}
+
+	RemoveDatabase(path);
+}
+
+static void TestGuildLeaveAndHistory()
+{
+	SqliteGameStore backend;
+	OpenSocial(&backend);
+	GiveGold(backend, ALICE, 18000);
+	u32 guildId = 0;
+	CHECK(CreateGuildIn(backend, ALICE, Creation(L"Alpha", L"ALP"), &guildId) == ErrorType::SUCCESS);
+	CHECK(AddMemberRow(backend, guildId, BOB));
+	CHECK(AddMemberRow(backend, guildId, CAROL));
+
+	eastl::vector<GuildRow> guilds;
+	CHECK(LoadGuildsIn(backend, &guilds) && guilds.size() == 1 && guilds[0].members.size() == 3);
+	CHECK(guilds[0].members[1].classId == GUILD_REGULAR_CLASS_ID);
+
+	CHECK(LeaveGuildIn(backend, guildId, BOB) == ErrorType::SUCCESS);
+	CHECK(LeaveGuildIn(backend, guildId, BOB) == ErrorType::GUILD_NOT_JOINED_GUILDUSER);
+	CHECK(LeaveGuildIn(backend, guildId, DAVE) == ErrorType::GUILD_NOT_JOINED_GUILDUSER);
+	CHECK(LeaveGuildIn(backend, guildId, ALICE) == ErrorType::GUILD_INCORRECT_GUILDMASTER_DELEGATION);
+	CHECK(LeaveGuildIn(backend, 77, CAROL) == ErrorType::GUILD_NOT_FOUND_GUILD);
+	CHECK(LoadGuildsIn(backend, &guilds) && guilds.size() == 1 && guilds[0].members.size() == 2);
+
+	CHECK(backend.db.Exec("UPDATE guild_members SET class_id=5 WHERE account_uid=103"));
+	CHECK(!LoadGuildsIn(backend, &guilds));
+	CHECK(backend.db.Exec("UPDATE guild_members SET class_id=0 WHERE account_uid=103"));
+	CHECK(!LoadGuildsIn(backend, &guilds));
+	CHECK(backend.db.Exec("UPDATE guild_members SET class_id=1 WHERE account_uid=103"));
+	CHECK(LoadGuildsIn(backend, &guilds));
+
+	for(i32 i = 0; i < 5; i++) {
+		GuildHistoryEntry e;
+		e.eventType = i % 2 ? GuildHistoryEvent::QUIT : GuildHistoryEvent::JOIN;
+		e.at = 8000 + i;
+		e.strParam1 = i % 2 ? L"Bob" : L"Carol";
+		CHECK(InJob(backend, [&]() { return backend.AddGuildHistory(guildId, e); }));
+	}
+	GuildHistoryEntry other;
+	other.at = 9000;
+	CHECK(InJob(backend, [&]() { return backend.AddGuildHistory(guildId + 1, other); }));
+
+	eastl::vector<GuildHistoryEntry> history;
+	CHECK(InJob(backend, [&]() { return backend.LoadGuildHistory(guildId, 3, &history); }));
+	CHECK(history.size() == 3);
+	if(history.size() == 3) {
+		CHECK(history[0].at == 8004 && history[0].eventType == GuildHistoryEvent::JOIN && history[0].strParam1 == WideString(L"Carol"));
+		CHECK(history[1].at == 8003 && history[1].eventType == GuildHistoryEvent::QUIT && history[1].historyType == GuildHistoryType::MANAGEMENT);
+		CHECK(history[2].at == 8002);
+	}
+	CHECK(InJob(backend, [&]() { return backend.LoadGuildHistory(guildId, 100, &history); }));
+	CHECK(history.size() == 5);
+	backend.Close();
+}
+
+static void TestGuildDissolution()
+{
+	SqliteGameStore backend;
+	OpenSocial(&backend);
+	GiveGold(backend, ALICE, 36000);
+	GiveGold(backend, BOB, 18000);
+	u32 guildId = 0;
+	CHECK(CreateGuildIn(backend, ALICE, Creation(L"Alpha", L"ALP"), &guildId) == ErrorType::SUCCESS);
+
+	CHECK(InJob(backend, [&]() { return backend.SetGuildDissolution(guildId, 9999); }));
+	eastl::vector<GuildRow> guilds;
+	CHECK(LoadGuildsIn(backend, &guilds) && guilds.size() == 1 && guilds[0].dissolveAt == 9999);
+	CHECK(InJob(backend, [&]() { return backend.SetGuildDissolution(guildId, 0); }));
+	CHECK(LoadGuildsIn(backend, &guilds) && guilds.size() == 1 && guilds[0].dissolveAt == 0);
+	CHECK(!InJob(backend, [&]() { return backend.SetGuildDissolution(guildId, -1); }));
+	CHECK(!InJob(backend, [&]() { return backend.SetGuildDissolution(guildId + 5, 10); }));
+
+	CHECK(InJob(backend, [&]() { return backend.SetGuildDissolution(guildId, 9999); }));
+	CHECK(InJob(backend, [&]() { return backend.DissolveGuild(guildId, 10000); }));
+	CHECK(!InJob(backend, [&]() { return backend.DissolveGuild(guildId, 10001); }));
+	CHECK(!InJob(backend, [&]() { return backend.SetGuildDissolution(guildId, 20000); }));
+	CHECK(!InJob(backend, [&]() { return backend.SetGuildEmblem(guildId, 300101); }));
+	CHECK(LoadGuildsIn(backend, &guilds) && guilds.empty());
+	CHECK(CountRows(backend.db, "SELECT COUNT(*) FROM guilds WHERE dissolved_at=10000 AND name_key IS NULL AND dissolve_at IS NULL AND name='Alpha'") == 1);
+	CHECK(CountRows(backend.db, "SELECT COUNT(*) FROM guild_members") == 0);
+	CHECK(CountRows(backend.db, "SELECT COUNT(*) FROM guild_classes") == 1);
+	CHECK(LeaveGuildIn(backend, guildId, ALICE) == ErrorType::GUILD_NOT_FOUND_GUILD);
+
+	u32 again = 0;
+	CHECK(CreateGuildIn(backend, BOB, Creation(L"ALPHA", L"NEW"), &again) == ErrorType::SUCCESS);
+	CHECK(again == guildId + 1);
+	CHECK(CreateGuildIn(backend, ALICE, Creation(L"Alice Two", L"AL2")) == ErrorType::SUCCESS);
+	CHECK(LoadGuildsIn(backend, &guilds) && guilds.size() == 2);
+	backend.Close();
+}
+
+static void TestGuildRegistryRules()
+{
+	GuildRegistry registry;
+	eastl::vector<GuildRow> rows;
+	GuildRow alpha = MakeGuild(1, L"Alpha", ALICE);
+	GuildMember bob;
+	bob.accountUID = BOB;
+	bob.nickname = L"Bob";
+	bob.classId = GUILD_REGULAR_CLASS_ID;
+	alpha.members.push_back(bob);
+	rows.push_back(alpha);
+	rows.push_back(MakeGuild(2, L"Solo", CAROL));
+	registry.Load(&rows);
+
+	CHECK(registry.CheckLeave(DAVE) == ErrorType::GUILD_NOT_JOINED_GUILDUSER);
+	CHECK(registry.CheckLeave(BOB) == ErrorType::SUCCESS);
+	CHECK(registry.CheckLeave(ALICE) == ErrorType::GUILD_INCORRECT_GUILDMASTER_DELEGATION);
+	CHECK(registry.CheckLeave(CAROL) == ErrorType::SUCCESS);
+
+	CHECK(registry.CheckDissolve(DAVE) == ErrorType::GUILD_NOT_JOINED_GUILDUSER);
+	CHECK(registry.CheckDissolve(BOB) == ErrorType::GUILD_NO_PERMISSION_DISSOLVE);
+	CHECK(registry.CheckDissolve(ALICE) == ErrorType::GUILD_KICKOUT_OTHERS_BEFORE_DISSOLVE);
+	CHECK(registry.CheckDissolve(CAROL) == ErrorType::SUCCESS);
+	CHECK(registry.CheckCancelDissolve(CAROL) == ErrorType::GUILD_NOT_DISSOLVING);
+	CHECK(registry.CheckCancelDissolve(BOB) == ErrorType::GUILD_NO_PERMISSION_DISSOLVE);
+
+	registry.Find(2)->dissolveAt = 500;
+	CHECK(registry.CheckDissolve(CAROL) == ErrorType::GUILD_WRONG_DISSOLUTION);
+	CHECK(registry.CheckCancelDissolve(CAROL) == ErrorType::SUCCESS);
+	eastl::vector<u32> due;
+	registry.DueDissolutions(499, &due);
+	CHECK(due.empty());
+	registry.DueDissolutions(500, &due);
+	CHECK(due.size() == 1 && due[0] == 2);
+
+	CHECK(registry.CheckSetEmblem(g_GuildRules, ALICE, 300101) == ErrorType::SUCCESS);
+	CHECK(registry.CheckSetEmblem(g_GuildRules, ALICE, 12345) == ErrorType::GUILD_PARAMETER_ERROR);
+	CHECK(registry.CheckSetEmblem(g_GuildRules, BOB, 300101) == ErrorType::GUILD_NO_PERMISSION_CHGEMBLEM);
+	CHECK(registry.CheckSetEmblem(g_GuildRules, DAVE, 300101) == ErrorType::GUILD_NOT_JOINED_GUILDUSER);
+
+	eastl::vector<GuildStatusRow> status;
+	GuildStatusRows(*registry.Find(1), [](AccountUID uid) { return uid == BOB ? (u8)FRIEND_STATE_AFK : (u8)FRIEND_STATE_OFFLINE; }, &status);
+	CHECK(status.size() == 2);
+	if(status.size() == 2) {
+		CHECK(status[0].nickname == WideString(L"Owner") && status[0].onlineStatus == FRIEND_STATE_OFFLINE);
+		CHECK(status[1].nickname == WideString(L"Bob") && status[1].onlineStatus == FRIEND_STATE_AFK);
+	}
+
+	CHECK(registry.Find(1)->RemoveMember(BOB));
+	CHECK(!registry.Find(1)->RemoveMember(BOB));
+	CHECK(!registry.GuildOf(BOB));
+	CHECK(registry.CheckDissolve(ALICE) == ErrorType::SUCCESS);
+	registry.Remove(2);
+	CHECK(!registry.Find(2) && !registry.GuildOf(CAROL) && registry.guilds.size() == 1);
+	CHECK(registry.Find(1)->FindMemberByNickname(L"OWNER", 5));
+}
+
+static void TestGuildThroughStore()
+{
+	const char* path = "test_game_store_guild_store.db";
+	RemoveDatabase(path);
+	FakeDirectory directory;
+	FillDirectory(&directory);
+
+	{
+		SqliteGameStore backend;
+		GameStore store;
+		CHECK(store.Start(&backend, path, SocialOptions(&directory)));
+		eastl::vector<GuildRow> loaded;
+		store.TakeLoadedGuilds(&loaded);
+		CHECK(loaded.empty());
+
+		PlayerProfile profile;
+		CHECK(LoadVia(store, 1, ALICE, &profile));
+		CHECK(LoadVia(store, 2, BOB, &profile));
+		store.QueueWrite("Gold", [](GameStoreBackend& b) { return b.GrantCurrency(ALICE, Currency::GOLD, 18000, Note(AssetChangeReason::BUILDER_COMMAND)); });
+
+		const GuildCreation creation = Creation(L"Stored", L"STO", 7300);
+		ErrorType result = ErrorType::GUILD_DB_ERROR;
+		u32 guildId = 0;
+		bool done = false;
+		store.QueueTask("CreateGuild", [&](GameStoreBackend& b, AccountDirectory&) {
+			return b.CreateGuild(ALICE, creation, &guildId, &result);
+		}, [&](bool ok, u64) { done = ok; });
+		for(i32 i = 0; i < 5000 && !done; i++) {
+			store.RunFinishedTasks();
+			EA::Thread::ThreadSleep(1);
+		}
+		CHECK(done && result == ErrorType::SUCCESS && guildId == 1);
+		store.QueueWrite("Member", [guildId](GameStoreBackend& b) { return ((SqliteGameStore&)b).db.Exec(FMT("INSERT INTO guild_members(account_uid, guild_id, class_id, joined_at) VALUES(102, %u, 1, 7400)", guildId)); });
+		store.QueueWrite("Dissolving", [guildId](GameStoreBackend& b) { return b.SetGuildDissolution(guildId, 123456); });
+		store.Shutdown();
+		CHECK(store.FailedJobCount() == 0);
+	}
+
+	{
+		SqliteGameStore backend;
+		GameStore store;
+		CHECK(store.Start(&backend, path, SocialOptions(&directory)));
+		eastl::vector<GuildRow> loaded;
+		store.TakeLoadedGuilds(&loaded);
+		CHECK(loaded.size() == 1);
+		GuildRegistry registry;
+		registry.Load(&loaded);
+		const GuildRow* g = registry.GuildOf(BOB);
+		CHECK(g && g->name == WideString(L"Stored") && g->dissolveAt == 123456 && g->members.size() == 2);
+		CHECK(g && g->FindMember(BOB) && g->FindMember(BOB)->nickname == WideString(L"Bob"));
+		PlayerProfile alice;
+		CHECK(LoadVia(store, 3, ALICE, &alice));
+		CHECK(alice.gold == 1000);
+		store.Shutdown();
+	}
+
+	RemoveDatabase(path);
+}
+
 int main(int argc, char** argv)
 {
 	PlatformInit();
@@ -2816,6 +3319,26 @@ int main(int argc, char** argv)
 	TestExpGrantCapAndSetLevel();
 	TestExpGrantRewardsByMailWhenFull();
 	TestAccountLevelPersistsThroughStore();
+
+	const char* clientData = argc > 1 ? argv[1] : getenv("MXM_CLIENT_DATA");
+	if(!clientData || !clientData[0]) {
+		LOG("FAILED: pass the retail client's data folder (the one that holds Design/STRING/mbaFilterName.txt) as the first argument or in MXM_CLIENT_DATA");
+		return 1;
+	}
+	Path clientDataDir;
+	clientDataDir.append_convert(clientData);
+	if(!g_GuildRules.Load(L"gamedata", clientDataDir.data())) {
+		LOG("FAILED: guild rules did not load from gamedata and '%s' (run from build/)", clientData);
+		return 1;
+	}
+	TestGuildMigration();
+	TestGuildRulesFromGamedata();
+	TestGuildCreateRefusals();
+	TestGuildCreateInStore();
+	TestGuildLeaveAndHistory();
+	TestGuildDissolution();
+	TestGuildRegistryRules();
+	TestGuildThroughStore();
 
 	if(failures > 0) {
 		LOG("test_game_store: %d check(s) failed", failures);

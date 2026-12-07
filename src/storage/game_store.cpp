@@ -55,6 +55,59 @@ void PlayerProfile::SetStatusMessage(const wchar* msg, i32 len, i64 now)
 	statusMessageAt = now;
 }
 
+WideString GuildNameKey(const wchar* name, i32 len)
+{
+	WideString key;
+	for(i32 i = 0; i < len; i++) {
+		const wchar c = name[i];
+		key.push_back((c >= L'A' && c <= L'Z') ? (wchar)(c - L'A' + L'a') : c);
+	}
+	return key;
+}
+
+GuildMember* GuildRow::FindMember(AccountUID accountUID)
+{
+	foreach(it, members) {
+		if(it->accountUID == accountUID) return &*it;
+	}
+	return nullptr;
+}
+
+const GuildMember* GuildRow::FindMember(AccountUID accountUID) const
+{
+	foreach_const(it, members) {
+		if(it->accountUID == accountUID) return &*it;
+	}
+	return nullptr;
+}
+
+const GuildMember* GuildRow::FindMemberByNickname(const wchar* nickname, i32 len) const
+{
+	foreach_const(it, members) {
+		if(SameNickname(it->nickname.data(), (i32)it->nickname.size(), nickname, len)) return &*it;
+	}
+	return nullptr;
+}
+
+const GuildClass* GuildRow::FindClass(i32 classId) const
+{
+	foreach_const(it, classes) {
+		if(it->classId == classId) return &*it;
+	}
+	return nullptr;
+}
+
+bool GuildRow::RemoveMember(AccountUID accountUID)
+{
+	foreach(it, members) {
+		if(it->accountUID == accountUID) {
+			members.erase(it);
+			return true;
+		}
+	}
+	return false;
+}
+
 void ItemUIDAllocator::Reset(u32 lastSeq)
 {
 	ASSERT(lastSeq <= ITEM_UID_MAX_SEQ);
@@ -575,9 +628,60 @@ bool GameStore::Start(GameStoreBackend* backend_, const char* path, const GameSt
 	options = options_;
 	stopping = false;
 	failedJobs = 0;
+	if(!LoadGuildsAtStart()) {
+		backend->Close();
+		backend = nullptr;
+		return false;
+	}
 	running = true;
 	thread.Begin(ThreadStorage, this);
 	return true;
+}
+
+bool GameStore::LoadGuildsAtStart()
+{
+	loadedGuilds.clear();
+	guildsTaken = false;
+	bool ok = backend->Begin();
+	if(ok) ok = backend->LoadGuilds(&loadedGuilds);
+	if(ok) ok = backend->Commit();
+	if(!ok) {
+		backend->Rollback();
+		LOG("ERROR(GameStore): could not load the guilds");
+		return false;
+	}
+
+	foreach(g, loadedGuilds) {
+		for(auto it = g->members.begin(); it != g->members.end();) {
+			if(!options.directory) {
+				LOG("ERROR(GameStore): guild %u has members but the store has no account directory", g->guildId);
+				return false;
+			}
+			const DirectoryLookup r = options.directory->FindNickname(it->accountUID, &it->nickname);
+			if(r == DirectoryLookup::FAILED) return false;
+			if(r == DirectoryLookup::NOT_FOUND || it->nickname.empty()) {
+				if(it->accountUID == g->ownerUID) {
+					LOG("ERROR(GameStore): guild %u: its master %u has no nickname in the account directory", g->guildId, (u32)it->accountUID);
+					return false;
+				}
+				LOG("GameStore :: guild %u: member %u has no nickname in the account directory, left out", g->guildId, (u32)it->accountUID);
+				it = g->members.erase(it);
+				continue;
+			}
+			++it;
+		}
+	}
+	LOG("GameStore :: %d guild(s) loaded", (i32)loadedGuilds.size());
+	return true;
+}
+
+void GameStore::TakeLoadedGuilds(eastl::vector<GuildRow>* out)
+{
+	ASSERT(running);
+	ASSERT_MSG(!guildsTaken, "the guilds loaded at start can only be taken once");
+	guildsTaken = true;
+	out->swap(loadedGuilds);
+	loadedGuilds.clear();
 }
 
 void GameStore::Shutdown()

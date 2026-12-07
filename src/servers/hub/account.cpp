@@ -11,7 +11,7 @@ void Account::ApplyLogin(const AccountLogin& login)
 {
 	ASSERT(login.profile.accountUID == UID);
 	nickname = login.nickname;
-	guildTag = login.guildTag;
+	guildTag.clear();
 	profile = login.profile;
 	profileStored = login.profileStored;
 }

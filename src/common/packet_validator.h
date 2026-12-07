@@ -174,7 +174,7 @@ inline bool ValidatePacket<Cl::CQ_GetGuildHistoryList>(const void* packetData, i
 }
 
 template<>
-inline bool ValidatePacket<Cl::CQ_TierRecord>(const void* packetData, i32 packetSize)
+inline bool ValidatePacket<Cl::CQ_GetGuildMemberStatusList>(const void* packetData, i32 packetSize)
 {
 	(void)packetData;
 	return packetSize == 0;
@@ -460,4 +460,51 @@ inline bool ValidatePacket<Cl::CQ_MailReportSpam>(const void* packetData, i32 pa
 	if(!buff.CanRead(sizeof(u64))) return false;
 	buff.Read<u64>();
 	return SkipWideString(buff) && SkipWideString(buff) && SkipNarrowString(buff) && buff.RemainingDataSize() == 0;
+}
+
+template<>
+inline bool ValidatePacket<Cl::CQ_CreateGuild>(const void* packetData, i32 packetSize)
+{
+	ConstBuffer buff(packetData, packetSize);
+	return SkipWideString(buff) && SkipWideString(buff) && buff.RemainingDataSize() == 0;
+}
+
+template<>
+inline bool ValidatePacket<Cl::CQ_GetGuildPublicProfile>(const void* packetData, i32 packetSize)
+{
+	return ValidateSingleWideString(packetData, packetSize);
+}
+
+template<>
+inline bool ValidatePacket<Cl::CQ_GetGuildPublicProfileFromUser>(const void* packetData, i32 packetSize)
+{
+	return ValidateSingleWideString(packetData, packetSize);
+}
+
+template<>
+inline bool ValidatePacket<Cl::CQ_DissolveGuild>(const void* packetData, i32 packetSize)
+{
+	(void)packetData;
+	return packetSize == 0;
+}
+
+template<>
+inline bool ValidatePacket<Cl::CQ_CancelGuildDissolution>(const void* packetData, i32 packetSize)
+{
+	(void)packetData;
+	return packetSize == 0;
+}
+
+template<>
+inline bool ValidatePacket<Cl::CQ_QuitGuild>(const void* packetData, i32 packetSize)
+{
+	(void)packetData;
+	return packetSize == 0;
+}
+
+template<>
+inline bool ValidatePacket<Cl::CQ_GetGuildInvitationList>(const void* packetData, i32 packetSize)
+{
+	(void)packetData;
+	return packetSize == 0;
 }

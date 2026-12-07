@@ -31,6 +31,7 @@ bool CConfigHub::ParseLine(const char* line)
 	if(EA::StdC::Sscanf(line, "LobbyMap=%d", &LobbyMap) == 1) return true;
 	if(EA::StdC::Sscanf(line, "AccountsDatabasePath=%255s", AccountsDatabasePath) == 1) return true;
 	if(EA::StdC::Sscanf(line, "GameDatabasePath=%255s", GameDatabasePath) == 1) return true;
+	if(EA::StdC::Sscanf(line, "ClientDataPath=%255s", ClientDataPath) == 1) return true;
 	if(EA::StdC::Sscanf(line, "RequireLoginSession=%d", &RequireLoginSession) == 1) return true;
 	if(EA::StdC::Sscanf(line, "DevSeedProfile=%d", &DevSeedProfile) == 1) return true;
 	if(EA::StdC::Sscanf(line, "NewAccountTutorialState=%d", &NewAccountTutorialState) == 1) return true;
@@ -54,6 +55,9 @@ bool CConfigHub::ParseLine(const char* line)
 	if(EA::StdC::Sscanf(line, "DefaultMailCapacity=%d", &DefaultMailCapacity) == 1) return true;
 	if(EA::StdC::Sscanf(line, "MailExpireDays=%d", &MailExpireDays) == 1) return true;
 	if(EA::StdC::Sscanf(line, "MailExpirySweepSec=%d", &MailExpirySweepSec) == 1) return true;
+	if(EA::StdC::Sscanf(line, "GuildBaseMemberMax=%d", &GuildBaseMemberMax) == 1) return true;
+	if(EA::StdC::Sscanf(line, "GuildDissolutionDelaySec=%d", &GuildDissolutionDelaySec) == 1) return true;
+	if(EA::StdC::Sscanf(line, "GuildDissolutionSweepSec=%d", &GuildDissolutionSweepSec) == 1) return true;
 	if(ParseIdList(line, "RegionBanMaster=", regionBanMaster)) return true;
 	if(ParseIdList(line, "RegionNewMaster=", regionNewMaster)) return true;
 	if(ParseIdList(line, "EventBanMaster=", eventBanMaster)) return true;
@@ -125,6 +129,7 @@ bool CConfigHub::SaveConfigFile()
 	out.append_sprintf("LobbyMap=%d\n", LobbyMap);
 	out.append_sprintf("AccountsDatabasePath=%s\n", AccountsDatabasePath);
 	out.append_sprintf("GameDatabasePath=%s\n", GameDatabasePath);
+	out.append_sprintf("ClientDataPath=%s\n", ClientDataPath);
 	out.append_sprintf("RequireLoginSession=%d\n", RequireLoginSession);
 	out.append_sprintf("DevSeedProfile=%d\n", DevSeedProfile);
 	out.append_sprintf("NewAccountTutorialState=%d\n", NewAccountTutorialState);
@@ -148,6 +153,9 @@ bool CConfigHub::SaveConfigFile()
 	out.append_sprintf("DefaultMailCapacity=%d\n", DefaultMailCapacity);
 	out.append_sprintf("MailExpireDays=%d\n", MailExpireDays);
 	out.append_sprintf("MailExpirySweepSec=%d\n", MailExpirySweepSec);
+	out.append_sprintf("GuildBaseMemberMax=%d\n", GuildBaseMemberMax);
+	out.append_sprintf("GuildDissolutionDelaySec=%d\n", GuildDissolutionDelaySec);
+	out.append_sprintf("GuildDissolutionSweepSec=%d\n", GuildDissolutionSweepSec);
 	AppendIdList(out, "RegionBanMaster", regionBanMaster);
 	AppendIdList(out, "RegionNewMaster", regionNewMaster);
 	AppendIdList(out, "EventBanMaster", eventBanMaster);
@@ -178,6 +186,7 @@ void CConfigHub::Print() const
 	LOG("	LobbyMap=%d", LobbyMap);
 	LOG("	AccountsDatabasePath=%s", AccountsDatabasePath);
 	LOG("	GameDatabasePath=%s", GameDatabasePath);
+	LOG("	ClientDataPath=%s", ClientDataPath);
 	LOG("	RequireLoginSession=%d", RequireLoginSession);
 	LOG("	DevSeedProfile=%d", DevSeedProfile);
 	LOG("	NewAccountTutorialState=%d", NewAccountTutorialState);
@@ -201,6 +210,9 @@ void CConfigHub::Print() const
 	LOG("	DefaultMailCapacity=%d", DefaultMailCapacity);
 	LOG("	MailExpireDays=%d", MailExpireDays);
 	LOG("	MailExpirySweepSec=%d", MailExpirySweepSec);
+	LOG("	GuildBaseMemberMax=%d", GuildBaseMemberMax);
+	LOG("	GuildDissolutionDelaySec=%d", GuildDissolutionDelaySec);
+	LOG("	GuildDissolutionSweepSec=%d", GuildDissolutionSweepSec);
 	LogIdList("RegionBanMaster", regionBanMaster);
 	LogIdList("RegionNewMaster", regionNewMaster);
 	LogIdList("EventBanMaster", eventBanMaster);

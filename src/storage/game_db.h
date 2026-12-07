@@ -46,6 +46,15 @@ struct SqliteGameStore: GameStoreBackend
 	bool TakeMailAttachments(AccountUID owner, u64 mailId, const i32* itemSlots, i32 itemSlotCount, i64 money, i64 ccoin) override;
 	bool AddMailReport(AccountUID reporter, u64 mailId, i64 at) override;
 
+	bool LoadGuilds(eastl::vector<GuildRow>* out) override;
+	bool CreateGuild(AccountUID master, const GuildCreation& creation, u32* outGuildId, ErrorType* out) override;
+	bool SetGuildEmblem(u32 guildId, i32 emblemIndex) override;
+	bool LeaveGuild(u32 guildId, AccountUID accountUID, i64 at, ErrorType* out) override;
+	bool SetGuildDissolution(u32 guildId, i64 dissolveAt) override;
+	bool DissolveGuild(u32 guildId, i64 at) override;
+	bool AddGuildHistory(u32 guildId, const GuildHistoryEntry& entry) override;
+	bool LoadGuildHistory(u32 guildId, i32 limit, eastl::vector<GuildHistoryEntry>* out) override;
+
 private:
 	bool SeedMasters(AccountUID accountUID, i64 now, const ProfileSeed& seed);
 	bool LoadMasters(AccountUID accountUID, PlayerProfile* out);
@@ -64,4 +73,7 @@ private:
 	bool CountFor(const char* sql, AccountUID accountUID, i64* out);
 	bool ExpireMail(AccountUID accountUID, i64 now);
 	bool LoadMail(AccountUID accountUID, PlayerProfile* out);
+	bool LoadGuildMembers(GuildRow* guild);
+	bool LoadGuildClasses(GuildRow* guild);
+	bool ActiveGuildExists(u32 guildId, bool* out);
 };

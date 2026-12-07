@@ -58,5 +58,5 @@ inline const wchar* GmCommandHelpText()
 
 inline const wchar* GmCommandHubHelpText()
 {
-	return L"Hub commands: #exp <amount> (grant account exp, level-up rewards included), #setlevel <level> [exp] (set the account level, no rewards)";
+	return L"Hub commands: #exp <amount> (grant account exp, level-up rewards included), #setlevel <level> [exp] (set the account level, no rewards), #guild (your guild), #guild 1 (dissolve your disbanding guild now)";
 }

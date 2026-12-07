@@ -11,6 +11,7 @@
 
 #include "world.h"
 #include "matchmaker_connector.h"
+#include "guild.h"
 
 struct ExpGrantPlan;
 struct GmCommand;
@@ -101,6 +102,10 @@ struct HubGame
 	i64 mailSweepIntervalSec = 60;
 	i64 nextMailSweepAt = 0;
 
+	GuildRegistry guilds;
+	i64 guildSweepIntervalSec = 10;
+	i64 nextGuildSweepAt = 0;
+
 	Time localTime;
 	MatchmakerConnector* matchmaker;
 
@@ -190,6 +195,27 @@ struct HubGame
 	void SetAccountLevel(ClientHandle clientHd, i64 level, i64 exp, const char* source);
 	bool ParseLevelDevCommand(ClientHandle clientHd, const wchar* msg, i32 len);
 	void RunLevelGmCommand(ClientHandle clientHd, const GmCommand& cmd);
+	GuildLoginWire GuildOnConnect(Account& account);
+	void GuildAfterConnect(Account& account);
+	void GuildOnDisconnect(Account& account);
+	void OnPlayerGuildCreate(ClientHandle clientHd, const wchar* name, i32 nameLen, const wchar* tag, i32 tagLen);
+	void OnPlayerGuildSetEmblem(ClientHandle clientHd, i32 emblemIndex);
+	void OnPlayerGuildGetProfile(ClientHandle clientHd);
+	void OnPlayerGuildGetMemberList(ClientHandle clientHd);
+	void OnPlayerGuildGetMemberStatus(ClientHandle clientHd);
+	void OnPlayerGuildGetPublicProfile(ClientHandle clientHd, const wchar* name, i32 len);
+	void OnPlayerGuildGetPublicProfileFromUser(ClientHandle clientHd, const wchar* nickname, i32 len);
+	void OnPlayerGuildGetInvitations(ClientHandle clientHd);
+	void OnPlayerGuildGetHistory(ClientHandle clientHd);
+	void OnPlayerGuildQuit(ClientHandle clientHd);
+	void OnPlayerGuildDissolve(ClientHandle clientHd);
+	void OnPlayerGuildCancelDissolve(ClientHandle clientHd);
+	void SweepGuildDissolutions(i64 now);
+	void DissolveGuildNow(u32 guildId, AccountUID quitter, const char* why);
+	GuildProfileWire MakeGuildProfileWire(const GuildRow& guild);
+	GuildMemberWire MakeGuildMemberWire(const GuildMember& member);
+	void SetPlayerGuildTag(AccountUID accountUID, const WideString& tag);
+	void RunGuildGmCommand(ClientHandle clientHd, const GmCommand& cmd);
 };
 
 SocialPeer PeerOf(const Account& account);

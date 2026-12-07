@@ -11,6 +11,7 @@ struct CConfigHub
 	i32 LobbyMap = 160000042; // TODO: restore
 	char AccountsDatabasePath[256] = "accounts.db";
 	char GameDatabasePath[256] = "game.db";
+	char ClientDataPath[256] = "";
 	i32 RequireLoginSession = true;
 	i32 DevSeedProfile = false;
 	i32 NewAccountTutorialState = -1;
@@ -34,6 +35,9 @@ struct CConfigHub
 	i32 DefaultMailCapacity = 50;
 	i32 MailExpireDays = 30;
 	i32 MailExpirySweepSec = 60;
+	i32 GuildBaseMemberMax = 10;
+	i32 GuildDissolutionDelaySec = 86400;
+	i32 GuildDissolutionSweepSec = 10;
 	eastl::fixed_vector<i32,16> regionBanMaster = {};
 	eastl::fixed_vector<i32,16> regionNewMaster = {};
 	eastl::fixed_vector<i32,16> eventBanMaster = {};

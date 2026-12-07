@@ -13,6 +13,7 @@
 #include <mxm/core.h>
 #include <storage/game_store.h>
 #include <mxm/item_content.h>
+#include "guild.h"
 
 struct Account;
 
@@ -38,6 +39,38 @@ struct SocialWire
 	eastl::vector<FriendWire> friends;
 	eastl::vector<RequestWire> requests;
 	eastl::vector<WideString> blocks;
+};
+
+struct GuildMemberWire
+{
+	WideString nickname;
+	i32 membershipId = GUILD_REGULAR_CLASS_ID;
+	u16 level = ACCOUNT_LEVEL_MIN;
+	u16 leaderClassType = 0;
+	u16 masterCount = 0;
+	i32 achievementScore = 0;
+	i32 contributedGuildPoint = 0;
+	i32 contributedGuildFund = 0;
+	u16 guildPvpWin = 0;
+	u16 guildPvpPlay = 0;
+	i64 lastLogoutDate = 0;
+};
+
+struct GuildProfileWire
+{
+	u8 level = 1;
+	u8 memberMax = 0;
+	WideString ownerNickname;
+	i32 maxDailyStageGuildPoint = 0;
+	i32 maxDailyArenaGuildPoint = 0;
+};
+
+struct GuildLoginWire
+{
+	bool inGuild = false;
+	WideString tag;
+	i64 dissolutionDate = 0;
+	eastl::vector<GuildStatusRow> statuses;
 };
 
 struct MatchingParty
@@ -259,7 +292,24 @@ struct HubReplication
 	void SendDoConnectChannel(ClientHandle clientHd, const wchar* nickname, const i32 ip[4], u16 port);
 	void SendSoloMasterPickStart(ClientHandle clientHd, UserID userID);
 	void SendAccountInfo(ClientHandle clientHd, const Account& account);
-	void SendAccountDataLobby(ClientHandle clientHd, const Account& account, const SocialWire& social);
+	void SendAccountDataLobby(ClientHandle clientHd, const Account& account, const SocialWire& social, const GuildLoginWire& guild);
+	void SendMyGuild(ClientHandle clientHd, const WideString& tag, i64 dissolutionDate);
+	void SendGuildCreateResult(ClientHandle clientHd, ErrorType result, const WideString& name, const WideString& tag);
+	void SendGuildDissolveResult(ClientHandle clientHd, ErrorType result, i64 dissolutionDate);
+	void SendGuildCancelDissolutionResult(ClientHandle clientHd, ErrorType result);
+	void SendGuildQuitResult(ClientHandle clientHd, ErrorType result);
+	void SendGuildMemberQuit(ClientHandle clientHd, const WideString& nickname, bool kickedOut);
+	void SendGuildEmblemResult(ClientHandle clientHd, ErrorType result, i32 emblemIndex);
+	void SendGuildEmblemChanged(ClientHandle clientHd, i32 emblemIndex);
+	void SendGuildProfile(ClientHandle clientHd, ErrorType result, const GuildRow* guild, const GuildProfileWire& extra);
+	void SendGuildMemberList(ClientHandle clientHd, ErrorType result, const eastl::vector<GuildMemberWire>& members);
+	void SendGuildMemberStatus(ClientHandle clientHd, const eastl::vector<GuildStatusRow>& statuses);
+	void SendGuildPublicProfile(ClientHandle clientHd, ErrorType result, const GuildRow* guild, const GuildProfileWire& extra);
+	void SendGuildPublicProfileFromUser(ClientHandle clientHd, ErrorType result, const GuildRow* guild, const GuildProfileWire& extra, const WideString& memberNickname);
+	void SendGuildInvitationList(ClientHandle clientHd, ErrorType result);
+	void SendGuildHistoryList(ClientHandle clientHd, ErrorType result, const eastl::vector<GuildHistoryEntry>& entries);
+	void SendGuildChannelEnter(ClientHandle clientHd, const WideString& guildName, const WideString& nickname, u8 onlineStatus);
+	void SendGuildChannelLeave(ClientHandle clientHd, const WideString& guildName, const WideString& nickname);
 	void SendFriendRequestResult(ClientHandle clientHd, ErrorType result, const wchar* nickname, i32 len);
 	void SendFriendRequested(ClientHandle clientHd, const RequestWire& request);
 	void SendFriendRespondResult(ClientHandle clientHd, ErrorType result, const wchar* nickname, i32 len, bool accept);

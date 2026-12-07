@@ -5,6 +5,7 @@
 #include "config.h"
 #include "instance.h"
 #include "level.h"
+#include "guild.h"
 
 Server* g_Server = nullptr;
 Listener* g_Listener = nullptr;
@@ -44,6 +45,14 @@ int main(int argc, char** argv)
 	r = ExpTableLoad(L"gamedata", GetGameXmlContent().itemCatalogue);
 	if(!r) {
 		LOG("ERROR: failed to load the account exp table");
+		return 1;
+	}
+
+	Path clientDataDir;
+	clientDataDir.append_convert(Config().ClientDataPath);
+	r = GuildRulesLoad(L"gamedata", clientDataDir.data(), Config().GuildBaseMemberMax, Config().GuildDissolutionDelaySec);
+	if(!r) {
+		LOG("ERROR: failed to load the guild rules");
 		return 1;
 	}
 

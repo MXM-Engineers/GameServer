@@ -304,12 +304,16 @@ void HubGame::OnPlayerGmCommand(ClientHandle clientHd, const wchar* text, i32 le
 	}
 	if(cmd.name == L"help") {
 		SendDbgMsg(clientHd, GmCommandHelpText());
+		SendDbgMsg(clientHd, GmCommandHubHelpText());
 	}
 	else if(cmd.name == L"status" || cmd.name == L"removestatus" || cmd.name == L"ai.exclude" || cmd.name == L"setstageskill") {
 		SendDbgMsg(clientHd, LFMT(L"#%ls only works in a match.", cmd.name.data()));
 	}
 	else if(cmd.name == L"missiongo" || cmd.name == L"missionend") {
 		SendDbgMsg(clientHd, LFMT(L"#%ls: PvE missions are not served yet.", cmd.name.data()));
+	}
+	else if(cmd.name == L"exp" || cmd.name == L"setlevel") {
+		RunLevelGmCommand(clientHd, cmd);
 	}
 	else if(cmd.name == L"uselua") {
 		SendDbgMsg(clientHd, L"#uselua: this server has no Lua scripting.");
@@ -1108,6 +1112,8 @@ void HubGame::SpawnLeader(ClientHandle clientHd, ClassType classType, SkinIndex 
 	actor.dir = dir;
 	actor.eye = eye;
 	actor.clientHd = clientHd; // TODO: this is not useful right now
+	actor.accountLevel = account->profile.accountLevel;
+	actor.accountExp = account->profile.accountExp;
 	playerActorUID[userID] = actor.UID;
 
 	replication.SendPlayerSetLeaderMaster(clientHd, playerActorUID[userID], classType, skinIndex);
@@ -1398,6 +1404,8 @@ bool HubGame::ParseChatCommand(ClientHandle clientHd, const wchar* msg, const i3
 			return ParseMailCommand(clientHd, msg + 4, len - 5);
 		}
 
+		if(ParseLevelDevCommand(clientHd, msg, len - 1)) return true;
+
 		if(EA::StdC::Strncmp(msg, L"lego", 4) == 0) {
 			WorldHub::ActorCore* playerActor = world.FindPlayerActor(playerActorUID[userID]);
 			ASSERT(playerActor);
@@ -1551,6 +1559,8 @@ bool HubGame::ParseChatCommand(ClientHandle clientHd, const wchar* msg, const i3
 			actor.pos = oldPos;
 			actor.dir = oldDir;
 			actor.eye = oldEye;
+			actor.accountLevel = playerAccountData[userID]->profile.accountLevel;
+			actor.accountExp = playerAccountData[userID]->profile.accountExp;
 
 			// Store the new actor UID
 			playerActorUID[userID] = actor.UID;

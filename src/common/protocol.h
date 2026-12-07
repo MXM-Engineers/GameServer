@@ -97,6 +97,7 @@ enum class AssetChangeReason: i32
 	INVENTORY_EXPAND = 13,
 	MAIL_ATTACHMENT = 14,
 	TRADE = 32,
+	LEVEL_UP_REWARD = 41,
 	PLAY_JUKEBOX = 45
 };
 
@@ -1218,10 +1219,10 @@ struct CN_CommunityChat
 {
 	enum { NET_ID = 60028 };
 	u32 cmdType_const4; // 4 bytes
-	u16 commandText_len; // 2 bytes
-	wchar_t commandText[1]; // 2 bytes each (wide string: u16 len + len*2)
 	u16 accountName_len; // 2 bytes
 	wchar_t accountName[1]; // 2 bytes each (wide string: u16 len + len*2)
+	u16 commandText_len; // 2 bytes
+	wchar_t commandText[1]; // 2 bytes each (wide string: u16 len + len*2)
 };
 POP_PACKED
 

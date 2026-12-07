@@ -21,6 +21,7 @@ struct FriendWire
 	WideString nickname;
 	u32 leaderCreatureIndex = 0;
 	u8 state = FRIEND_STATE_OFFLINE;
+	u16 level = ACCOUNT_LEVEL_MIN;
 	u8 isFavorite = 0;
 	u8 isComrade = 0;
 	i64 lastLogoutDate = 0;
@@ -87,6 +88,8 @@ struct HubReplication
 
 		WideString name;
 		WideString guildTag;
+		i32 accountLevel;
+		i64 accountExp;
 		i32 weaponID;
 		i32 additionnalOverHeatGauge;
 		i32 additionnalOverHeatGaugeRatio;
@@ -274,6 +277,8 @@ struct HubReplication
 	void SendCommunityStatusMessage(ClientHandle clientHd, const wchar* nickname, const wchar* msg, i32 msgLen);
 	void SendMoney(ClientHandle clientHd, i64 gold, AssetChangeReason reason);
 	void SendCCoin(ClientHandle clientHd, i64 ccoin, AssetChangeReason reason);
+	void SendExp(ClientHandle clientHd, LocalActorID leaderCSN, const WideString& nickname, bool isLevelUp, i32 level, i64 currentLevelExp);
+	void SendExpGain(ClientHandle clientHd, i64 amount);
 	void SendProfileItems(ClientHandle clientHd, const PlayerProfile& profile);
 	void SendWarehouseItems(ClientHandle clientHd, const PlayerProfile& profile);
 	void SendItemUpdate(ClientHandle clientHd, const ProfileItem* items, i32 count, u32 context);

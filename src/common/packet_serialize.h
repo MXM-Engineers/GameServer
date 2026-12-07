@@ -3036,6 +3036,32 @@ inline const char* PacketSerialize<Sv::SN_FriendRemoved>(const void* packetData,
 }
 
 template<>
+inline const char* PacketSerialize<Sv::SN_Exp>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SN_Exp(%d, %d) :: {", Sv::SN_Exp::NET_ID, packetSize);
+	SER("	leaderCSN=%u", buff.Read<u32>());
+	SER("	nickname='%ls'", buff.ReadWideStringObj().data());
+	SER("	isLevelUp=%d", buff.Read<u8>());
+	SER("	level=%d", buff.Read<i16>());
+	SER("	currentLevelExp=%u", buff.Read<u32>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SN_ExpGain>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SN_ExpGain(%d, %d) :: {", Sv::SN_ExpGain::NET_ID, packetSize);
+	SER("	amount=%u", buff.Read<u32>());
+	SER("}");
+	return str.data();
+}
+
+template<>
 inline const char* PacketSerialize<Sv::SA_FriendStateChange>(const void* packetData, const i32 packetSize)
 {
 	SER_BEGIN();

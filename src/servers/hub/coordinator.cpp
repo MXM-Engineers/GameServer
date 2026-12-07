@@ -12,6 +12,7 @@
 #include "channel.h"
 #include "instance.h"
 #include "default_settings.h"
+#include "level.h"
 
 static GameStore* g_GameStore = nullptr;
 
@@ -558,6 +559,8 @@ bool Coordinator::BuildProfileSeed(ProfileSeed* out)
 	}
 	out->tutorialState = Config().NewAccountTutorialState;
 	LOG("Coordinator :: new profiles start with tutorial state %d", out->tutorialState);
+	out->accountLevel = GetExpTable().MinLevel();
+	LOG("Coordinator :: new profiles start at account level %d", out->accountLevel);
 
 	if(out->dev) {
 		foreach_const(it, content.masters) {

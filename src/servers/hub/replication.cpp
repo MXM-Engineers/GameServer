@@ -334,7 +334,7 @@ void HubReplication::SendChatMessageToClient(ClientHandle toClientHd, const wcha
 
 	if(msgLen == -1) msgLen = EA::StdC::Strlen(msg);
 
-	PacketWriter<Sv::SN_ChatChannelMessage> packet;
+	PacketWriter<Sv::SN_ChatChannelMessage,1024> packet;
 
 	packet.Write<i32>(chatType); // chatType
 	packet.WriteStringObj(senderName);
@@ -425,7 +425,7 @@ void HubReplication::SendFriendAdded(ClientHandle clientHd, const FriendWire& en
 	packet.WriteStringObj(entry.nickname.data(), (i32)entry.nickname.size());
 	packet.Write<u32>(entry.leaderCreatureIndex);
 	packet.Write<u8>(entry.state);
-	packet.Write<u16>(1);
+	packet.Write<u16>(entry.level);
 	packet.Write<u8>(entry.isFavorite);
 	packet.Write<u8>(entry.isComrade);
 	packet.Write<u8>(0);
@@ -552,6 +552,27 @@ void HubReplication::SendMoney(ClientHandle clientHd, i64 gold, AssetChangeReaso
 	Sv::SN_Money packet;
 	packet.nMoney = gold;
 	packet.nReason = (i32)reason;
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendExp(ClientHandle clientHd, LocalActorID leaderCSN, const WideString& nickname, bool isLevelUp, i32 level, i64 currentLevelExp)
+{
+	ASSERT(level >= ACCOUNT_LEVEL_MIN && level <= ACCOUNT_LEVEL_WIRE_MAX);
+	ASSERT(currentLevelExp >= 0 && currentLevelExp <= 0xFFFFFFFFll);
+	PacketWriter<Sv::SN_Exp> packet;
+	packet.Write<u32>((u32)leaderCSN);
+	packet.WriteStringObj(nickname.data(), (i32)nickname.size());
+	packet.Write<u8>(isLevelUp ? 1 : 0);
+	packet.Write<u16>((u16)level);
+	packet.Write<u32>((u32)currentLevelExp);
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendExpGain(ClientHandle clientHd, i64 amount)
+{
+	ASSERT(amount > 0 && amount <= 0xFFFFFFFFll);
+	Sv::SN_ExpGain packet;
+	packet.amount = (u32)amount;
 	SendPacket(clientHd, packet);
 }
 
@@ -1313,7 +1334,7 @@ void HubReplication::SendAccountDataLobby(ClientHandle clientHd, const Account& 
 			packet.WriteStringObj(it->nickname.data(), (i32)it->nickname.size());
 			packet.Write<u32>(it->leaderCreatureIndex);
 			packet.Write<u8>(it->state);
-			packet.Write<u16>(1);
+			packet.Write<u16>(it->level);
 			packet.Write<u8>(it->isFavorite);
 			packet.Write<u8>(it->isComrade);
 			packet.Write<u8>(0);
@@ -2708,6 +2729,11 @@ void HubReplication::SendActorPlayerSpawn(ClientHandle clientHd, const ActorPlay
 		packet.Write<u8>(0); // isSubstituted
 
 		SendPacket(clientHd, packet);
+	}
+
+	if(actor.parentActorUID == ActorUID::INVALID) {
+		const bool isSelf = localActorID >= LocalActorID::FIRST_SELF_MASTER && localActorID < LocalActorID::LAST_SELF_MASTER;
+		SendExp(clientHd, localActorID, actor.name, false, actor.accountLevel, isSelf ? actor.accountExp : 0);
 	}
 
 	// SN_GamePlayerEquipWeapon

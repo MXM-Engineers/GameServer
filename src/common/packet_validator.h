@@ -202,7 +202,7 @@ inline bool ValidatePacket<Cl::CN_ChannelChatMessage>(const void* packetData, i3
 	return buff.CanRead(len * sizeof(wchar));
 }
 
-// CN_CommunityChat: u32 cmdType, then two wide strings (command text, account name)
+// CN_CommunityChat: u32 cmdType, then two wide strings (account name, empty from the retail client; command text)
 template<>
 inline bool ValidatePacket<Cl::CN_CommunityChat>(const void* packetData, i32 packetSize)
 {

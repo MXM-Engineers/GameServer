@@ -49,6 +49,8 @@ struct WorldHub
 		ClientHandle clientHd;
 		WideString name;
 		WideString guildTag;
+		i32 accountLevel = 1;
+		i64 accountExp = 0;
 
 		explicit ActorPlayer(ActorUID UID_, ActorUID parentActorUID_):
 			ActorCore(UID_),

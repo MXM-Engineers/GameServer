@@ -149,7 +149,10 @@ static const char* const g_GameMigrations[] = {
 	"	mail_id BIGINT NOT NULL,"
 	"	created_at BIGINT NOT NULL,"
 	"	PRIMARY KEY(reporter_uid, mail_id)"
-	");"
+	");",
+
+	"ALTER TABLE players ADD COLUMN account_level INTEGER NOT NULL DEFAULT 1 CHECK(account_level >= 1);"
+	"ALTER TABLE players ADD COLUMN account_exp BIGINT NOT NULL DEFAULT 0 CHECK(account_exp >= 0);"
 };
 
 bool SqliteGameStore::Open(const char* path)
@@ -226,10 +229,12 @@ bool SqliteGameStore::LoadProfile(AccountUID accountUID, i64 now, const ProfileS
 	out->accountUID = accountUID;
 
 	{
-		Statement insert(db, "INSERT INTO players(account_uid, created_at, tutorial_state) VALUES(?1, ?2, ?3) ON CONFLICT(account_uid) DO NOTHING");
+		if(seed.accountLevel < ACCOUNT_LEVEL_MIN || seed.accountLevel > ACCOUNT_LEVEL_WIRE_MAX) return false;
+		Statement insert(db, "INSERT INTO players(account_uid, created_at, tutorial_state, account_level) VALUES(?1, ?2, ?3, ?4) ON CONFLICT(account_uid) DO NOTHING");
 		insert.BindInt(1, (u32)accountUID);
 		insert.BindInt(2, now);
 		insert.BindInt(3, seed.tutorialState);
+		insert.BindInt(4, seed.accountLevel);
 		if(insert.Step() != StepResult::DONE) return false;
 		out->firstEntry = db.Changes() == 1;
 	}
@@ -244,7 +249,7 @@ bool SqliteGameStore::LoadProfile(AccountUID accountUID, i64 now, const ProfileS
 	if(!SeedMasters(accountUID, now, seed)) return false;
 
 	{
-		Statement select(db, "SELECT created_at, last_login_at, leader_class, leader_skin, tutorial_state, status_message, status_message_at, last_logout_at, staff_type FROM players WHERE account_uid=?1");
+		Statement select(db, "SELECT created_at, last_login_at, leader_class, leader_skin, tutorial_state, status_message, status_message_at, last_logout_at, staff_type, account_level, account_exp FROM players WHERE account_uid=?1");
 		select.BindInt(1, (u32)accountUID);
 		if(select.Step() != StepResult::ROW) return false;
 		out->createdAt = select.ColumnInt(0);
@@ -258,6 +263,13 @@ bool SqliteGameStore::LoadProfile(AccountUID accountUID, i64 now, const ProfileS
 		out->statusMessageAt = select.ColumnInt(6);
 		out->lastLogoutAt = select.ColumnIsNull(7) ? 0 : select.ColumnInt(7);
 		out->staffType = (i32)select.ColumnInt(8);
+		const i64 level = select.ColumnInt(9);
+		out->accountExp = select.ColumnInt(10);
+		if(level < ACCOUNT_LEVEL_MIN || level > ACCOUNT_LEVEL_WIRE_MAX || out->accountExp < 0) {
+			LOG("ERROR(GameStore): account %u has an invalid account level (level=%lld exp=%lld)", (u32)accountUID, (long long)level, (long long)out->accountExp);
+			return false;
+		}
+		out->accountLevel = (i32)level;
 	}
 
 	if(!LoadMasters(accountUID, out)) return false;
@@ -424,6 +436,18 @@ bool SqliteGameStore::SetTutorialState(AccountUID accountUID, i32 tutorialState)
 	Statement update(db, "UPDATE players SET tutorial_state=?2 WHERE account_uid=?1");
 	update.BindInt(1, (u32)accountUID);
 	update.BindInt(2, tutorialState);
+	return update.Step() == StepResult::DONE && db.Changes() == 1;
+}
+
+bool SqliteGameStore::SetAccountLevel(AccountUID accountUID, i32 level, i64 exp)
+{
+	ASSERT(accountUID != AccountUID::INVALID);
+	if(level < ACCOUNT_LEVEL_MIN || level > ACCOUNT_LEVEL_WIRE_MAX || exp < 0) return false;
+
+	Statement update(db, "UPDATE players SET account_level=?2, account_exp=?3 WHERE account_uid=?1");
+	update.BindInt(1, (u32)accountUID);
+	update.BindInt(2, level);
+	update.BindInt(3, exp);
 	return update.Step() == StepResult::DONE && db.Changes() == 1;
 }
 

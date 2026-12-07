@@ -4,6 +4,7 @@
 #include "coordinator.h"
 #include "config.h"
 #include "instance.h"
+#include "level.h"
 
 Server* g_Server = nullptr;
 Listener* g_Listener = nullptr;
@@ -37,6 +38,12 @@ int main(int argc, char** argv)
 	r = GameXmlContentLoad((MapIndex)Config().LobbyMap);
 	if(!r) {
 		LOG("ERROR: failed to load game xml content");
+		return 1;
+	}
+
+	r = ExpTableLoad(L"gamedata", GetGameXmlContent().itemCatalogue);
+	if(!r) {
+		LOG("ERROR: failed to load the account exp table");
 		return 1;
 	}
 

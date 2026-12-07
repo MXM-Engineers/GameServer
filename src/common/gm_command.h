@@ -55,3 +55,8 @@ inline const wchar* GmCommandHelpText()
 	return L"GM commands: #status <actor> <statusId>, #removestatus <actor> <statusId>, #ai.exclude <actor> 0|1 "
 		L"(actor 0 = yourself; these work in a match), #setstageskill 0|1 <id>, #missiongo <n>, #missionend, #uselua 0|1";
 }
+
+inline const wchar* GmCommandHubHelpText()
+{
+	return L"Hub commands: #exp <amount> (grant account exp, level-up rewards included), #setlevel <level> [exp] (set the account level, no rewards)";
+}

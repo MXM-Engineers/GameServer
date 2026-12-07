@@ -45,6 +45,7 @@ add_executable(test_game_store ${TOOL_COMMON_SOURCES}
 	${SRC_DIR}/mxm/item_content.cpp
 	${SRC_DIR}/servers/hub/shop.cpp
 	${SRC_DIR}/servers/hub/mail.cpp
+	${SRC_DIR}/servers/hub/level.cpp
 	${EXTERNAL_DIR}/tinyxml2-8.0.0/tinyxml2.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/game_store/test_game_store.cpp)
 target_include_directories(test_game_store PRIVATE ${TOOL_COMMON_INCLUDES})

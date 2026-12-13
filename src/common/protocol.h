@@ -295,13 +295,35 @@ enum class ErrorType: u32
 	GUILD_NOT_FOUND_GUILD = 483,
 	GUILD_CREATE_DUPLICATED_NAME = 484,
 	GUILD_KICKOUT_OTHERS_BEFORE_DISSOLVE = 485,
+	GUILD_NOT_FOUND_INVITEE = 486,
+	GUILD_NO_ROOM_TO_JOIN = 487,
+	GUILD_DUPLICATED_INVITATION = 488,
+	GUILD_NOT_FOUND_INVITATION = 489,
+	GUILD_UNABLE_TO_INVITE_BY_BLOCK = 490,
+	GUILD_NO_PERMISSION_INVITE = 491,
 	GUILD_NO_PERMISSION_DISSOLVE = 492,
+	GUILD_NO_PERMISSION_KICKOUT = 493,
+	GUILD_NO_PERMISSION_ASSIGNCLASS = 497,
+	GUILD_NO_PERMISSION_EDITMEMBERSHIP = 498,
+	GUILD_NO_PERMISSION_DELEGATEMASTER = 500,
 	GUILD_NO_PERMISSION_CHGEMBLEM = 501,
+	GUILD_NO_PERMISSION_CHGJOINTYPE = 502,
+	GUILD_NO_PERMISSION_APPROVEJOINREQUEST = 503,
 	GUILD_NOT_ENOUGH_GOLD_TO_CREATE = 508,
 	GUILD_NOT_ALLOWED_LEVEL_TO_CREATE = 509,
 	GUILD_ILLEGAL_LETTER_IN_NAME = 510,
 	GUILD_ILLEGAL_LETTER_IN_TAG = 511,
+	GUILD_ILLEGAL_LETTER_IN_GUILDCLASSNAME = 514,
+	GUILD_NOT_FOUND_GUILDMEMBERSHIP = 515,
 	GUILD_INCORRECT_GUILDMASTER_DELEGATION = 516,
+	GUILD_DIRTY_GUILDMEMBERSHIP = 517,
+	GUILD_TOO_MANY_GUILDMEMBERSHIP = 518,
+	GUILD_DUPLICATED_GUILDMEMBERSHIPNAME = 519,
+	GUILD_NOT_DELETABLE_GUILDMEMBERSHIP = 520,
+	GUILD_INCORRECT_GUILDJOINTYPE = 521,
+	GUILD_DUPLICATED_JOINREQUEST = 522,
+	GUILD_TOO_MANY_JOINREQUEST = 523,
+	GUILD_NOT_FOUND_JOINREQUEST = 524,
 	GUILD_WILL_BE_DISSOLVED = 525,
 	GUILD_NOT_DISSOLVING = 526,
 	GUILD_DISSOLVED = 527,
@@ -564,6 +586,10 @@ enum class StageRule: i32
 	Unfair = 0,
 	Fair = 1,
 	Max = 2
+};
+
+enum {
+	GUILD_RIGHTS_WIRE_SIZE = 10
 };
 
 enum class GuildRankType : u8
@@ -2015,8 +2041,8 @@ PUSH_PACKED
 struct CQ_KickGuildMember
 {
 	enum { NET_ID = 60137 };
-	u16 textField_len; // 2 bytes
-	wchar_t textField[1]; // 2 bytes each (wide string: u16 len + len*2)
+	u16 nickname_len;
+	wchar_t nickname[1];
 };
 POP_PACKED
 
@@ -2028,11 +2054,11 @@ struct CQ_QuitGuild
 POP_PACKED
 
 PUSH_PACKED
-struct CQ_UNKNOWN_60139
+struct CQ_JoinGuild
 {
 	enum { NET_ID = 60139 };
-	u16 textField_len; // 2 bytes
-	wchar_t textField[1]; // 2 bytes each (wide string: u16 len + len*2)
+	u16 guildName_len;
+	wchar_t guildName[1];
 };
 POP_PACKED
 
@@ -2047,9 +2073,9 @@ PUSH_PACKED
 struct CQ_RespondGuildJoinRequest
 {
 	enum { NET_ID = 60141 };
-	u16 valueAsString_len; // 2 bytes
-	wchar_t valueAsString[1]; // 2 bytes each (wide string: u16 len + len*2)
-	u8 flag; // 1 bytes (bool)
+	u16 candidateNickname_len;
+	wchar_t candidateNickname[1];
+	u8 accept;
 };
 POP_PACKED
 
@@ -2057,8 +2083,8 @@ PUSH_PACKED
 struct CQ_InviteGuildMember
 {
 	enum { NET_ID = 60142 };
-	u16 textField_len; // 2 bytes
-	wchar_t textField[1]; // 2 bytes each (wide string: u16 len + len*2)
+	u16 inviteeNickname_len;
+	wchar_t inviteeNickname[1];
 };
 POP_PACKED
 
@@ -2073,9 +2099,9 @@ PUSH_PACKED
 struct CQ_RespondGuildInvitation
 {
 	enum { NET_ID = 60144 };
-	u16 valueAsString_len; // 2 bytes
-	wchar_t valueAsString[1]; // 2 bytes each (wide string: u16 len + len*2)
-	u8 flag; // 1 bytes (bool)
+	u16 guildName_len;
+	wchar_t guildName[1];
+	u8 accept;
 };
 POP_PACKED
 
@@ -2153,60 +2179,60 @@ PUSH_PACKED
 struct CQ_SetGuildJoinType
 {
 	enum { NET_ID = 60157 };
-	u8 stateByte; // 1 bytes (bool)
+	u8 joinType;
 };
 POP_PACKED
 ASSERT_SIZE(CQ_SetGuildJoinType, 1);
 
 PUSH_PACKED
-struct CQ_CreateGuildMembership
+struct CQ_SetGuildMemberClass
 {
 	enum { NET_ID = 60158 };
-	u16 targetName_len;
-	wchar_t targetName[1];
-	u32 targetEntryId;
-	u32 actionIndex;
+	u16 memberNickname_len;
+	wchar_t memberNickname[1];
+	u32 oldMembershipId;
+	u32 newMembershipId;
+};
+POP_PACKED
+
+PUSH_PACKED
+struct CQ_SetGuildMaster
+{
+	enum { NET_ID = 60159 };
+	u16 newMasterNickname_len;
+	wchar_t newMasterNickname[1];
+};
+POP_PACKED
+
+PUSH_PACKED
+struct CQ_CreateGuildMembership
+{
+	enum { NET_ID = 60160 };
+	u8 iconIndex;
+	u16 className_len;
+	wchar_t className[1];
+	u8 rights[GUILD_RIGHTS_WIRE_SIZE];
 };
 POP_PACKED
 
 PUSH_PACKED
 struct CQ_DeleteGuildMembership
 {
-	enum { NET_ID = 60159 };
-	u16 name_len;
-	wchar_t name[1];
+	enum { NET_ID = 60161 };
+	u32 membershipId;
 };
 POP_PACKED
+ASSERT_SIZE(CQ_DeleteGuildMembership, 4);
 
 PUSH_PACKED
 struct CQ_EditGuildMembership
 {
-	enum { NET_ID = 60160 };
-	u8 gradeIndex;
-	u16 gradeName_len;
-	wchar_t gradeName[1];
-	u8 unknownBytes10[10];
-};
-POP_PACKED
-
-PUSH_PACKED
-struct CQ_DonateToGuild
-{
-	enum { NET_ID = 60161 };
-	u32 gradeId; // 4 bytes
-};
-POP_PACKED
-ASSERT_SIZE(CQ_DonateToGuild, 4);
-
-PUSH_PACKED
-struct CQ_ExtendGuildLimitedSkill
-{
 	enum { NET_ID = 60162 };
-	u32 gradeId;
-	u8 gradeIndex;
-	u16 gradeName_len;
-	wchar_t gradeName[1];
-	u8 unknownBytes10[10];
+	u32 membershipId;
+	u8 iconIndex;
+	u16 className_len;
+	wchar_t className[1];
+	u8 rights[GUILD_RIGHTS_WIRE_SIZE];
 };
 POP_PACKED
 

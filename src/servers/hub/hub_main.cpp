@@ -48,9 +48,17 @@ int main(int argc, char** argv)
 		return 1;
 	}
 
+	GuildLimits guildLimits;
+	guildLimits.baseMemberMax = Config().GuildBaseMemberMax;
+	guildLimits.dissolutionDelaySec = Config().GuildDissolutionDelaySec;
+	guildLimits.invitationsPerGuildMax = Config().GuildInvitationsPerGuildMax;
+	guildLimits.invitationsPerPlayerMax = Config().GuildInvitationsPerPlayerMax;
+	guildLimits.joinRequestsPerGuildMax = Config().GuildJoinRequestsPerGuildMax;
+	guildLimits.joinRequestsPerPlayerMax = Config().GuildJoinRequestsPerPlayerMax;
+	guildLimits.applicationExpirySec = Config().GuildApplicationExpirySec;
 	Path clientDataDir;
 	clientDataDir.append_convert(Config().ClientDataPath);
-	r = GuildRulesLoad(L"gamedata", clientDataDir.data(), Config().GuildBaseMemberMax, Config().GuildDissolutionDelaySec);
+	r = GuildRulesLoad(L"gamedata", clientDataDir.data(), guildLimits);
 	if(!r) {
 		LOG("ERROR: failed to load the guild rules");
 		return 1;

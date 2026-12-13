@@ -1,0 +1,138 @@
+#include "channel.h"
+#include "game.h"
+#include <common/packet_validator.h>
+#include <common/packet_serialize.h>
+
+#define GUILD_PACKET_PROLOGUE(PACKET)\
+	if(!ValidatePacket<Cl::PACKET>(packetData, packetSize)) {\
+		WARN("[client%x] WARNING: invalid " #PACKET " (size=%d)", (u32)clientHd, packetSize);\
+		return;\
+	}\
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::PACKET>(packetData, packetSize));\
+	ConstBuffer buff(packetData, packetSize)
+
+static const wchar* ReadText(ConstBuffer& buff, i32* outLen)
+{
+	const u16 len = buff.Read<u16>();
+	*outLen = len;
+	return (const wchar*)buff.ReadRaw(len * sizeof(wchar));
+}
+
+void HubPacketHandler::HandlePacket_CQ_KickGuildMember(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	GUILD_PACKET_PROLOGUE(CQ_KickGuildMember);
+	i32 len;
+	const wchar* nickname = ReadText(buff, &len);
+	game->OnPlayerGuildKick(clientHd, nickname, len);
+}
+
+void HubPacketHandler::HandlePacket_CQ_JoinGuild(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	GUILD_PACKET_PROLOGUE(CQ_JoinGuild);
+	i32 len;
+	const wchar* guildName = ReadText(buff, &len);
+	game->OnPlayerGuildJoin(clientHd, guildName, len);
+}
+
+void HubPacketHandler::HandlePacket_CQ_GetGuildJoinRequestList(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	GUILD_PACKET_PROLOGUE(CQ_GetGuildJoinRequestList);
+	(void)buff;
+	game->OnPlayerGuildGetJoinRequests(clientHd);
+}
+
+void HubPacketHandler::HandlePacket_CQ_RespondGuildJoinRequest(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	GUILD_PACKET_PROLOGUE(CQ_RespondGuildJoinRequest);
+	i32 len;
+	const wchar* nickname = ReadText(buff, &len);
+	const u8 accept = buff.Read<u8>();
+	game->OnPlayerGuildRespondJoinRequest(clientHd, nickname, len, accept != 0);
+}
+
+void HubPacketHandler::HandlePacket_CQ_InviteGuildMember(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	GUILD_PACKET_PROLOGUE(CQ_InviteGuildMember);
+	i32 len;
+	const wchar* nickname = ReadText(buff, &len);
+	game->OnPlayerGuildInvite(clientHd, nickname, len);
+}
+
+void HubPacketHandler::HandlePacket_CQ_RespondGuildInvitation(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	GUILD_PACKET_PROLOGUE(CQ_RespondGuildInvitation);
+	i32 len;
+	const wchar* guildName = ReadText(buff, &len);
+	const u8 accept = buff.Read<u8>();
+	game->OnPlayerGuildRespondInvitation(clientHd, guildName, len, accept != 0);
+}
+
+void HubPacketHandler::HandlePacket_CQ_SetGuildJoinType(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	GUILD_PACKET_PROLOGUE(CQ_SetGuildJoinType);
+	const u8 joinType = buff.Read<u8>();
+	game->OnPlayerGuildSetJoinType(clientHd, joinType);
+}
+
+void HubPacketHandler::HandlePacket_CQ_SetGuildMemberClass(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	GUILD_PACKET_PROLOGUE(CQ_SetGuildMemberClass);
+	i32 len;
+	const wchar* nickname = ReadText(buff, &len);
+	const u32 oldClassId = buff.Read<u32>();
+	const u32 newClassId = buff.Read<u32>();
+	if(oldClassId > GUILD_CLASS_ID_MAX || newClassId > GUILD_CLASS_ID_MAX) {
+		replication->SendGuildMemberClassResult(clientHd, ErrorType::GUILD_PARAMETER_ERROR, WideString(nickname, len), 0, 0, WideString());
+		return;
+	}
+	game->OnPlayerGuildAssignClass(clientHd, nickname, len, (i32)oldClassId, (i32)newClassId);
+}
+
+void HubPacketHandler::HandlePacket_CQ_SetGuildMaster(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	GUILD_PACKET_PROLOGUE(CQ_SetGuildMaster);
+	i32 len;
+	const wchar* nickname = ReadText(buff, &len);
+	game->OnPlayerGuildDelegateMaster(clientHd, nickname, len);
+}
+
+void HubPacketHandler::HandlePacket_CQ_CreateGuildMembership(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	GUILD_PACKET_PROLOGUE(CQ_CreateGuildMembership);
+	const u8 iconIndex = buff.Read<u8>();
+	i32 len;
+	const wchar* name = ReadText(buff, &len);
+	const u8* rights = buff.ReadRaw(GUILD_RIGHTS_WIRE_SIZE);
+	game->OnPlayerGuildCreateClass(clientHd, iconIndex, name, len, rights);
+}
+
+void HubPacketHandler::HandlePacket_CQ_DeleteGuildMembership(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	GUILD_PACKET_PROLOGUE(CQ_DeleteGuildMembership);
+	const u32 classId = buff.Read<u32>();
+	if(classId > GUILD_CLASS_ID_MAX) {
+		replication->SendGuildClassDeleteResult(clientHd, ErrorType::GUILD_PARAMETER_ERROR, 0, GetGuildRules().RegularClass(), eastl::vector<WideString>());
+		return;
+	}
+	game->OnPlayerGuildDeleteClass(clientHd, (i32)classId);
+}
+
+void HubPacketHandler::HandlePacket_CQ_EditGuildMembership(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	GUILD_PACKET_PROLOGUE(CQ_EditGuildMembership);
+	const u32 classId = buff.Read<u32>();
+	const u8 iconIndex = buff.Read<u8>();
+	i32 len;
+	const wchar* name = ReadText(buff, &len);
+	const u8* rights = buff.ReadRaw(GUILD_RIGHTS_WIRE_SIZE);
+	if(classId > GUILD_CLASS_ID_MAX) {
+		GuildClass refused;
+		refused.classId = 0;
+		refused.name.assign(name, len);
+		replication->SendGuildClassEditResult(clientHd, ErrorType::GUILD_PARAMETER_ERROR, refused);
+		return;
+	}
+	game->OnPlayerGuildEditClass(clientHd, (i32)classId, iconIndex, name, len, rights);
+}
+
+#undef GUILD_PACKET_PROLOGUE

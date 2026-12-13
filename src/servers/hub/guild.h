@@ -8,7 +8,28 @@
 enum {
 	GUILD_HISTORY_LIST_MAX = 100,
 	GUILD_REGULAR_CLASS_ICON = 4,
+	GUILD_CLASS_NAME_MAX_LEN = 16,
+	GUILD_RIGHT_INVITE = 1 << 0,
+	GUILD_RIGHT_KICK = 1 << 1,
+	GUILD_RIGHT_EDIT_CLASS = 1 << 2,
+	GUILD_RIGHT_ASSIGN_CLASS = 1 << 3,
+	GUILD_RIGHT_NOTICE = 1 << 4,
+	GUILD_RIGHT_INTRO = 1 << 5,
+	GUILD_RIGHT_INTEREST = 1 << 6,
+	GUILD_RIGHT_FUND = 1 << 7,
+	GUILD_RIGHT_JOIN_TYPE = 1 << 8,
 	GUILD_RIGHT_EMBLEM = 1 << 9
+};
+
+struct GuildLimits
+{
+	i32 baseMemberMax = 10;
+	i64 dissolutionDelaySec = 86400;
+	i32 invitationsPerGuildMax = 20;
+	i32 invitationsPerPlayerMax = 10;
+	i32 joinRequestsPerGuildMax = 30;
+	i32 joinRequestsPerPlayerMax = 5;
+	i64 applicationExpirySec = 7 * 86400;
 };
 
 struct GuildNameFilter
@@ -43,22 +64,35 @@ struct GuildRules
 {
 	i32 requiredAccountLevel = 0;
 	i64 creationGold = 0;
+	i32 classMax = 0;
 	i32 baseMemberMax = 10;
 	i64 dissolutionDelaySec = 0;
+	i32 invitationsPerGuildMax = 20;
+	i32 invitationsPerPlayerMax = 10;
+	i32 joinRequestsPerGuildMax = 30;
+	i32 joinRequestsPerPlayerMax = 5;
+	i64 applicationExpirySec = 7 * 86400;
 	eastl::vector<i32> validEmblems;
 	GuildNameFilter filter;
 
 	bool Load(const wchar* dataDir, const wchar* clientDataDir);
+	void ApplyLimits(const GuildLimits& limits);
 	bool IsValidEmblem(i32 emblemIndex) const;
 	i32 DefaultEmblem() const;
 	GuildClass RegularClass() const;
+	i32 MemberMax(const GuildRow& guild) const;
 };
 
-bool GuildRulesLoad(const wchar* dataDir, const wchar* clientDataDir, i32 baseMemberMax, i64 dissolutionDelaySec);
+bool GuildLimitsValid(const GuildLimits& limits);
+bool GuildRulesLoad(const wchar* dataDir, const wchar* clientDataDir, const GuildLimits& limits);
 const GuildRules& GetGuildRules();
 
 ErrorType CheckGuildName(const GuildRules& rules, const wchar* name, i32 len);
 ErrorType CheckGuildTag(const GuildRules& rules, const wchar* tag, i32 len);
+ErrorType CheckGuildClassName(const GuildRules& rules, const wchar* name, i32 len);
+bool GuildRightsFromBytes(const u8* bytes, u16* out);
+u16 GuildRightsOf(const GuildRow& guild, AccountUID accountUID);
+i32 GuildFreeClassId(const GuildRow& guild);
 
 struct GuildStatusRow
 {
@@ -81,6 +115,7 @@ struct GuildRegistry
 	GuildRow* Find(u32 guildId);
 	const GuildRow* Find(u32 guildId) const;
 	GuildRow* FindByName(const wchar* name, i32 len);
+	const GuildRow* FindByName(const wchar* name, i32 len) const;
 	GuildRow* GuildOf(AccountUID accountUID);
 	const GuildRow* GuildOf(AccountUID accountUID) const;
 
@@ -96,4 +131,23 @@ struct GuildRegistry
 
 	void Remove(u32 guildId);
 	void DueDissolutions(i64 now, eastl::vector<u32>* out) const;
+
+	i32 InvitationCountOf(AccountUID inviteeUID) const;
+	i32 JoinRequestCountOf(AccountUID candidateUID) const;
+	void RemoveApplicationsOf(AccountUID accountUID);
+	i32 ExpireApplications(i64 createdUpTo);
+
+	ErrorType CheckInvite(const GuildRules& rules, AccountUID inviter) const;
+	ErrorType CheckInviteTarget(const GuildRules& rules, AccountUID inviter, AccountUID invitee) const;
+	ErrorType CheckRespondInvitation(const GuildRules& rules, AccountUID invitee, const wchar* guildName, i32 len, bool accept) const;
+	ErrorType CheckJoin(const GuildRules& rules, AccountUID candidate, const wchar* guildName, i32 len) const;
+	ErrorType CheckListJoinRequests(AccountUID actor) const;
+	ErrorType CheckRespondJoinRequest(const GuildRules& rules, AccountUID actor, const wchar* nickname, i32 len, bool accept) const;
+	ErrorType CheckKick(AccountUID actor, const wchar* nickname, i32 len) const;
+	ErrorType CheckSetJoinType(AccountUID actor, u8 joinType) const;
+	ErrorType CheckCreateClass(const GuildRules& rules, AccountUID actor, const wchar* name, i32 len, u16 rights) const;
+	ErrorType CheckEditClass(const GuildRules& rules, AccountUID actor, i32 classId, const wchar* name, i32 len, u16 rights) const;
+	ErrorType CheckDeleteClass(AccountUID actor, i32 classId) const;
+	ErrorType CheckAssignClass(AccountUID actor, const wchar* nickname, i32 len, i32 oldClassId, i32 newClassId) const;
+	ErrorType CheckDelegate(AccountUID actor, const wchar* nickname, i32 len) const;
 };

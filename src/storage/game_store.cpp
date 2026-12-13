@@ -81,10 +81,26 @@ const GuildMember* GuildRow::FindMember(AccountUID accountUID) const
 	return nullptr;
 }
 
+GuildMember* GuildRow::FindMemberByNickname(const wchar* nickname, i32 len)
+{
+	foreach(it, members) {
+		if(SameNickname(it->nickname.data(), (i32)it->nickname.size(), nickname, len)) return &*it;
+	}
+	return nullptr;
+}
+
 const GuildMember* GuildRow::FindMemberByNickname(const wchar* nickname, i32 len) const
 {
 	foreach_const(it, members) {
 		if(SameNickname(it->nickname.data(), (i32)it->nickname.size(), nickname, len)) return &*it;
+	}
+	return nullptr;
+}
+
+GuildClass* GuildRow::FindClass(i32 classId)
+{
+	foreach(it, classes) {
+		if(it->classId == classId) return &*it;
 	}
 	return nullptr;
 }
@@ -97,11 +113,77 @@ const GuildClass* GuildRow::FindClass(i32 classId) const
 	return nullptr;
 }
 
+const GuildClass* GuildRow::FindClassByName(const wchar* name, i32 len) const
+{
+	const WideString key = GuildNameKey(name, len);
+	foreach_const(it, classes) {
+		if(GuildNameKey(it->name.data(), (i32)it->name.size()) == key) return &*it;
+	}
+	return nullptr;
+}
+
 bool GuildRow::RemoveMember(AccountUID accountUID)
 {
 	foreach(it, members) {
 		if(it->accountUID == accountUID) {
 			members.erase(it);
+			return true;
+		}
+	}
+	return false;
+}
+
+bool GuildRow::RemoveClass(i32 classId)
+{
+	foreach(it, classes) {
+		if(it->classId == classId) {
+			classes.erase(it);
+			return true;
+		}
+	}
+	return false;
+}
+
+const GuildInvitation* GuildRow::FindInvitation(AccountUID inviteeUID) const
+{
+	foreach_const(it, invitations) {
+		if(it->inviteeUID == inviteeUID) return &*it;
+	}
+	return nullptr;
+}
+
+bool GuildRow::RemoveInvitation(AccountUID inviteeUID)
+{
+	foreach(it, invitations) {
+		if(it->inviteeUID == inviteeUID) {
+			invitations.erase(it);
+			return true;
+		}
+	}
+	return false;
+}
+
+const GuildJoinRequest* GuildRow::FindJoinRequest(AccountUID candidateUID) const
+{
+	foreach_const(it, joinRequests) {
+		if(it->candidateUID == candidateUID) return &*it;
+	}
+	return nullptr;
+}
+
+const GuildJoinRequest* GuildRow::FindJoinRequestByNickname(const wchar* nickname, i32 len) const
+{
+	foreach_const(it, joinRequests) {
+		if(SameNickname(it->nickname.data(), (i32)it->nickname.size(), nickname, len)) return &*it;
+	}
+	return nullptr;
+}
+
+bool GuildRow::RemoveJoinRequest(AccountUID candidateUID)
+{
+	foreach(it, joinRequests) {
+		if(it->candidateUID == candidateUID) {
+			joinRequests.erase(it);
 			return true;
 		}
 	}
@@ -666,6 +748,29 @@ bool GameStore::LoadGuildsAtStart()
 				}
 				LOG("GameStore :: guild %u: member %u has no nickname in the account directory, left out", g->guildId, (u32)it->accountUID);
 				it = g->members.erase(it);
+				continue;
+			}
+			++it;
+		}
+
+		for(auto it = g->invitations.begin(); it != g->invitations.end();) {
+			const DirectoryLookup invitee = options.directory ? options.directory->FindNickname(it->inviteeUID, &it->inviteeNickname) : DirectoryLookup::FAILED;
+			const DirectoryLookup inviter = options.directory ? options.directory->FindNickname(it->inviterUID, &it->inviterNickname) : DirectoryLookup::FAILED;
+			if(invitee == DirectoryLookup::FAILED || inviter == DirectoryLookup::FAILED) return false;
+			if(invitee == DirectoryLookup::NOT_FOUND || inviter == DirectoryLookup::NOT_FOUND || it->inviteeNickname.empty() || it->inviterNickname.empty()) {
+				LOG("GameStore :: guild %u: invitation of %u by %u has no nickname in the account directory, left out", g->guildId, (u32)it->inviteeUID, (u32)it->inviterUID);
+				it = g->invitations.erase(it);
+				continue;
+			}
+			++it;
+		}
+
+		for(auto it = g->joinRequests.begin(); it != g->joinRequests.end();) {
+			const DirectoryLookup r = options.directory ? options.directory->FindNickname(it->candidateUID, &it->nickname) : DirectoryLookup::FAILED;
+			if(r == DirectoryLookup::FAILED) return false;
+			if(r == DirectoryLookup::NOT_FOUND || it->nickname.empty()) {
+				LOG("GameStore :: guild %u: join request of %u has no nickname in the account directory, left out", g->guildId, (u32)it->candidateUID);
+				it = g->joinRequests.erase(it);
 				continue;
 			}
 			++it;

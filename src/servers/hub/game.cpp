@@ -57,6 +57,7 @@ void HubGame::Update(Time localTime_)
 	}
 	if(now >= nextGuildSweepAt) {
 		SweepGuildDissolutions(now);
+		SweepGuildApplications(now);
 		nextGuildSweepAt = now + guildSweepIntervalSec;
 	}
 	world.Update(localTime);

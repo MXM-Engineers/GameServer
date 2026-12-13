@@ -54,6 +54,18 @@ struct SqliteGameStore: GameStoreBackend
 	bool DissolveGuild(u32 guildId, i64 at) override;
 	bool AddGuildHistory(u32 guildId, const GuildHistoryEntry& entry) override;
 	bool LoadGuildHistory(u32 guildId, i32 limit, eastl::vector<GuildHistoryEntry>* out) override;
+	bool AddGuildInvitation(u32 guildId, AccountUID invitee, AccountUID inviter, i64 at, ErrorType* out) override;
+	bool RemoveGuildInvitation(u32 guildId, AccountUID invitee) override;
+	bool AddGuildJoinRequest(u32 guildId, AccountUID candidate, i64 at, ErrorType* out) override;
+	bool RemoveGuildJoinRequest(u32 guildId, AccountUID candidate) override;
+	bool ExpireGuildApplications(i64 createdUpTo) override;
+	bool JoinGuild(u32 guildId, AccountUID accountUID, i64 at, ErrorType* out) override;
+	bool SetGuildJoinType(u32 guildId, GuildJoinType joinType) override;
+	bool AddGuildClass(u32 guildId, const GuildClass& guildClass) override;
+	bool EditGuildClass(u32 guildId, const GuildClass& guildClass) override;
+	bool DeleteGuildClass(u32 guildId, i32 classId) override;
+	bool SetGuildMemberClass(u32 guildId, AccountUID accountUID, i32 classId) override;
+	bool DelegateGuildMaster(u32 guildId, AccountUID formerMaster, AccountUID newMaster, i32 formerMasterClassId) override;
 
 private:
 	bool SeedMasters(AccountUID accountUID, i64 now, const ProfileSeed& seed);
@@ -76,4 +88,7 @@ private:
 	bool LoadGuildMembers(GuildRow* guild);
 	bool LoadGuildClasses(GuildRow* guild);
 	bool ActiveGuildExists(u32 guildId, bool* out);
+	bool LoadGuildApplications(GuildRow* guild);
+	bool GuildOfAccount(AccountUID accountUID, u32* outGuildId);
+	bool RemoveApplicationsOf(AccountUID accountUID);
 };

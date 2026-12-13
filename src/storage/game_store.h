@@ -277,7 +277,9 @@ enum {
 	GUILD_MASTER_CLASS_ID = 0,
 	GUILD_REGULAR_CLASS_ID = 1,
 	GUILD_INTEREST_BITS = 7,
-	GUILD_RIGHTS_BITS = 10
+	GUILD_RIGHTS_BITS = 10,
+	GUILD_RIGHTS_ALL = (1 << GUILD_RIGHTS_BITS) - 1,
+	GUILD_CLASS_ID_MAX = 99
 };
 
 enum class GuildJoinType: u8
@@ -340,6 +342,24 @@ struct GuildMember
 	SocialPeer peer;
 };
 
+struct GuildInvitation
+{
+	AccountUID inviteeUID = AccountUID::INVALID;
+	AccountUID inviterUID = AccountUID::INVALID;
+	WideString inviteeNickname;
+	WideString inviterNickname;
+	i64 at = 0;
+};
+
+struct GuildJoinRequest
+{
+	AccountUID candidateUID = AccountUID::INVALID;
+	WideString nickname;
+	i64 at = 0;
+	i32 masterCount = 0;
+	SocialPeer peer;
+};
+
 struct GuildRow
 {
 	u32 guildId = 0;
@@ -362,12 +382,24 @@ struct GuildRow
 	i64 dissolveAt = 0;
 	eastl::vector<GuildClass> classes;
 	eastl::vector<GuildMember> members;
+	eastl::vector<GuildInvitation> invitations;
+	eastl::vector<GuildJoinRequest> joinRequests;
+	i32 memberMaxBonus = 0;
 
 	GuildMember* FindMember(AccountUID accountUID);
 	const GuildMember* FindMember(AccountUID accountUID) const;
+	GuildMember* FindMemberByNickname(const wchar* nickname, i32 len);
 	const GuildMember* FindMemberByNickname(const wchar* nickname, i32 len) const;
+	GuildClass* FindClass(i32 classId);
 	const GuildClass* FindClass(i32 classId) const;
+	const GuildClass* FindClassByName(const wchar* name, i32 len) const;
 	bool RemoveMember(AccountUID accountUID);
+	bool RemoveClass(i32 classId);
+	const GuildInvitation* FindInvitation(AccountUID inviteeUID) const;
+	bool RemoveInvitation(AccountUID inviteeUID);
+	const GuildJoinRequest* FindJoinRequest(AccountUID candidateUID) const;
+	const GuildJoinRequest* FindJoinRequestByNickname(const wchar* nickname, i32 len) const;
+	bool RemoveJoinRequest(AccountUID candidateUID);
 };
 
 struct GuildHistoryEntry
@@ -565,6 +597,18 @@ struct GameStoreBackend
 	virtual bool DissolveGuild(u32 guildId, i64 at) = 0;
 	virtual bool AddGuildHistory(u32 guildId, const GuildHistoryEntry& entry) = 0;
 	virtual bool LoadGuildHistory(u32 guildId, i32 limit, eastl::vector<GuildHistoryEntry>* out) = 0;
+	virtual bool AddGuildInvitation(u32 guildId, AccountUID invitee, AccountUID inviter, i64 at, ErrorType* out) = 0;
+	virtual bool RemoveGuildInvitation(u32 guildId, AccountUID invitee) = 0;
+	virtual bool AddGuildJoinRequest(u32 guildId, AccountUID candidate, i64 at, ErrorType* out) = 0;
+	virtual bool RemoveGuildJoinRequest(u32 guildId, AccountUID candidate) = 0;
+	virtual bool ExpireGuildApplications(i64 createdUpTo) = 0;
+	virtual bool JoinGuild(u32 guildId, AccountUID accountUID, i64 at, ErrorType* out) = 0;
+	virtual bool SetGuildJoinType(u32 guildId, GuildJoinType joinType) = 0;
+	virtual bool AddGuildClass(u32 guildId, const GuildClass& guildClass) = 0;
+	virtual bool EditGuildClass(u32 guildId, const GuildClass& guildClass) = 0;
+	virtual bool DeleteGuildClass(u32 guildId, i32 classId) = 0;
+	virtual bool SetGuildMemberClass(u32 guildId, AccountUID accountUID, i32 classId) = 0;
+	virtual bool DelegateGuildMaster(u32 guildId, AccountUID formerMaster, AccountUID newMaster, i32 formerMasterClassId) = 0;
 
 	ItemUIDAllocator itemUIDs;
 };

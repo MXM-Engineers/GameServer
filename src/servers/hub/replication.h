@@ -65,6 +65,12 @@ struct GuildProfileWire
 	i32 maxDailyArenaGuildPoint = 0;
 };
 
+struct GuildInvitationWire
+{
+	WideString guildName;
+	WideString inviterNickname;
+};
+
 struct GuildLoginWire
 {
 	bool inGuild = false;
@@ -306,7 +312,27 @@ struct HubReplication
 	void SendGuildMemberStatus(ClientHandle clientHd, const eastl::vector<GuildStatusRow>& statuses);
 	void SendGuildPublicProfile(ClientHandle clientHd, ErrorType result, const GuildRow* guild, const GuildProfileWire& extra);
 	void SendGuildPublicProfileFromUser(ClientHandle clientHd, ErrorType result, const GuildRow* guild, const GuildProfileWire& extra, const WideString& memberNickname);
-	void SendGuildInvitationList(ClientHandle clientHd, ErrorType result);
+	void SendGuildInvitationList(ClientHandle clientHd, ErrorType result, const eastl::vector<GuildInvitationWire>& invitations);
+	void SendGuildInviteResult(ClientHandle clientHd, ErrorType result, const WideString& inviteeNickname);
+	void SendGuildInvitation(ClientHandle clientHd, const WideString& guildName, const WideString& inviterNickname);
+	void SendGuildRespondInvitationResult(ClientHandle clientHd, ErrorType result, bool accept, const WideString& guildName, const WideString& guildTag);
+	void SendGuildJoinResult(ClientHandle clientHd, ErrorType result, const WideString& guildName, GuildJoinType joinType);
+	void SendGuildJoinRequestList(ClientHandle clientHd, ErrorType result, const eastl::vector<GuildMemberWire>& candidates);
+	void SendGuildRespondJoinRequestResult(ClientHandle clientHd, ErrorType result, bool approve, const GuildMemberWire& candidate);
+	void SendGuildJoinApproval(ClientHandle clientHd, const WideString& guildName, const WideString& guildTag);
+	void SendGuildMemberJoin(ClientHandle clientHd, const GuildMemberWire& member);
+	void SendGuildKickResult(ClientHandle clientHd, ErrorType result, const WideString& nickname);
+	void SendGuildJoinTypeResult(ClientHandle clientHd, ErrorType result, GuildJoinType joinType);
+	void SendGuildClassCreateResult(ClientHandle clientHd, ErrorType result, const GuildClass& guildClass);
+	void SendGuildClassEditResult(ClientHandle clientHd, ErrorType result, const GuildClass& guildClass);
+	void SendGuildClassDeleteResult(ClientHandle clientHd, ErrorType result, i32 classId, const GuildClass& regularClass, const eastl::vector<WideString>& movedNicknames);
+	void SendGuildClassAdded(ClientHandle clientHd, const GuildClass& guildClass);
+	void SendGuildClassModified(ClientHandle clientHd, const GuildClass& guildClass);
+	void SendGuildClassRemoved(ClientHandle clientHd, i32 classId);
+	void SendGuildMemberClassResult(ClientHandle clientHd, ErrorType result, const WideString& nickname, i32 oldClassId, i32 newClassId, const WideString& className);
+	void SendGuildMemberClassChanged(ClientHandle clientHd, i32 oldClassId, i32 newClassId, const WideString& className, const WideString& nickname);
+	void SendGuildMasterResult(ClientHandle clientHd, ErrorType result, i32 myClassId, const WideString& newMasterNickname);
+	void SendGuildMasterDelegation(ClientHandle clientHd, const WideString& formerMasterNickname, i32 formerMasterClassId, const WideString& newMasterNickname);
 	void SendGuildHistoryList(ClientHandle clientHd, ErrorType result, const eastl::vector<GuildHistoryEntry>& entries);
 	void SendGuildChannelEnter(ClientHandle clientHd, const WideString& guildName, const WideString& nickname, u8 onlineStatus);
 	void SendGuildChannelLeave(ClientHandle clientHd, const WideString& guildName, const WideString& nickname);

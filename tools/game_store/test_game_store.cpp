@@ -3245,6 +3245,577 @@ static void TestGuildThroughStore()
 	RemoveDatabase(path);
 }
 
+static GuildMember Member(AccountUID uid, const wchar* nickname, i32 classId)
+{
+	GuildMember m;
+	m.accountUID = uid;
+	m.nickname = nickname;
+	m.classId = classId;
+	return m;
+}
+
+static GuildClass CustomClass(i32 classId, const wchar* name, u16 rights)
+{
+	GuildClass c;
+	c.classId = classId;
+	c.type = GuildRankType::Custom;
+	c.iconIndex = 2;
+	c.name = name;
+	c.rights = rights;
+	return c;
+}
+
+static GuildInvitation Invitation(AccountUID invitee, AccountUID inviter, i64 at)
+{
+	GuildInvitation i;
+	i.inviteeUID = invitee;
+	i.inviterUID = inviter;
+	i.inviteeNickname = L"Someone";
+	i.inviterNickname = L"Inviter";
+	i.at = at;
+	return i;
+}
+
+static GuildJoinRequest JoinRequest(AccountUID candidate, const wchar* nickname, i64 at)
+{
+	GuildJoinRequest r;
+	r.candidateUID = candidate;
+	r.nickname = nickname;
+	r.at = at;
+	return r;
+}
+
+static void TestGuildMembershipRulesFromGamedata()
+{
+	CHECK(g_GuildRules.classMax == 20);
+	GuildLimits limits;
+	CHECK(GuildLimitsValid(limits));
+	limits.invitationsPerPlayerMax = 101;
+	CHECK(!GuildLimitsValid(limits));
+	limits = GuildLimits();
+	limits.joinRequestsPerGuildMax = 0;
+	CHECK(!GuildLimitsValid(limits));
+	limits = GuildLimits();
+	limits.applicationExpirySec = 0;
+	CHECK(!GuildLimitsValid(limits));
+	limits = GuildLimits();
+	limits.baseMemberMax = 101;
+	CHECK(!GuildLimitsValid(limits));
+
+	GuildRules rules = g_GuildRules;
+	limits = GuildLimits();
+	limits.baseMemberMax = 3;
+	limits.invitationsPerGuildMax = 2;
+	rules.ApplyLimits(limits);
+	GuildRow g = MakeGuild(1, L"Alpha", ALICE);
+	CHECK(rules.MemberMax(g) == 3);
+	g.memberMaxBonus = 5;
+	CHECK(rules.MemberMax(g) == 8 && rules.invitationsPerGuildMax == 2);
+
+	const u8 none[GUILD_RIGHTS_WIRE_SIZE] = {};
+	const u8 kickAndEmblem[GUILD_RIGHTS_WIRE_SIZE] = { 0, 1, 0, 0, 0, 0, 0, 0, 0, 1 };
+	const u8 all[GUILD_RIGHTS_WIRE_SIZE] = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 };
+	const u8 bad[GUILD_RIGHTS_WIRE_SIZE] = { 0, 2, 0, 0, 0, 0, 0, 0, 0, 0 };
+	u16 rights = 77;
+	CHECK(GuildRightsFromBytes(none, &rights) && rights == 0);
+	CHECK(GuildRightsFromBytes(kickAndEmblem, &rights) && rights == (GUILD_RIGHT_KICK | GUILD_RIGHT_EMBLEM));
+	CHECK(GuildRightsFromBytes(all, &rights) && rights == GUILD_RIGHTS_ALL);
+	rights = 77;
+	CHECK(!GuildRightsFromBytes(bad, &rights) && rights == 77);
+
+	CHECK(CheckGuildClassName(g_GuildRules, L"Officer", 7) == ErrorType::SUCCESS);
+	CHECK(CheckGuildClassName(g_GuildRules, L"X", 1) == ErrorType::SUCCESS);
+	CHECK(CheckGuildClassName(g_GuildRules, L"", 0) == ErrorType::GUILD_PARAMETER_ERROR);
+	CHECK(CheckGuildClassName(g_GuildRules, L"Seventeen letters", 17) == ErrorType::GUILD_PARAMETER_ERROR);
+	CHECK(CheckGuildClassName(g_GuildRules, L" Officer", 8) == ErrorType::GUILD_ILLEGAL_LETTER_IN_GUILDCLASSNAME);
+	CHECK(CheckGuildClassName(g_GuildRules, L"Off\ticer", 8) == ErrorType::GUILD_ILLEGAL_LETTER_IN_GUILDCLASSNAME);
+	CHECK(CheckGuildClassName(g_GuildRules, L"admin", 5) == ErrorType::GUILD_ILLEGAL_LETTER_IN_GUILDCLASSNAME);
+
+	GuildRow ids = MakeGuild(1, L"Alpha", ALICE);
+	CHECK(GuildFreeClassId(ids) == 2);
+	ids.classes.push_back(CustomClass(2, L"A", 0));
+	ids.classes.push_back(CustomClass(4, L"B", 0));
+	CHECK(GuildFreeClassId(ids) == 3);
+	CHECK(GuildRightsOf(ids, ALICE) == GUILD_RIGHTS_ALL);
+	ids.members.push_back(Member(BOB, L"Bob", 4));
+	ids.FindClass(4)->rights = GUILD_RIGHT_INVITE;
+	CHECK(GuildRightsOf(ids, BOB) == GUILD_RIGHT_INVITE);
+	CHECK(ids.FindClassByName(L"b", 1) && ids.FindClassByName(L"b", 1)->classId == 4 && !ids.FindClassByName(L"C", 1));
+}
+
+static GuildRegistry MembershipRegistry(GuildRules* rules)
+{
+	*rules = g_GuildRules;
+	GuildLimits limits;
+	limits.baseMemberMax = 4;
+	limits.invitationsPerGuildMax = 2;
+	limits.invitationsPerPlayerMax = 2;
+	limits.joinRequestsPerGuildMax = 2;
+	limits.joinRequestsPerPlayerMax = 2;
+	rules->ApplyLimits(limits);
+
+	GuildRow alpha = MakeGuild(1, L"Alpha", ALICE);
+	alpha.classes.push_back(CustomClass(2, L"Officer", GUILD_RIGHT_INVITE | GUILD_RIGHT_KICK | GUILD_RIGHT_EDIT_CLASS | GUILD_RIGHT_ASSIGN_CLASS));
+	alpha.classes.push_back(CustomClass(3, L"Treasurer", GUILD_RIGHT_FUND));
+	alpha.members.push_back(Member(BOB, L"Bob", 2));
+	alpha.members.push_back(Member(CAROL, L"Carol", GUILD_REGULAR_CLASS_ID));
+	alpha.joinType = GuildJoinType::APPROVAL;
+
+	GuildRow open = MakeGuild(2, L"Open", AccountUID(201));
+	open.joinType = GuildJoinType::PUBLIC;
+	GuildRow closed = MakeGuild(3, L"Closed", AccountUID(202));
+	closed.joinType = GuildJoinType::PRIVATE;
+	GuildRow leaving = MakeGuild(4, L"Leaving", AccountUID(203));
+	leaving.joinType = GuildJoinType::PUBLIC;
+	leaving.dissolveAt = 9999;
+
+	GuildRegistry registry;
+	eastl::vector<GuildRow> rows;
+	rows.push_back(alpha);
+	rows.push_back(open);
+	rows.push_back(closed);
+	rows.push_back(leaving);
+	registry.Load(&rows);
+	return registry;
+}
+
+static void TestGuildInviteRules()
+{
+	GuildRules rules;
+	GuildRegistry registry = MembershipRegistry(&rules);
+	const AccountUID erin = AccountUID(105);
+	const AccountUID frank = AccountUID(106);
+	GuildRow* alpha = registry.Find(1);
+
+	CHECK(registry.CheckInvite(rules, DAVE) == ErrorType::GUILD_NOT_JOINED_GUILDUSER);
+	CHECK(registry.CheckInvite(rules, CAROL) == ErrorType::GUILD_NO_PERMISSION_INVITE);
+	CHECK(registry.CheckInvite(rules, BOB) == ErrorType::SUCCESS);
+	CHECK(registry.CheckInvite(rules, ALICE) == ErrorType::SUCCESS);
+	CHECK(registry.CheckInvite(rules, AccountUID(203)) == ErrorType::GUILD_WILL_BE_DISSOLVED);
+
+	CHECK(registry.CheckInviteTarget(rules, BOB, CAROL) == ErrorType::GUILD_ALREADY_JOINED);
+	CHECK(registry.CheckInviteTarget(rules, BOB, AccountUID(201)) == ErrorType::GUILD_ALREADY_JOINED);
+	CHECK(registry.CheckInviteTarget(rules, BOB, BOB) == ErrorType::GUILD_ALREADY_JOINED);
+	CHECK(registry.CheckInviteTarget(rules, CAROL, DAVE) == ErrorType::GUILD_NO_PERMISSION_INVITE);
+	CHECK(registry.CheckInviteTarget(rules, BOB, DAVE) == ErrorType::SUCCESS);
+	registry.BeginCreate(DAVE, GuildNameKey(L"Daves", 5));
+	CHECK(registry.CheckInviteTarget(rules, BOB, DAVE) == ErrorType::GUILD_ALREADY_JOINED);
+	registry.EndCreate(DAVE, GuildNameKey(L"Daves", 5));
+
+	alpha->invitations.push_back(Invitation(DAVE, BOB, 1000));
+	CHECK(registry.CheckInviteTarget(rules, ALICE, DAVE) == ErrorType::GUILD_DUPLICATED_INVITATION);
+	registry.Find(2)->invitations.push_back(Invitation(erin, AccountUID(201), 1000));
+	registry.Find(3)->invitations.push_back(Invitation(erin, AccountUID(202), 1000));
+	CHECK(registry.InvitationCountOf(erin) == 2 && registry.InvitationCountOf(DAVE) == 1);
+	CHECK(registry.CheckInviteTarget(rules, ALICE, erin) == ErrorType::GUILD_TOO_MANY_JOINREQUEST);
+	alpha->invitations.push_back(Invitation(frank, ALICE, 1001));
+	CHECK(registry.CheckInvite(rules, ALICE) == ErrorType::GUILD_TOO_MANY_JOINREQUEST);
+	alpha->invitations.pop_back();
+	alpha->members.push_back(Member(AccountUID(300), L"Filler", GUILD_REGULAR_CLASS_ID));
+	CHECK(registry.CheckInvite(rules, ALICE) == ErrorType::GUILD_NO_ROOM_TO_JOIN);
+	CHECK(registry.CheckRespondInvitation(rules, DAVE, L"ALPHA", 5, true) == ErrorType::GUILD_NO_ROOM_TO_JOIN);
+	CHECK(registry.CheckRespondInvitation(rules, DAVE, L"ALPHA", 5, false) == ErrorType::SUCCESS);
+	alpha->memberMaxBonus = 1;
+	CHECK(registry.CheckInvite(rules, ALICE) == ErrorType::SUCCESS);
+	CHECK(registry.CheckRespondInvitation(rules, DAVE, L"ALPHA", 5, true) == ErrorType::SUCCESS);
+
+	CHECK(registry.CheckRespondInvitation(rules, DAVE, L"Nope", 4, true) == ErrorType::GUILD_NOT_FOUND_INVITATION);
+	CHECK(registry.CheckRespondInvitation(rules, DAVE, L"Open", 4, true) == ErrorType::GUILD_NOT_FOUND_INVITATION);
+	CHECK(registry.CheckRespondInvitation(rules, erin, L"open", 4, true) == ErrorType::SUCCESS);
+	registry.Find(4)->invitations.push_back(Invitation(frank, AccountUID(203), 1000));
+	CHECK(registry.CheckRespondInvitation(rules, frank, L"Leaving", 7, true) == ErrorType::GUILD_WILL_BE_DISSOLVED);
+	CHECK(registry.CheckRespondInvitation(rules, frank, L"Leaving", 7, false) == ErrorType::SUCCESS);
+	alpha->invitations.push_back(Invitation(CAROL, ALICE, 1000));
+	CHECK(registry.CheckRespondInvitation(rules, CAROL, L"Alpha", 5, true) == ErrorType::GUILD_ALREADY_JOINED);
+
+	registry.RemoveApplicationsOf(erin);
+	CHECK(registry.InvitationCountOf(erin) == 0 && registry.InvitationCountOf(DAVE) == 1);
+}
+
+static void TestGuildJoinRules()
+{
+	GuildRules rules;
+	GuildRegistry registry = MembershipRegistry(&rules);
+	const AccountUID erin = AccountUID(105);
+	GuildRow* alpha = registry.Find(1);
+
+	CHECK(registry.CheckJoin(rules, BOB, L"Open", 4) == ErrorType::GUILD_ALREADY_JOINED);
+	CHECK(registry.CheckJoin(rules, DAVE, L"Nope", 4) == ErrorType::GUILD_NOT_FOUND_GUILD);
+	CHECK(registry.CheckJoin(rules, DAVE, L"closed", 6) == ErrorType::GUILD_INCORRECT_GUILDJOINTYPE);
+	CHECK(registry.CheckJoin(rules, DAVE, L"Leaving", 7) == ErrorType::GUILD_WILL_BE_DISSOLVED);
+	CHECK(registry.CheckJoin(rules, DAVE, L"OPEN", 4) == ErrorType::SUCCESS);
+	CHECK(registry.CheckJoin(rules, DAVE, L"Alpha", 5) == ErrorType::SUCCESS);
+	registry.BeginCreate(DAVE, GuildNameKey(L"Daves", 5));
+	CHECK(registry.CheckJoin(rules, DAVE, L"Alpha", 5) == ErrorType::GUILD_ALREADY_JOINED);
+	registry.EndCreate(DAVE, GuildNameKey(L"Daves", 5));
+
+	alpha->joinRequests.push_back(JoinRequest(DAVE, L"Dave", 1000));
+	CHECK(registry.CheckJoin(rules, DAVE, L"Alpha", 5) == ErrorType::GUILD_DUPLICATED_JOINREQUEST);
+	alpha->joinRequests.push_back(JoinRequest(erin, L"Erin", 1001));
+	CHECK(registry.CheckJoin(rules, AccountUID(106), L"Alpha", 5) == ErrorType::GUILD_TOO_MANY_JOINREQUEST);
+	registry.Find(2)->joinType = GuildJoinType::APPROVAL;
+	registry.Find(2)->joinRequests.push_back(JoinRequest(DAVE, L"Dave", 1002));
+	CHECK(registry.JoinRequestCountOf(DAVE) == 2);
+	registry.Find(3)->joinType = GuildJoinType::APPROVAL;
+	CHECK(registry.CheckJoin(rules, DAVE, L"Closed", 6) == ErrorType::GUILD_TOO_MANY_JOINREQUEST);
+
+	CHECK(registry.CheckListJoinRequests(DAVE) == ErrorType::GUILD_NOT_JOINED_GUILDUSER);
+	CHECK(registry.CheckListJoinRequests(CAROL) == ErrorType::GUILD_NO_PERMISSION_APPROVEJOINREQUEST);
+	CHECK(registry.CheckListJoinRequests(BOB) == ErrorType::SUCCESS);
+	CHECK(registry.CheckRespondJoinRequest(rules, CAROL, L"Dave", 4, true) == ErrorType::GUILD_NO_PERMISSION_APPROVEJOINREQUEST);
+	CHECK(registry.CheckRespondJoinRequest(rules, BOB, L"Nobody", 6, true) == ErrorType::GUILD_NOT_FOUND_JOINREQUEST);
+	CHECK(registry.CheckRespondJoinRequest(rules, BOB, L"DAVE", 4, true) == ErrorType::SUCCESS);
+	CHECK(registry.CheckRespondJoinRequest(rules, ALICE, L"erin", 4, false) == ErrorType::SUCCESS);
+
+	alpha->members.push_back(Member(AccountUID(300), L"Filler", GUILD_REGULAR_CLASS_ID));
+	CHECK(registry.CheckRespondJoinRequest(rules, BOB, L"Dave", 4, true) == ErrorType::GUILD_NO_ROOM_TO_JOIN);
+	CHECK(registry.CheckRespondJoinRequest(rules, BOB, L"Dave", 4, false) == ErrorType::SUCCESS);
+	CHECK(registry.CheckJoin(rules, AccountUID(106), L"Alpha", 5) == ErrorType::GUILD_NO_ROOM_TO_JOIN);
+	alpha->RemoveMember(AccountUID(300));
+	registry.Find(2)->members.push_back(Member(DAVE, L"Dave", GUILD_REGULAR_CLASS_ID));
+	CHECK(registry.CheckRespondJoinRequest(rules, BOB, L"Dave", 4, true) == ErrorType::GUILD_NOT_FOUND_JOINREQUEST);
+	registry.Find(2)->RemoveMember(DAVE);
+	alpha->dissolveAt = 5;
+	CHECK(registry.CheckRespondJoinRequest(rules, BOB, L"Dave", 4, true) == ErrorType::GUILD_WILL_BE_DISSOLVED);
+	alpha->dissolveAt = 0;
+
+	CHECK(registry.CheckSetJoinType(DAVE, 1) == ErrorType::GUILD_NOT_JOINED_GUILDUSER);
+	CHECK(registry.CheckSetJoinType(BOB, 1) == ErrorType::GUILD_NO_PERMISSION_CHGJOINTYPE);
+	CHECK(registry.CheckSetJoinType(ALICE, 0) == ErrorType::GUILD_PARAMETER_ERROR);
+	CHECK(registry.CheckSetJoinType(ALICE, 4) == ErrorType::GUILD_PARAMETER_ERROR);
+	CHECK(registry.CheckSetJoinType(ALICE, 3) == ErrorType::SUCCESS);
+	alpha->FindClass(GUILD_REGULAR_CLASS_ID)->rights = GUILD_RIGHT_JOIN_TYPE;
+	CHECK(registry.CheckSetJoinType(CAROL, 1) == ErrorType::SUCCESS);
+
+	alpha->invitations.push_back(Invitation(DAVE, ALICE, 500));
+	alpha->invitations.push_back(Invitation(AccountUID(106), ALICE, 2000));
+	CHECK(registry.ExpireApplications(1001) == 3);
+	CHECK(alpha->invitations.size() == 1 && alpha->joinRequests.empty() && registry.Find(2)->joinRequests.size() == 1);
+	CHECK(registry.ExpireApplications(1001) == 0);
+}
+
+static void TestGuildKickAndClassRules()
+{
+	GuildRules rules;
+	GuildRegistry registry = MembershipRegistry(&rules);
+	GuildRow* alpha = registry.Find(1);
+	const u16 officer = GUILD_RIGHT_INVITE | GUILD_RIGHT_KICK | GUILD_RIGHT_EDIT_CLASS | GUILD_RIGHT_ASSIGN_CLASS;
+
+	CHECK(registry.CheckKick(DAVE, L"Bob", 3) == ErrorType::GUILD_NOT_JOINED_GUILDUSER);
+	CHECK(registry.CheckKick(CAROL, L"Bob", 3) == ErrorType::GUILD_NO_PERMISSION_KICKOUT);
+	CHECK(registry.CheckKick(BOB, L"Nobody", 6) == ErrorType::GUILD_NOT_JOINED_GUILDUSER);
+	CHECK(registry.CheckKick(BOB, L"Owner", 5) == ErrorType::GUILD_NO_PERMISSION_KICKOUT);
+	CHECK(registry.CheckKick(BOB, L"bob", 3) == ErrorType::GUILD_PARAMETER_ERROR);
+	CHECK(registry.CheckKick(BOB, L"CAROL", 5) == ErrorType::SUCCESS);
+	CHECK(registry.CheckKick(ALICE, L"Bob", 3) == ErrorType::SUCCESS);
+
+	CHECK(registry.CheckCreateClass(rules, DAVE, L"Scout", 5, 0) == ErrorType::GUILD_NOT_JOINED_GUILDUSER);
+	CHECK(registry.CheckCreateClass(rules, CAROL, L"Scout", 5, 0) == ErrorType::GUILD_NO_PERMISSION_EDITMEMBERSHIP);
+	CHECK(registry.CheckCreateClass(rules, ALICE, L"", 0, 0) == ErrorType::GUILD_PARAMETER_ERROR);
+	CHECK(registry.CheckCreateClass(rules, ALICE, L"admin", 5, 0) == ErrorType::GUILD_ILLEGAL_LETTER_IN_GUILDCLASSNAME);
+	CHECK(registry.CheckCreateClass(rules, ALICE, L"OFFICER", 7, 0) == ErrorType::GUILD_DUPLICATED_GUILDMEMBERSHIPNAME);
+	CHECK(registry.CheckCreateClass(rules, ALICE, L"g_member", 8, 0) == ErrorType::GUILD_DUPLICATED_GUILDMEMBERSHIPNAME);
+	CHECK(registry.CheckCreateClass(rules, ALICE, L"G_MASTER", 8, 0) == ErrorType::GUILD_DUPLICATED_GUILDMEMBERSHIPNAME);
+	CHECK(registry.CheckCreateClass(rules, ALICE, L"Scout", 5, GUILD_RIGHTS_ALL + 1) == ErrorType::GUILD_PARAMETER_ERROR);
+	CHECK(registry.CheckCreateClass(rules, ALICE, L"Scout", 5, GUILD_RIGHTS_ALL) == ErrorType::SUCCESS);
+	CHECK(registry.CheckCreateClass(rules, BOB, L"Scout", 5, GUILD_RIGHT_INVITE) == ErrorType::SUCCESS);
+	CHECK(registry.CheckCreateClass(rules, BOB, L"Scout", 5, GUILD_RIGHT_INVITE | GUILD_RIGHT_EMBLEM) == ErrorType::GUILD_NO_PERMISSION_EDITMEMBERSHIP);
+	for(i32 id = 4; (i32)alpha->classes.size() < rules.classMax; id++) {
+		alpha->classes.push_back(CustomClass(id, LFMT(L"C%d", id), 0));
+	}
+	CHECK(registry.CheckCreateClass(rules, ALICE, L"Scout", 5, 0) == ErrorType::GUILD_TOO_MANY_GUILDMEMBERSHIP);
+	while(alpha->classes.size() > 3) alpha->classes.pop_back();
+
+	CHECK(registry.CheckEditClass(rules, CAROL, 2, L"Officer", 7, 0) == ErrorType::GUILD_NO_PERMISSION_EDITMEMBERSHIP);
+	CHECK(registry.CheckEditClass(rules, ALICE, 9, L"Officer", 7, 0) == ErrorType::GUILD_NOT_FOUND_GUILDMEMBERSHIP);
+	CHECK(registry.CheckEditClass(rules, ALICE, 0, L"Officer", 7, 0) == ErrorType::GUILD_NOT_FOUND_GUILDMEMBERSHIP);
+	CHECK(registry.CheckEditClass(rules, ALICE, 2, L"officer", 7, officer) == ErrorType::SUCCESS);
+	CHECK(registry.CheckEditClass(rules, ALICE, 2, L"Treasurer", 9, officer) == ErrorType::GUILD_DUPLICATED_GUILDMEMBERSHIPNAME);
+	CHECK(registry.CheckEditClass(rules, ALICE, 1, L"Recruit", 7, GUILD_RIGHT_INVITE) == ErrorType::SUCCESS);
+	CHECK(registry.CheckEditClass(rules, BOB, 3, L"Treasurer", 9, GUILD_RIGHT_INVITE) == ErrorType::GUILD_NO_PERMISSION_EDITMEMBERSHIP);
+	CHECK(registry.CheckEditClass(rules, BOB, 1, L"Recruit", 7, GUILD_RIGHT_INVITE) == ErrorType::SUCCESS);
+	CHECK(registry.CheckEditClass(rules, BOB, 2, L"Officer", 7, officer | GUILD_RIGHT_EMBLEM) == ErrorType::GUILD_NO_PERMISSION_EDITMEMBERSHIP);
+	CHECK(registry.CheckEditClass(rules, ALICE, 2, L"Off\x01", 4, 0) == ErrorType::GUILD_ILLEGAL_LETTER_IN_GUILDCLASSNAME);
+
+	CHECK(registry.CheckDeleteClass(CAROL, 3) == ErrorType::GUILD_NO_PERMISSION_EDITMEMBERSHIP);
+	CHECK(registry.CheckDeleteClass(ALICE, 9) == ErrorType::GUILD_NOT_FOUND_GUILDMEMBERSHIP);
+	CHECK(registry.CheckDeleteClass(ALICE, GUILD_REGULAR_CLASS_ID) == ErrorType::GUILD_NOT_DELETABLE_GUILDMEMBERSHIP);
+	CHECK(registry.CheckDeleteClass(BOB, 3) == ErrorType::GUILD_NO_PERMISSION_EDITMEMBERSHIP);
+	CHECK(registry.CheckDeleteClass(ALICE, 3) == ErrorType::SUCCESS);
+	CHECK(registry.CheckDeleteClass(BOB, 2) == ErrorType::SUCCESS);
+
+	CHECK(registry.CheckAssignClass(DAVE, L"Carol", 5, 1, 2) == ErrorType::GUILD_NOT_JOINED_GUILDUSER);
+	CHECK(registry.CheckAssignClass(CAROL, L"Carol", 5, 1, 2) == ErrorType::GUILD_NO_PERMISSION_ASSIGNCLASS);
+	CHECK(registry.CheckAssignClass(BOB, L"Nobody", 6, 1, 2) == ErrorType::GUILD_NOT_JOINED_GUILDUSER);
+	CHECK(registry.CheckAssignClass(BOB, L"Owner", 5, 0, 2) == ErrorType::GUILD_NO_PERMISSION_ASSIGNCLASS);
+	CHECK(registry.CheckAssignClass(BOB, L"Carol", 5, 1, 9) == ErrorType::GUILD_NOT_FOUND_GUILDMEMBERSHIP);
+	CHECK(registry.CheckAssignClass(BOB, L"Carol", 5, 1, 0) == ErrorType::GUILD_NOT_FOUND_GUILDMEMBERSHIP);
+	CHECK(registry.CheckAssignClass(BOB, L"Carol", 5, 3, 2) == ErrorType::GUILD_DIRTY_GUILDMEMBERSHIP);
+	CHECK(registry.CheckAssignClass(BOB, L"Carol", 5, 1, 1) == ErrorType::GUILD_PARAMETER_ERROR);
+	CHECK(registry.CheckAssignClass(BOB, L"Carol", 5, 1, 3) == ErrorType::GUILD_NO_PERMISSION_ASSIGNCLASS);
+	CHECK(registry.CheckAssignClass(BOB, L"carol", 5, 1, 2) == ErrorType::SUCCESS);
+	CHECK(registry.CheckAssignClass(ALICE, L"Carol", 5, 1, 3) == ErrorType::SUCCESS);
+	CHECK(registry.CheckAssignClass(ALICE, L"Bob", 3, 2, 1) == ErrorType::SUCCESS);
+
+	CHECK(registry.CheckDelegate(DAVE, L"Bob", 3) == ErrorType::GUILD_NOT_JOINED_GUILDUSER);
+	CHECK(registry.CheckDelegate(BOB, L"Carol", 5) == ErrorType::GUILD_NO_PERMISSION_DELEGATEMASTER);
+	CHECK(registry.CheckDelegate(ALICE, L"Nobody", 6) == ErrorType::GUILD_NOT_JOINED_GUILDUSER);
+	CHECK(registry.CheckDelegate(ALICE, L"Owner", 5) == ErrorType::GUILD_INCORRECT_GUILDMASTER_DELEGATION);
+	CHECK(registry.CheckDelegate(ALICE, L"BOB", 3) == ErrorType::SUCCESS);
+
+	alpha->FindMember(BOB)->classId = GUILD_MASTER_CLASS_ID;
+	alpha->FindMember(ALICE)->classId = 2;
+	alpha->ownerUID = BOB;
+	CHECK(GuildRightsOf(*alpha, BOB) == GUILD_RIGHTS_ALL && GuildRightsOf(*alpha, ALICE) == officer);
+	CHECK(registry.CheckDelegate(ALICE, L"Bob", 3) == ErrorType::GUILD_NO_PERMISSION_DELEGATEMASTER);
+	CHECK(registry.CheckKick(ALICE, L"Bob", 3) == ErrorType::GUILD_NO_PERMISSION_KICKOUT);
+	CHECK(registry.CheckDissolve(ALICE) == ErrorType::GUILD_NO_PERMISSION_DISSOLVE);
+	CHECK(registry.CheckLeave(ALICE) == ErrorType::SUCCESS);
+	CHECK(registry.CheckLeave(BOB) == ErrorType::GUILD_INCORRECT_GUILDMASTER_DELEGATION);
+	CHECK(registry.CheckSetEmblem(g_GuildRules, BOB, 300101) == ErrorType::SUCCESS);
+	CHECK(registry.CheckSetEmblem(g_GuildRules, ALICE, 300101) == ErrorType::GUILD_NO_PERMISSION_CHGEMBLEM);
+}
+
+static ErrorType InviteIn(SqliteGameStore& backend, u32 guildId, AccountUID invitee, AccountUID inviter, i64 at)
+{
+	ErrorType r = ErrorType::SUCCESS;
+	if(!InJob(backend, [&]() { return backend.AddGuildInvitation(guildId, invitee, inviter, at, &r); })) return ErrorType::GUILD_DB_ERROR;
+	return r;
+}
+
+static ErrorType RequestIn(SqliteGameStore& backend, u32 guildId, AccountUID candidate, i64 at)
+{
+	ErrorType r = ErrorType::SUCCESS;
+	if(!InJob(backend, [&]() { return backend.AddGuildJoinRequest(guildId, candidate, at, &r); })) return ErrorType::GUILD_DB_ERROR;
+	return r;
+}
+
+static ErrorType JoinIn(SqliteGameStore& backend, u32 guildId, AccountUID uid, i64 at)
+{
+	ErrorType r = ErrorType::SUCCESS;
+	if(!InJob(backend, [&]() { return backend.JoinGuild(guildId, uid, at, &r); })) return ErrorType::GUILD_DB_ERROR;
+	return r;
+}
+
+static void TestGuildMembershipInStore()
+{
+	SqliteGameStore backend;
+	OpenSocial(&backend);
+	const AccountUID erin = AccountUID(105);
+	PlayerProfile ignored;
+	CHECK(LoadIn(backend, erin, RetailSeed(), &ignored));
+	GiveGold(backend, ALICE, 18000);
+	GiveGold(backend, DAVE, 18000);
+	u32 alpha = 0;
+	u32 delta = 0;
+	CHECK(CreateGuildIn(backend, ALICE, Creation(L"Alpha", L"ALP"), &alpha) == ErrorType::SUCCESS);
+
+	CHECK(InviteIn(backend, alpha, BOB, ALICE, 1000) == ErrorType::SUCCESS);
+	CHECK(InviteIn(backend, alpha, BOB, ALICE, 1001) == ErrorType::GUILD_DUPLICATED_INVITATION);
+	CHECK(InviteIn(backend, alpha, ALICE, ALICE, 1001) == ErrorType::GUILD_ALREADY_JOINED);
+	CHECK(InviteIn(backend, alpha, CAROL, BOB, 1001) == ErrorType::GUILD_NOT_JOINED_GUILDUSER);
+	CHECK(InviteIn(backend, alpha + 7, CAROL, ALICE, 1001) == ErrorType::GUILD_NOT_FOUND_GUILD);
+	CHECK(InviteIn(backend, alpha, DAVE, ALICE, 1002) == ErrorType::SUCCESS);
+	CHECK(InviteIn(backend, alpha, erin, ALICE, 1003) == ErrorType::SUCCESS);
+	CHECK(RequestIn(backend, alpha, CAROL, 1004) == ErrorType::SUCCESS);
+	CHECK(RequestIn(backend, alpha, CAROL, 1005) == ErrorType::GUILD_DUPLICATED_JOINREQUEST);
+	CHECK(RequestIn(backend, alpha, ALICE, 1005) == ErrorType::GUILD_ALREADY_JOINED);
+	CHECK(RequestIn(backend, alpha + 7, CAROL, 1005) == ErrorType::GUILD_NOT_FOUND_GUILD);
+	CHECK(RequestIn(backend, alpha, DAVE, 1006) == ErrorType::SUCCESS);
+
+	eastl::vector<GuildRow> guilds;
+	CHECK(LoadGuildsIn(backend, &guilds) && guilds.size() == 1);
+	if(guilds.size() == 1) {
+		const GuildRow& g = guilds[0];
+		CHECK(g.invitations.size() == 3 && g.joinRequests.size() == 2);
+		CHECK(g.FindInvitation(BOB) && g.FindInvitation(BOB)->inviterUID == ALICE && g.FindInvitation(BOB)->at == 1000);
+		const GuildJoinRequest* carol = g.FindJoinRequest(CAROL);
+		CHECK(carol && carol->at == 1004 && carol->masterCount == 2 && carol->peer.leaderClass != ClassType::NONE && carol->peer.accountLevel == ACCOUNT_LEVEL_MIN);
+	}
+
+	CHECK(CreateGuildIn(backend, DAVE, Creation(L"Delta", L"DEL"), &delta) == ErrorType::SUCCESS);
+	CHECK(CountRows(backend.db, "SELECT COUNT(*) FROM guild_invitations WHERE invitee_uid=104") == 0);
+	CHECK(CountRows(backend.db, "SELECT COUNT(*) FROM guild_join_requests WHERE candidate_uid=104") == 0);
+	CHECK(InviteIn(backend, delta, BOB, DAVE, 1007) == ErrorType::SUCCESS);
+	CHECK(RequestIn(backend, delta, BOB, 1008) == ErrorType::SUCCESS);
+
+	CHECK(JoinIn(backend, alpha, BOB, 1100) == ErrorType::SUCCESS);
+	CHECK(JoinIn(backend, alpha, BOB, 1101) == ErrorType::GUILD_ALREADY_JOINED);
+	CHECK(JoinIn(backend, alpha + 7, CAROL, 1101) == ErrorType::GUILD_NOT_FOUND_GUILD);
+	CHECK(CountRows(backend.db, "SELECT COUNT(*) FROM guild_invitations WHERE invitee_uid=102") == 0);
+	CHECK(CountRows(backend.db, "SELECT COUNT(*) FROM guild_join_requests WHERE candidate_uid=102") == 0);
+	CHECK(CountRows(backend.db, "SELECT COUNT(*) FROM guild_members WHERE account_uid=102 AND guild_id=1 AND class_id=1 AND joined_at=1100") == 1);
+
+	CHECK(InJob(backend, [&]() { return backend.RemoveGuildInvitation(alpha, erin); }));
+	CHECK(!InJob(backend, [&]() { return backend.RemoveGuildInvitation(alpha, erin); }));
+	CHECK(InJob(backend, [&]() { return backend.RemoveGuildJoinRequest(alpha, CAROL); }));
+	CHECK(!InJob(backend, [&]() { return backend.RemoveGuildJoinRequest(alpha, CAROL); }));
+	CHECK(InviteIn(backend, alpha, erin, BOB, 2000) == ErrorType::SUCCESS);
+	CHECK(RequestIn(backend, alpha, CAROL, 1500) == ErrorType::SUCCESS);
+	CHECK(InJob(backend, [&]() { return backend.ExpireGuildApplications(1500); }));
+	CHECK(CountRows(backend.db, "SELECT COUNT(*) FROM guild_invitations") == 1);
+	CHECK(CountRows(backend.db, "SELECT COUNT(*) FROM guild_join_requests") == 0);
+
+	CHECK(InJob(backend, [&]() { return backend.SetGuildJoinType(alpha, GuildJoinType::PUBLIC); }));
+	CHECK(!InJob(backend, [&]() { return backend.SetGuildJoinType(alpha, GuildJoinType::INVALID); }));
+	CHECK(!InJob(backend, [&]() { return backend.SetGuildJoinType(alpha + 7, GuildJoinType::PRIVATE); }));
+
+	const GuildClass officer = CustomClass(2, L"Officer", GUILD_RIGHT_KICK | GUILD_RIGHT_INVITE);
+	CHECK(InJob(backend, [&]() { return backend.AddGuildClass(alpha, officer); }));
+	CHECK(!InJob(backend, [&]() { return backend.AddGuildClass(alpha, officer); }));
+	CHECK(!InJob(backend, [&]() { return backend.AddGuildClass(alpha, g_GuildRules.RegularClass()); }));
+	CHECK(!InJob(backend, [&]() { return backend.AddGuildClass(alpha, CustomClass(3, L"Bad", GUILD_RIGHTS_ALL + 1)); }));
+	CHECK(!InJob(backend, [&]() { return backend.AddGuildClass(alpha, CustomClass(100, L"Far", 0)); }));
+	CHECK(InJob(backend, [&]() { return backend.AddGuildClass(alpha, CustomClass(3, L"Treasurer", GUILD_RIGHT_FUND)); }));
+	GuildClass renamed = officer;
+	renamed.name = L"Captain";
+	renamed.iconIndex = 7;
+	renamed.rights = GUILD_RIGHT_KICK;
+	CHECK(InJob(backend, [&]() { return backend.EditGuildClass(alpha, renamed); }));
+	GuildClass regular = g_GuildRules.RegularClass();
+	regular.rights = GUILD_RIGHT_INVITE;
+	CHECK(InJob(backend, [&]() { return backend.EditGuildClass(alpha, regular); }));
+	CHECK(!InJob(backend, [&]() { return backend.EditGuildClass(alpha, CustomClass(9, L"Ghost", 0)); }));
+
+	CHECK(InJob(backend, [&]() { return backend.SetGuildMemberClass(alpha, BOB, 2); }));
+	CHECK(!InJob(backend, [&]() { return backend.SetGuildMemberClass(alpha, BOB, 9); }));
+	CHECK(!InJob(backend, [&]() { return backend.SetGuildMemberClass(alpha, ALICE, 2); }));
+	CHECK(!InJob(backend, [&]() { return backend.SetGuildMemberClass(alpha, CAROL, 2); }));
+
+	CHECK(!InJob(backend, [&]() { return backend.DelegateGuildMaster(alpha, BOB, ALICE, 1); }));
+	CHECK(!InJob(backend, [&]() { return backend.DelegateGuildMaster(alpha, ALICE, CAROL, 1); }));
+	CHECK(!InJob(backend, [&]() { return backend.DelegateGuildMaster(alpha, ALICE, BOB, 9); }));
+	CHECK(InJob(backend, [&]() { return backend.DelegateGuildMaster(alpha, ALICE, BOB, 2); }));
+	CHECK(CountRows(backend.db, "SELECT owner_uid FROM guilds WHERE guild_id=1") == 102);
+	CHECK(CountRows(backend.db, "SELECT class_id FROM guild_members WHERE account_uid=102") == 0);
+	CHECK(CountRows(backend.db, "SELECT class_id FROM guild_members WHERE account_uid=101") == 2);
+
+	CHECK(!InJob(backend, [&]() { return backend.DeleteGuildClass(alpha, GUILD_REGULAR_CLASS_ID); }));
+	CHECK(!InJob(backend, [&]() { return backend.DeleteGuildClass(alpha, 9); }));
+	CHECK(InJob(backend, [&]() { return backend.DeleteGuildClass(alpha, 2); }));
+	CHECK(CountRows(backend.db, "SELECT class_id FROM guild_members WHERE account_uid=101") == GUILD_REGULAR_CLASS_ID);
+
+	CHECK(LoadGuildsIn(backend, &guilds) && guilds.size() == 2);
+	if(guilds.size() == 2) {
+		const GuildRow& g = guilds[0];
+		CHECK(g.ownerUID == BOB && g.joinType == GuildJoinType::PUBLIC && g.members.size() == 2);
+		CHECK(g.FindMember(BOB)->classId == GUILD_MASTER_CLASS_ID && g.FindMember(ALICE)->classId == GUILD_REGULAR_CLASS_ID);
+		CHECK(g.classes.size() == 2 && g.FindClass(3) && g.FindClass(3)->name == WideString(L"Treasurer") && !g.FindClass(2));
+		CHECK(g.FindClass(1)->rights == GUILD_RIGHT_INVITE && g.FindClass(1)->type == GuildRankType::Default);
+		CHECK(g.invitations.size() == 1 && g.invitations[0].inviteeUID == erin && g.invitations[0].inviterUID == BOB);
+		CHECK(guilds[1].invitations.empty() && guilds[1].joinRequests.empty());
+	}
+
+	CHECK(InJob(backend, [&]() { return backend.DissolveGuild(delta, 3000); }));
+	CHECK(InviteIn(backend, delta, CAROL, DAVE, 3001) == ErrorType::GUILD_NOT_FOUND_GUILD);
+	CHECK(!InJob(backend, [&]() { return backend.SetGuildJoinType(delta, GuildJoinType::PUBLIC); }));
+	CHECK(!InJob(backend, [&]() { return backend.AddGuildClass(delta, CustomClass(2, L"Late", 0)); }));
+	backend.Close();
+}
+
+static void TestGuildMembershipAcrossRestart()
+{
+	const char* path = "test_game_store_guild_members.db";
+	RemoveDatabase(path);
+	FakeDirectory directory;
+	FillDirectory(&directory);
+	const AccountUID erin = AccountUID(105);
+	directory.Add(105, L"Erin");
+	directory.Add(106, L"Frank");
+	u32 guildId = 0;
+
+	{
+		SqliteGameStore backend;
+		CHECK(backend.Open(path));
+		PlayerProfile ignored;
+		for(u32 uid = 101; uid <= 106; uid++) {
+			CHECK(LoadIn(backend, (AccountUID)uid, RetailSeed(), &ignored));
+		}
+		GiveGold(backend, ALICE, 18000);
+		CHECK(CreateGuildIn(backend, ALICE, Creation(L"Alpha", L"ALP"), &guildId) == ErrorType::SUCCESS);
+		backend.Close();
+	}
+
+	{
+		SqliteGameStore backend;
+		GameStore store;
+		CHECK(store.Start(&backend, path, SocialOptions(&directory)));
+		eastl::vector<GuildRow> loaded;
+		store.TakeLoadedGuilds(&loaded);
+		GuildRegistry registry;
+		registry.Load(&loaded);
+		CHECK(registry.guilds.size() == 1);
+
+		store.QueueWrite("Invite", [guildId, erin](GameStoreBackend& b) { ErrorType r; return b.AddGuildInvitation(guildId, erin, ALICE, 4000, &r) && r == ErrorType::SUCCESS; });
+		store.QueueWrite("Invite", [guildId](GameStoreBackend& b) { ErrorType r; return b.AddGuildInvitation(guildId, AccountUID(106), ALICE, 4001, &r) && r == ErrorType::SUCCESS; });
+		store.QueueWrite("Request", [guildId](GameStoreBackend& b) { ErrorType r; return b.AddGuildJoinRequest(guildId, CAROL, 4002, &r) && r == ErrorType::SUCCESS; });
+		store.QueueWrite("Request", [guildId](GameStoreBackend& b) { ErrorType r; return b.AddGuildJoinRequest(guildId, DAVE, 4003, &r) && r == ErrorType::SUCCESS; });
+		store.QueueWrite("Join", [guildId](GameStoreBackend& b) { ErrorType r; return b.JoinGuild(guildId, BOB, 4004, &r) && r == ErrorType::SUCCESS; });
+		store.QueueWrite("Join", [guildId](GameStoreBackend& b) { ErrorType r; return b.JoinGuild(guildId, DAVE, 4005, &r) && r == ErrorType::SUCCESS; });
+		store.QueueWrite("Class", [guildId](GameStoreBackend& b) { return b.AddGuildClass(guildId, CustomClass(2, L"Officer", GUILD_RIGHT_KICK)); });
+		store.QueueWrite("Assign", [guildId](GameStoreBackend& b) { return b.SetGuildMemberClass(guildId, BOB, 2); });
+		store.QueueWrite("JoinType", [guildId](GameStoreBackend& b) { return b.SetGuildJoinType(guildId, GuildJoinType::PRIVATE); });
+		store.QueueWrite("Kick", [guildId](GameStoreBackend& b) { ErrorType r; return b.LeaveGuild(guildId, DAVE, 4006, &r) && r == ErrorType::SUCCESS; });
+		store.QueueWrite("Delegate", [guildId](GameStoreBackend& b) { return b.DelegateGuildMaster(guildId, ALICE, BOB, 2); });
+		store.QueueWrite("History", [guildId](GameStoreBackend& b) {
+			GuildHistoryEntry e;
+			e.eventType = GuildHistoryEvent::DELEGATION;
+			e.at = 4007;
+			e.strParam1 = L"Alice";
+			e.strParam2 = L"Bob";
+			return b.AddGuildHistory(guildId, e);
+		});
+		store.Shutdown();
+		CHECK(store.FailedJobCount() == 0);
+	}
+
+	{
+		FakeDirectory partial;
+		FillDirectory(&partial);
+		SqliteGameStore backend;
+		GameStore store;
+		CHECK(store.Start(&backend, path, SocialOptions(&partial)));
+		eastl::vector<GuildRow> loaded;
+		store.TakeLoadedGuilds(&loaded);
+		GuildRegistry registry;
+		registry.Load(&loaded);
+		const GuildRow* g = registry.Find(guildId);
+		CHECK(g != nullptr);
+		if(g) {
+			CHECK(g->ownerUID == BOB && g->joinType == GuildJoinType::PRIVATE && g->members.size() == 2);
+			CHECK(g->FindMember(BOB)->classId == GUILD_MASTER_CLASS_ID && g->FindMember(ALICE)->classId == 2);
+			CHECK(g->FindClass(2) && g->FindClass(2)->name == WideString(L"Officer"));
+			CHECK(g->invitations.empty());
+			CHECK(g->joinRequests.size() == 1 && g->joinRequests[0].candidateUID == CAROL && g->joinRequests[0].nickname == WideString(L"Carol"));
+			CHECK(GuildRightsOf(*g, BOB) == GUILD_RIGHTS_ALL && GuildRightsOf(*g, ALICE) == GUILD_RIGHT_KICK);
+		}
+		eastl::vector<GuildHistoryEntry> history;
+		bool done = false;
+		store.QueueTask("History", [&](GameStoreBackend& b, AccountDirectory&) { return b.LoadGuildHistory(guildId, 10, &history); }, [&](bool ok, u64) { done = ok; });
+		for(i32 i = 0; i < 5000 && !done; i++) {
+			store.RunFinishedTasks();
+			EA::Thread::ThreadSleep(1);
+		}
+		CHECK(done && history.size() == 1 && history[0].eventType == GuildHistoryEvent::DELEGATION && history[0].strParam2 == WideString(L"Bob"));
+		store.Shutdown();
+	}
+
+	{
+		SqliteGameStore backend;
+		GameStore store;
+		CHECK(store.Start(&backend, path, SocialOptions(&directory)));
+		eastl::vector<GuildRow> loaded;
+		store.TakeLoadedGuilds(&loaded);
+		CHECK(loaded.size() == 1 && loaded[0].invitations.size() == 2);
+		if(loaded.size() == 1 && loaded[0].invitations.size() == 2) {
+			CHECK(loaded[0].invitations[0].inviteeNickname == WideString(L"Erin") && loaded[0].invitations[0].inviterNickname == WideString(L"Alice"));
+		}
+		store.Shutdown();
+	}
+
+	RemoveDatabase(path);
+}
+
 int main(int argc, char** argv)
 {
 	PlatformInit();
@@ -3339,6 +3910,12 @@ int main(int argc, char** argv)
 	TestGuildDissolution();
 	TestGuildRegistryRules();
 	TestGuildThroughStore();
+	TestGuildMembershipRulesFromGamedata();
+	TestGuildInviteRules();
+	TestGuildJoinRules();
+	TestGuildKickAndClassRules();
+	TestGuildMembershipInStore();
+	TestGuildMembershipAcrossRestart();
 
 	if(failures > 0) {
 		LOG("test_game_store: %d check(s) failed", failures);

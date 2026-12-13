@@ -110,6 +110,7 @@ bool SqliteGameStore::LoadGuilds(eastl::vector<GuildRow>* out)
 	for(auto it = out->begin(); it != out->end(); ++it) {
 		if(!LoadGuildClasses(&*it)) return false;
 		if(!LoadGuildMembers(&*it)) return false;
+		if(!LoadGuildApplications(&*it)) return false;
 		if(!it->FindMember(it->ownerUID)) {
 			LOG("ERROR(GameStore): guild %u: its master %u is not a member", it->guildId, (u32)it->ownerUID);
 			return false;
@@ -210,6 +211,8 @@ bool SqliteGameStore::CreateGuild(AccountUID master, const GuildCreation& creati
 		insert.BindInt(4, creation.at);
 		if(insert.Step() != StepResult::DONE) return false;
 	}
+
+	if(!RemoveApplicationsOf(master)) return false;
 
 	LedgerNote note;
 	note.reason = AssetChangeReason::GUILD_CREATION;
@@ -341,4 +344,309 @@ bool SqliteGameStore::LoadGuildHistory(u32 guildId, i32 limit, eastl::vector<Gui
 		out->push_back(e);
 	}
 	return r == StepResult::DONE;
+}
+
+bool SqliteGameStore::LoadGuildApplications(GuildRow* guild)
+{
+	{
+		Statement select(db, "SELECT invitee_uid, inviter_uid, created_at FROM guild_invitations WHERE guild_id=?1 ORDER BY created_at, invitee_uid");
+		select.BindInt(1, guild->guildId);
+		StepResult r;
+		while((r = select.Step()) == StepResult::ROW) {
+			GuildInvitation invitation;
+			invitation.inviteeUID = (AccountUID)(u32)select.ColumnInt(0);
+			invitation.inviterUID = (AccountUID)(u32)select.ColumnInt(1);
+			invitation.at = select.ColumnInt(2);
+			guild->invitations.push_back(invitation);
+		}
+		if(r != StepResult::DONE) return false;
+	}
+
+	Statement select(db, "SELECT j.candidate_uid, j.created_at, p.leader_class, p.account_level, p.last_logout_at, p.status_message, "
+		"(SELECT COUNT(*) FROM player_masters pm WHERE pm.account_uid=j.candidate_uid) "
+		"FROM guild_join_requests j LEFT JOIN players p ON p.account_uid=j.candidate_uid WHERE j.guild_id=?1 ORDER BY j.created_at, j.candidate_uid");
+	select.BindInt(1, guild->guildId);
+	StepResult r;
+	while((r = select.Step()) == StepResult::ROW) {
+		GuildJoinRequest request;
+		request.candidateUID = (AccountUID)(u32)select.ColumnInt(0);
+		request.at = select.ColumnInt(1);
+		request.peer.leaderClass = select.ColumnIsNull(2) ? ClassType::NONE : (ClassType)select.ColumnInt(2);
+		request.peer.accountLevel = select.ColumnIsNull(3) ? ACCOUNT_LEVEL_MIN : (i32)select.ColumnInt(3);
+		request.peer.lastLogoutAt = select.ColumnIsNull(4) ? 0 : select.ColumnInt(4);
+		ReadWide(select, 5, &request.peer.statusMessage);
+		request.masterCount = (i32)select.ColumnInt(6);
+		guild->joinRequests.push_back(request);
+	}
+	return r == StepResult::DONE;
+}
+
+bool SqliteGameStore::GuildOfAccount(AccountUID accountUID, u32* outGuildId)
+{
+	*outGuildId = 0;
+	Statement select(db, "SELECT guild_id FROM guild_members WHERE account_uid=?1");
+	select.BindInt(1, (u32)accountUID);
+	const StepResult r = select.Step();
+	if(r == StepResult::FAILED) return false;
+	if(r == StepResult::ROW) *outGuildId = (u32)select.ColumnInt(0);
+	return true;
+}
+
+bool SqliteGameStore::RemoveApplicationsOf(AccountUID accountUID)
+{
+	const char* const cleanups[] = {
+		"DELETE FROM guild_invitations WHERE invitee_uid=?1",
+		"DELETE FROM guild_join_requests WHERE candidate_uid=?1"
+	};
+	for(i32 i = 0; i < ARRAY_COUNT(cleanups); i++) {
+		Statement remove(db, cleanups[i]);
+		remove.BindInt(1, (u32)accountUID);
+		if(remove.Step() != StepResult::DONE) return false;
+	}
+	return true;
+}
+
+static bool PairRowExists(Database& db, const char* sql, u32 guildId, AccountUID accountUID, bool* out)
+{
+	Statement select(db, sql);
+	select.BindInt(1, guildId);
+	select.BindInt(2, (u32)accountUID);
+	const StepResult r = select.Step();
+	if(r == StepResult::FAILED) return false;
+	*out = r == StepResult::ROW;
+	return true;
+}
+
+bool SqliteGameStore::AddGuildInvitation(u32 guildId, AccountUID invitee, AccountUID inviter, i64 at, ErrorType* out)
+{
+	ASSERT(invitee != AccountUID::INVALID && inviter != AccountUID::INVALID);
+	*out = ErrorType::GUILD_DB_ERROR;
+
+	bool active = false;
+	if(!ActiveGuildExists(guildId, &active)) return false;
+	if(!active) {
+		*out = ErrorType::GUILD_NOT_FOUND_GUILD;
+		return true;
+	}
+	u32 inviterGuild = 0;
+	if(!GuildOfAccount(inviter, &inviterGuild)) return false;
+	if(inviterGuild != guildId) {
+		*out = ErrorType::GUILD_NOT_JOINED_GUILDUSER;
+		return true;
+	}
+	u32 inviteeGuild = 0;
+	if(!GuildOfAccount(invitee, &inviteeGuild)) return false;
+	if(inviteeGuild != 0) {
+		*out = ErrorType::GUILD_ALREADY_JOINED;
+		return true;
+	}
+	bool duplicate = false;
+	if(!PairRowExists(db, "SELECT 1 FROM guild_invitations WHERE guild_id=?1 AND invitee_uid=?2", guildId, invitee, &duplicate)) return false;
+	if(duplicate) {
+		*out = ErrorType::GUILD_DUPLICATED_INVITATION;
+		return true;
+	}
+
+	Statement insert(db, "INSERT INTO guild_invitations(guild_id, invitee_uid, inviter_uid, created_at) VALUES(?1, ?2, ?3, ?4)");
+	insert.BindInt(1, guildId);
+	insert.BindInt(2, (u32)invitee);
+	insert.BindInt(3, (u32)inviter);
+	insert.BindInt(4, at);
+	if(insert.Step() != StepResult::DONE) return false;
+	*out = ErrorType::SUCCESS;
+	return true;
+}
+
+bool SqliteGameStore::RemoveGuildInvitation(u32 guildId, AccountUID invitee)
+{
+	Statement remove(db, "DELETE FROM guild_invitations WHERE guild_id=?1 AND invitee_uid=?2");
+	remove.BindInt(1, guildId);
+	remove.BindInt(2, (u32)invitee);
+	return remove.Step() == StepResult::DONE && db.Changes() == 1;
+}
+
+bool SqliteGameStore::AddGuildJoinRequest(u32 guildId, AccountUID candidate, i64 at, ErrorType* out)
+{
+	ASSERT(candidate != AccountUID::INVALID);
+	*out = ErrorType::GUILD_DB_ERROR;
+
+	bool active = false;
+	if(!ActiveGuildExists(guildId, &active)) return false;
+	if(!active) {
+		*out = ErrorType::GUILD_NOT_FOUND_GUILD;
+		return true;
+	}
+	u32 candidateGuild = 0;
+	if(!GuildOfAccount(candidate, &candidateGuild)) return false;
+	if(candidateGuild != 0) {
+		*out = ErrorType::GUILD_ALREADY_JOINED;
+		return true;
+	}
+	bool duplicate = false;
+	if(!PairRowExists(db, "SELECT 1 FROM guild_join_requests WHERE guild_id=?1 AND candidate_uid=?2", guildId, candidate, &duplicate)) return false;
+	if(duplicate) {
+		*out = ErrorType::GUILD_DUPLICATED_JOINREQUEST;
+		return true;
+	}
+
+	Statement insert(db, "INSERT INTO guild_join_requests(guild_id, candidate_uid, created_at) VALUES(?1, ?2, ?3)");
+	insert.BindInt(1, guildId);
+	insert.BindInt(2, (u32)candidate);
+	insert.BindInt(3, at);
+	if(insert.Step() != StepResult::DONE) return false;
+	*out = ErrorType::SUCCESS;
+	return true;
+}
+
+bool SqliteGameStore::RemoveGuildJoinRequest(u32 guildId, AccountUID candidate)
+{
+	Statement remove(db, "DELETE FROM guild_join_requests WHERE guild_id=?1 AND candidate_uid=?2");
+	remove.BindInt(1, guildId);
+	remove.BindInt(2, (u32)candidate);
+	return remove.Step() == StepResult::DONE && db.Changes() == 1;
+}
+
+bool SqliteGameStore::ExpireGuildApplications(i64 createdUpTo)
+{
+	const char* const cleanups[] = {
+		"DELETE FROM guild_invitations WHERE created_at<=?1",
+		"DELETE FROM guild_join_requests WHERE created_at<=?1"
+	};
+	for(i32 i = 0; i < ARRAY_COUNT(cleanups); i++) {
+		Statement remove(db, cleanups[i]);
+		remove.BindInt(1, createdUpTo);
+		if(remove.Step() != StepResult::DONE) return false;
+	}
+	return true;
+}
+
+bool SqliteGameStore::JoinGuild(u32 guildId, AccountUID accountUID, i64 at, ErrorType* out)
+{
+	ASSERT(accountUID != AccountUID::INVALID);
+	*out = ErrorType::GUILD_DB_ERROR;
+
+	bool active = false;
+	if(!ActiveGuildExists(guildId, &active)) return false;
+	if(!active) {
+		*out = ErrorType::GUILD_NOT_FOUND_GUILD;
+		return true;
+	}
+	u32 current = 0;
+	if(!GuildOfAccount(accountUID, &current)) return false;
+	if(current != 0) {
+		*out = ErrorType::GUILD_ALREADY_JOINED;
+		return true;
+	}
+
+	Statement insert(db, "INSERT INTO guild_members(account_uid, guild_id, class_id, joined_at) VALUES(?1, ?2, ?3, ?4)");
+	insert.BindInt(1, (u32)accountUID);
+	insert.BindInt(2, guildId);
+	insert.BindInt(3, GUILD_REGULAR_CLASS_ID);
+	insert.BindInt(4, at);
+	if(insert.Step() != StepResult::DONE) return false;
+	if(!RemoveApplicationsOf(accountUID)) return false;
+	*out = ErrorType::SUCCESS;
+	return true;
+}
+
+bool SqliteGameStore::SetGuildJoinType(u32 guildId, GuildJoinType joinType)
+{
+	if(joinType < GuildJoinType::PUBLIC || joinType > GuildJoinType::PRIVATE) return false;
+	Statement update(db, "UPDATE guilds SET join_type=?2 WHERE guild_id=?1 AND dissolved_at IS NULL");
+	update.BindInt(1, guildId);
+	update.BindInt(2, (i32)joinType);
+	return update.Step() == StepResult::DONE && db.Changes() == 1;
+}
+
+static bool GuildClassFits(const GuildClass& c)
+{
+	if(c.classId < GUILD_REGULAR_CLASS_ID || c.classId > GUILD_CLASS_ID_MAX) return false;
+	if((c.classId == GUILD_REGULAR_CLASS_ID) != (c.type == GuildRankType::Default)) return false;
+	if(c.type != GuildRankType::Default && c.type != GuildRankType::Custom) return false;
+	return c.rights <= GUILD_RIGHTS_ALL && !c.name.empty();
+}
+
+bool SqliteGameStore::AddGuildClass(u32 guildId, const GuildClass& guildClass)
+{
+	if(!GuildClassFits(guildClass) || guildClass.type != GuildRankType::Custom) return false;
+	bool active = false;
+	if(!ActiveGuildExists(guildId, &active) || !active) return false;
+
+	Statement insert(db, "INSERT INTO guild_classes(guild_id, class_id, class_type, icon_index, name, rights) VALUES(?1, ?2, ?3, ?4, ?5, ?6)");
+	insert.BindInt(1, guildId);
+	insert.BindInt(2, guildClass.classId);
+	insert.BindInt(3, (i32)guildClass.type);
+	insert.BindInt(4, guildClass.iconIndex);
+	insert.BindWide(5, guildClass.name.data(), (i32)guildClass.name.size());
+	insert.BindInt(6, guildClass.rights);
+	return insert.Step() == StepResult::DONE;
+}
+
+bool SqliteGameStore::EditGuildClass(u32 guildId, const GuildClass& guildClass)
+{
+	if(!GuildClassFits(guildClass)) return false;
+	Statement update(db, "UPDATE guild_classes SET icon_index=?3, name=?4, rights=?5 WHERE guild_id=?1 AND class_id=?2 AND class_type=?6 "
+		"AND EXISTS(SELECT 1 FROM guilds g WHERE g.guild_id=?1 AND g.dissolved_at IS NULL)");
+	update.BindInt(1, guildId);
+	update.BindInt(2, guildClass.classId);
+	update.BindInt(3, guildClass.iconIndex);
+	update.BindWide(4, guildClass.name.data(), (i32)guildClass.name.size());
+	update.BindInt(5, guildClass.rights);
+	update.BindInt(6, (i32)guildClass.type);
+	return update.Step() == StepResult::DONE && db.Changes() == 1;
+}
+
+bool SqliteGameStore::DeleteGuildClass(u32 guildId, i32 classId)
+{
+	if(classId <= GUILD_REGULAR_CLASS_ID) return false;
+	bool active = false;
+	if(!ActiveGuildExists(guildId, &active) || !active) return false;
+	{
+		Statement update(db, "UPDATE guild_members SET class_id=?3 WHERE guild_id=?1 AND class_id=?2");
+		update.BindInt(1, guildId);
+		update.BindInt(2, classId);
+		update.BindInt(3, GUILD_REGULAR_CLASS_ID);
+		if(update.Step() != StepResult::DONE) return false;
+	}
+	Statement remove(db, "DELETE FROM guild_classes WHERE guild_id=?1 AND class_id=?2 AND class_type=?3");
+	remove.BindInt(1, guildId);
+	remove.BindInt(2, classId);
+	remove.BindInt(3, (i32)GuildRankType::Custom);
+	return remove.Step() == StepResult::DONE && db.Changes() == 1;
+}
+
+bool SqliteGameStore::SetGuildMemberClass(u32 guildId, AccountUID accountUID, i32 classId)
+{
+	if(classId < GUILD_REGULAR_CLASS_ID) return false;
+	Statement update(db, "UPDATE guild_members SET class_id=?3 WHERE guild_id=?1 AND account_uid=?2 AND class_id<>0 "
+		"AND EXISTS(SELECT 1 FROM guild_classes c WHERE c.guild_id=?1 AND c.class_id=?3) "
+		"AND EXISTS(SELECT 1 FROM guilds g WHERE g.guild_id=?1 AND g.dissolved_at IS NULL)");
+	update.BindInt(1, guildId);
+	update.BindInt(2, (u32)accountUID);
+	update.BindInt(3, classId);
+	return update.Step() == StepResult::DONE && db.Changes() == 1;
+}
+
+bool SqliteGameStore::DelegateGuildMaster(u32 guildId, AccountUID formerMaster, AccountUID newMaster, i32 formerMasterClassId)
+{
+	if(formerMaster == newMaster || formerMasterClassId < GUILD_REGULAR_CLASS_ID) return false;
+	{
+		Statement update(db, "UPDATE guilds SET owner_uid=?3 WHERE guild_id=?1 AND owner_uid=?2 AND dissolved_at IS NULL");
+		update.BindInt(1, guildId);
+		update.BindInt(2, (u32)formerMaster);
+		update.BindInt(3, (u32)newMaster);
+		if(update.Step() != StepResult::DONE || db.Changes() != 1) return false;
+	}
+	{
+		Statement update(db, "UPDATE guild_members SET class_id=0 WHERE guild_id=?1 AND account_uid=?2 AND class_id<>0");
+		update.BindInt(1, guildId);
+		update.BindInt(2, (u32)newMaster);
+		if(update.Step() != StepResult::DONE || db.Changes() != 1) return false;
+	}
+	Statement update(db, "UPDATE guild_members SET class_id=?3 WHERE guild_id=?1 AND account_uid=?2 AND class_id=0 "
+		"AND EXISTS(SELECT 1 FROM guild_classes c WHERE c.guild_id=?1 AND c.class_id=?3)");
+	update.BindInt(1, guildId);
+	update.BindInt(2, (u32)formerMaster);
+	update.BindInt(3, formerMasterClassId);
+	return update.Step() == StepResult::DONE && db.Changes() == 1;
 }

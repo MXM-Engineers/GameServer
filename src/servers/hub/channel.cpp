@@ -49,6 +49,18 @@ void HubPacketHandler::OnNewPacket(ClientHandle clientHd, const NetHeader& heade
 		HANDLE_CASE(CQ_GetGuildMemberStatusList);
 		HANDLE_CASE(CQ_SetGuildEmblem);
 		HANDLE_CASE(CQ_GetGuildRankingSeasonList);
+		HANDLE_CASE(CQ_KickGuildMember);
+		HANDLE_CASE(CQ_JoinGuild);
+		HANDLE_CASE(CQ_GetGuildJoinRequestList);
+		HANDLE_CASE(CQ_RespondGuildJoinRequest);
+		HANDLE_CASE(CQ_InviteGuildMember);
+		HANDLE_CASE(CQ_RespondGuildInvitation);
+		HANDLE_CASE(CQ_SetGuildJoinType);
+		HANDLE_CASE(CQ_SetGuildMemberClass);
+		HANDLE_CASE(CQ_SetGuildMaster);
+		HANDLE_CASE(CQ_CreateGuildMembership);
+		HANDLE_CASE(CQ_DeleteGuildMembership);
+		HANDLE_CASE(CQ_EditGuildMembership);
 
 		HANDLE_CASE(CN_ReadyToLoadCharacter);
 		HANDLE_CASE(CN_ReadyToLoadGameMap);

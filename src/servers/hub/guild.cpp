@@ -9,21 +9,46 @@ using namespace tinyxml2;
 
 static GuildRules g_GuildRules;
 
-bool GuildRulesLoad(const wchar* dataDir, const wchar* clientDataDir, i32 baseMemberMax, i64 dissolutionDelaySec)
+bool GuildLimitsValid(const GuildLimits& limits)
+{
+	return limits.baseMemberMax >= 1 && limits.baseMemberMax <= 100 && limits.dissolutionDelaySec >= 0 &&
+		limits.invitationsPerGuildMax >= 1 && limits.invitationsPerPlayerMax >= 1 && limits.invitationsPerPlayerMax <= 100 &&
+		limits.joinRequestsPerGuildMax >= 1 && limits.joinRequestsPerGuildMax <= 100 && limits.joinRequestsPerPlayerMax >= 1 && limits.applicationExpirySec >= 1;
+}
+
+bool GuildRulesLoad(const wchar* dataDir, const wchar* clientDataDir, const GuildLimits& limits)
 {
 	if(clientDataDir[0] == 0) {
 		LOG("ERROR(GuildRules): ClientDataPath is not set in hub.cfg; point it at the retail client's data folder, the one that holds Design/STRING/mbaFilterName.txt");
 		return false;
 	}
-	if(baseMemberMax < 1 || baseMemberMax > 100 || dissolutionDelaySec < 0) {
-		LOG("ERROR(GuildRules): GuildBaseMemberMax must be 1..100 and GuildDissolutionDelaySec not negative");
+	if(!GuildLimitsValid(limits)) {
+		LOG("ERROR(GuildRules): GuildBaseMemberMax must be 1..100, GuildDissolutionDelaySec not negative, the guild invitation and join request caps 1..100 (per guild invitations and per player requests at least 1) and GuildApplicationExpirySec at least 1");
 		return false;
 	}
 	if(!g_GuildRules.Load(dataDir, clientDataDir)) return false;
-	g_GuildRules.baseMemberMax = baseMemberMax;
-	g_GuildRules.dissolutionDelaySec = dissolutionDelaySec;
-	LOG("GuildRules :: %d members per guild, dissolution after %lld s", baseMemberMax, (long long)dissolutionDelaySec);
+	g_GuildRules.ApplyLimits(limits);
+	LOG("GuildRules :: %d members per guild, dissolution after %lld s, invitations %d per guild / %d per player, join requests %d per guild / %d per player, both expire after %lld s",
+		limits.baseMemberMax, (long long)limits.dissolutionDelaySec, limits.invitationsPerGuildMax, limits.invitationsPerPlayerMax,
+		limits.joinRequestsPerGuildMax, limits.joinRequestsPerPlayerMax, (long long)limits.applicationExpirySec);
 	return true;
+}
+
+void GuildRules::ApplyLimits(const GuildLimits& limits)
+{
+	ASSERT(GuildLimitsValid(limits));
+	baseMemberMax = limits.baseMemberMax;
+	dissolutionDelaySec = limits.dissolutionDelaySec;
+	invitationsPerGuildMax = limits.invitationsPerGuildMax;
+	invitationsPerPlayerMax = limits.invitationsPerPlayerMax;
+	joinRequestsPerGuildMax = limits.joinRequestsPerGuildMax;
+	joinRequestsPerPlayerMax = limits.joinRequestsPerPlayerMax;
+	applicationExpirySec = limits.applicationExpirySec;
+}
+
+i32 GuildRules::MemberMax(const GuildRow& guild) const
+{
+	return baseMemberMax + guild.memberMaxBonus;
 }
 
 const GuildRules& GetGuildRules()
@@ -182,6 +207,12 @@ bool GuildRules::Load(const wchar* dataDir, const wchar* clientDataDir)
 		return false;
 	}
 
+	const XMLElement* membership = info->FirstChildElement("_GuildMembership");
+	if(!membership || membership->QueryIntAttribute("_Capacity", &classMax) != XML_SUCCESS || classMax < 1 || classMax > GUILD_CLASS_ID_MAX) {
+		LOG("ERROR(GuildRules): ST_GUILDINFO needs _GuildMembership _Capacity in 1..%d", (i32)GUILD_CLASS_ID_MAX);
+		return false;
+	}
+
 	for(const XMLElement* emblem = info->FirstChildElement("_ValidGuildEmblem"); emblem; emblem = emblem->NextSiblingElement("_ValidGuildEmblem")) {
 		i32 index = 0;
 		if(emblem->QueryIntAttribute("DATA", &index) != XML_SUCCESS || index <= 0) {
@@ -199,7 +230,7 @@ bool GuildRules::Load(const wchar* dataDir, const wchar* clientDataDir)
 	PathAppend(filterPath, L"/Design/STRING/mbaFilterName.txt");
 	if(!filter.Load(filterPath.data())) return false;
 
-	LOG("GuildRules :: create at account level %d for %lld gold, %d emblems, name filter of %d words", requiredAccountLevel, (long long)creationGold, (i32)validEmblems.size(), filter.WordCount());
+	LOG("GuildRules :: create at account level %d for %lld gold, %d emblems, %d classes, name filter of %d words", requiredAccountLevel, (long long)creationGold, (i32)validEmblems.size(), classMax, filter.WordCount());
 	return true;
 }
 
@@ -255,6 +286,47 @@ ErrorType CheckGuildTag(const GuildRules& rules, const wchar* tag, i32 len)
 	return ErrorType::SUCCESS;
 }
 
+ErrorType CheckGuildClassName(const GuildRules& rules, const wchar* name, i32 len)
+{
+	if(len < 1 || len > GUILD_CLASS_NAME_MAX_LEN) return ErrorType::GUILD_PARAMETER_ERROR;
+	if(HasControlLetter(name, len) || name[0] == L' ' || name[len - 1] == L' ') return ErrorType::GUILD_ILLEGAL_LETTER_IN_GUILDCLASSNAME;
+	if(rules.filter.Contains(name, len)) return ErrorType::GUILD_ILLEGAL_LETTER_IN_GUILDCLASSNAME;
+	return ErrorType::SUCCESS;
+}
+
+bool GuildRightsFromBytes(const u8* bytes, u16* out)
+{
+	u16 rights = 0;
+	for(i32 i = 0; i < GUILD_RIGHTS_BITS; i++) {
+		if(bytes[i] > 1) return false;
+		if(bytes[i]) rights |= (u16)(1 << i);
+	}
+	*out = rights;
+	return true;
+}
+
+u16 GuildRightsOf(const GuildRow& guild, AccountUID accountUID)
+{
+	const GuildMember* member = guild.FindMember(accountUID);
+	ASSERT(member);
+	if(member->classId == GUILD_MASTER_CLASS_ID) {
+		ASSERT(guild.ownerUID == accountUID);
+		return GUILD_RIGHTS_ALL;
+	}
+	const GuildClass* c = guild.FindClass(member->classId);
+	ASSERT(c);
+	return c->rights;
+}
+
+i32 GuildFreeClassId(const GuildRow& guild)
+{
+	for(i32 id = GUILD_REGULAR_CLASS_ID + 1; id <= GUILD_CLASS_ID_MAX; id++) {
+		if(!guild.FindClass(id)) return id;
+	}
+	ASSERT_MSG(0, "no free guild class id");
+	return 0;
+}
+
 void GuildStatusRows(const GuildRow& guild, const GuildPresence& presence, eastl::vector<GuildStatusRow>* out)
 {
 	out->clear();
@@ -303,6 +375,15 @@ GuildRow* GuildRegistry::FindByName(const wchar* name, i32 len)
 {
 	const WideString key = GuildNameKey(name, len);
 	foreach(it, guilds) {
+		if(GuildNameKey(it->name.data(), (i32)it->name.size()) == key) return &*it;
+	}
+	return nullptr;
+}
+
+const GuildRow* GuildRegistry::FindByName(const wchar* name, i32 len) const
+{
+	const WideString key = GuildNameKey(name, len);
+	foreach_const(it, guilds) {
 		if(GuildNameKey(it->name.data(), (i32)it->name.size()) == key) return &*it;
 	}
 	return nullptr;
@@ -378,13 +459,7 @@ ErrorType GuildRegistry::CheckSetEmblem(const GuildRules& rules, AccountUID acco
 {
 	const GuildRow* guild = GuildOf(accountUID);
 	if(!guild) return ErrorType::GUILD_NOT_JOINED_GUILDUSER;
-	const GuildMember* member = guild->FindMember(accountUID);
-	ASSERT(member);
-	if(member->classId != GUILD_MASTER_CLASS_ID) {
-		const GuildClass* c = guild->FindClass(member->classId);
-		ASSERT(c);
-		if(!(c->rights & GUILD_RIGHT_EMBLEM)) return ErrorType::GUILD_NO_PERMISSION_CHGEMBLEM;
-	}
+	if(!(GuildRightsOf(*guild, accountUID) & GUILD_RIGHT_EMBLEM)) return ErrorType::GUILD_NO_PERMISSION_CHGEMBLEM;
 	if(!rules.IsValidEmblem(emblemIndex)) return ErrorType::GUILD_PARAMETER_ERROR;
 	return ErrorType::SUCCESS;
 }
@@ -433,4 +508,245 @@ void GuildRegistry::DueDissolutions(i64 now, eastl::vector<u32>* out) const
 	foreach_const(it, guilds) {
 		if(it->dissolveAt != 0 && it->dissolveAt <= now) out->push_back(it->guildId);
 	}
+}
+
+i32 GuildRegistry::InvitationCountOf(AccountUID inviteeUID) const
+{
+	i32 count = 0;
+	foreach_const(g, guilds) {
+		if(g->FindInvitation(inviteeUID)) count++;
+	}
+	return count;
+}
+
+i32 GuildRegistry::JoinRequestCountOf(AccountUID candidateUID) const
+{
+	i32 count = 0;
+	foreach_const(g, guilds) {
+		if(g->FindJoinRequest(candidateUID)) count++;
+	}
+	return count;
+}
+
+void GuildRegistry::RemoveApplicationsOf(AccountUID accountUID)
+{
+	foreach(g, guilds) {
+		g->RemoveInvitation(accountUID);
+		g->RemoveJoinRequest(accountUID);
+	}
+}
+
+i32 GuildRegistry::ExpireApplications(i64 createdUpTo)
+{
+	i32 count = 0;
+	foreach(g, guilds) {
+		for(auto it = g->invitations.begin(); it != g->invitations.end();) {
+			if(it->at <= createdUpTo) {
+				it = g->invitations.erase(it);
+				count++;
+			}
+			else ++it;
+		}
+		for(auto it = g->joinRequests.begin(); it != g->joinRequests.end();) {
+			if(it->at <= createdUpTo) {
+				it = g->joinRequests.erase(it);
+				count++;
+			}
+			else ++it;
+		}
+	}
+	return count;
+}
+
+static bool IsFull(const GuildRules& rules, const GuildRow& guild)
+{
+	return (i32)guild.members.size() >= rules.MemberMax(guild);
+}
+
+ErrorType GuildRegistry::CheckInvite(const GuildRules& rules, AccountUID inviter) const
+{
+	const GuildRow* guild = GuildOf(inviter);
+	if(!guild) return ErrorType::GUILD_NOT_JOINED_GUILDUSER;
+	if(!(GuildRightsOf(*guild, inviter) & GUILD_RIGHT_INVITE)) return ErrorType::GUILD_NO_PERMISSION_INVITE;
+	if(guild->dissolveAt != 0) return ErrorType::GUILD_WILL_BE_DISSOLVED;
+	if(IsFull(rules, *guild)) return ErrorType::GUILD_NO_ROOM_TO_JOIN;
+	if((i32)guild->invitations.size() >= rules.invitationsPerGuildMax) return ErrorType::GUILD_TOO_MANY_JOINREQUEST;
+	return ErrorType::SUCCESS;
+}
+
+ErrorType GuildRegistry::CheckInviteTarget(const GuildRules& rules, AccountUID inviter, AccountUID invitee) const
+{
+	const ErrorType sender = CheckInvite(rules, inviter);
+	if(sender != ErrorType::SUCCESS) return sender;
+	if(GuildOf(invitee)) return ErrorType::GUILD_ALREADY_JOINED;
+	foreach_const(it, pendingCreators) {
+		if(*it == invitee) return ErrorType::GUILD_ALREADY_JOINED;
+	}
+	if(GuildOf(inviter)->FindInvitation(invitee)) return ErrorType::GUILD_DUPLICATED_INVITATION;
+	if(InvitationCountOf(invitee) >= rules.invitationsPerPlayerMax) return ErrorType::GUILD_TOO_MANY_JOINREQUEST;
+	return ErrorType::SUCCESS;
+}
+
+ErrorType GuildRegistry::CheckRespondInvitation(const GuildRules& rules, AccountUID invitee, const wchar* guildName, i32 len, bool accept) const
+{
+	const GuildRow* guild = FindByName(guildName, len);
+	if(!guild || !guild->FindInvitation(invitee)) return ErrorType::GUILD_NOT_FOUND_INVITATION;
+	if(!accept) return ErrorType::SUCCESS;
+	if(GuildOf(invitee)) return ErrorType::GUILD_ALREADY_JOINED;
+	foreach_const(it, pendingCreators) {
+		if(*it == invitee) return ErrorType::GUILD_ALREADY_JOINED;
+	}
+	if(guild->dissolveAt != 0) return ErrorType::GUILD_WILL_BE_DISSOLVED;
+	if(IsFull(rules, *guild)) return ErrorType::GUILD_NO_ROOM_TO_JOIN;
+	return ErrorType::SUCCESS;
+}
+
+ErrorType GuildRegistry::CheckJoin(const GuildRules& rules, AccountUID candidate, const wchar* guildName, i32 len) const
+{
+	if(GuildOf(candidate)) return ErrorType::GUILD_ALREADY_JOINED;
+	foreach_const(it, pendingCreators) {
+		if(*it == candidate) return ErrorType::GUILD_ALREADY_JOINED;
+	}
+	const GuildRow* guild = FindByName(guildName, len);
+	if(!guild) return ErrorType::GUILD_NOT_FOUND_GUILD;
+	if(guild->dissolveAt != 0) return ErrorType::GUILD_WILL_BE_DISSOLVED;
+	if(guild->joinType != GuildJoinType::PUBLIC && guild->joinType != GuildJoinType::APPROVAL) return ErrorType::GUILD_INCORRECT_GUILDJOINTYPE;
+	if(IsFull(rules, *guild)) return ErrorType::GUILD_NO_ROOM_TO_JOIN;
+	if(guild->joinType == GuildJoinType::PUBLIC) return ErrorType::SUCCESS;
+	if(guild->FindJoinRequest(candidate)) return ErrorType::GUILD_DUPLICATED_JOINREQUEST;
+	if((i32)guild->joinRequests.size() >= rules.joinRequestsPerGuildMax) return ErrorType::GUILD_TOO_MANY_JOINREQUEST;
+	if(JoinRequestCountOf(candidate) >= rules.joinRequestsPerPlayerMax) return ErrorType::GUILD_TOO_MANY_JOINREQUEST;
+	return ErrorType::SUCCESS;
+}
+
+ErrorType GuildRegistry::CheckListJoinRequests(AccountUID actor) const
+{
+	const GuildRow* guild = GuildOf(actor);
+	if(!guild) return ErrorType::GUILD_NOT_JOINED_GUILDUSER;
+	if(!(GuildRightsOf(*guild, actor) & GUILD_RIGHT_INVITE)) return ErrorType::GUILD_NO_PERMISSION_APPROVEJOINREQUEST;
+	return ErrorType::SUCCESS;
+}
+
+ErrorType GuildRegistry::CheckRespondJoinRequest(const GuildRules& rules, AccountUID actor, const wchar* nickname, i32 len, bool accept) const
+{
+	const ErrorType list = CheckListJoinRequests(actor);
+	if(list != ErrorType::SUCCESS) return list;
+	const GuildRow* guild = GuildOf(actor);
+	const GuildJoinRequest* request = guild->FindJoinRequestByNickname(nickname, len);
+	if(!request) return ErrorType::GUILD_NOT_FOUND_JOINREQUEST;
+	if(!accept) return ErrorType::SUCCESS;
+	if(GuildOf(request->candidateUID)) return ErrorType::GUILD_NOT_FOUND_JOINREQUEST;
+	foreach_const(it, pendingCreators) {
+		if(*it == request->candidateUID) return ErrorType::GUILD_NOT_FOUND_JOINREQUEST;
+	}
+	if(guild->dissolveAt != 0) return ErrorType::GUILD_WILL_BE_DISSOLVED;
+	if(IsFull(rules, *guild)) return ErrorType::GUILD_NO_ROOM_TO_JOIN;
+	return ErrorType::SUCCESS;
+}
+
+ErrorType GuildRegistry::CheckKick(AccountUID actor, const wchar* nickname, i32 len) const
+{
+	const GuildRow* guild = GuildOf(actor);
+	if(!guild) return ErrorType::GUILD_NOT_JOINED_GUILDUSER;
+	if(!(GuildRightsOf(*guild, actor) & GUILD_RIGHT_KICK)) return ErrorType::GUILD_NO_PERMISSION_KICKOUT;
+	const GuildMember* target = guild->FindMemberByNickname(nickname, len);
+	if(!target) return ErrorType::GUILD_NOT_JOINED_GUILDUSER;
+	if(target->accountUID == actor) return ErrorType::GUILD_PARAMETER_ERROR;
+	if(target->accountUID == guild->ownerUID) return ErrorType::GUILD_NO_PERMISSION_KICKOUT;
+	return ErrorType::SUCCESS;
+}
+
+ErrorType GuildRegistry::CheckSetJoinType(AccountUID actor, u8 joinType) const
+{
+	const GuildRow* guild = GuildOf(actor);
+	if(!guild) return ErrorType::GUILD_NOT_JOINED_GUILDUSER;
+	if(!(GuildRightsOf(*guild, actor) & GUILD_RIGHT_JOIN_TYPE)) return ErrorType::GUILD_NO_PERMISSION_CHGJOINTYPE;
+	if(joinType < (u8)GuildJoinType::PUBLIC || joinType > (u8)GuildJoinType::PRIVATE) return ErrorType::GUILD_PARAMETER_ERROR;
+	return ErrorType::SUCCESS;
+}
+
+static bool HandsOutOnlyOwnRights(u16 actorRights, u16 rights)
+{
+	return (rights & ~actorRights) == 0;
+}
+
+static bool ClassNameTaken(const GuildRow& guild, const wchar* name, i32 len, i32 exceptClassId)
+{
+	if(GuildNameKey(name, len) == GuildNameKey(L"G_MASTER", 8)) return true;
+	const GuildClass* same = guild.FindClassByName(name, len);
+	return same && same->classId != exceptClassId;
+}
+
+ErrorType GuildRegistry::CheckCreateClass(const GuildRules& rules, AccountUID actor, const wchar* name, i32 len, u16 rights) const
+{
+	const GuildRow* guild = GuildOf(actor);
+	if(!guild) return ErrorType::GUILD_NOT_JOINED_GUILDUSER;
+	const u16 actorRights = GuildRightsOf(*guild, actor);
+	if(!(actorRights & GUILD_RIGHT_EDIT_CLASS)) return ErrorType::GUILD_NO_PERMISSION_EDITMEMBERSHIP;
+	if((i32)guild->classes.size() >= rules.classMax) return ErrorType::GUILD_TOO_MANY_GUILDMEMBERSHIP;
+	const ErrorType nameCheck = CheckGuildClassName(rules, name, len);
+	if(nameCheck != ErrorType::SUCCESS) return nameCheck;
+	if(ClassNameTaken(*guild, name, len, -1)) return ErrorType::GUILD_DUPLICATED_GUILDMEMBERSHIPNAME;
+	if(rights > GUILD_RIGHTS_ALL) return ErrorType::GUILD_PARAMETER_ERROR;
+	if(!HandsOutOnlyOwnRights(actorRights, rights)) return ErrorType::GUILD_NO_PERMISSION_EDITMEMBERSHIP;
+	return ErrorType::SUCCESS;
+}
+
+ErrorType GuildRegistry::CheckEditClass(const GuildRules& rules, AccountUID actor, i32 classId, const wchar* name, i32 len, u16 rights) const
+{
+	const GuildRow* guild = GuildOf(actor);
+	if(!guild) return ErrorType::GUILD_NOT_JOINED_GUILDUSER;
+	const u16 actorRights = GuildRightsOf(*guild, actor);
+	if(!(actorRights & GUILD_RIGHT_EDIT_CLASS)) return ErrorType::GUILD_NO_PERMISSION_EDITMEMBERSHIP;
+	const GuildClass* c = guild->FindClass(classId);
+	if(!c) return ErrorType::GUILD_NOT_FOUND_GUILDMEMBERSHIP;
+	const ErrorType nameCheck = CheckGuildClassName(rules, name, len);
+	if(nameCheck != ErrorType::SUCCESS) return nameCheck;
+	if(ClassNameTaken(*guild, name, len, classId)) return ErrorType::GUILD_DUPLICATED_GUILDMEMBERSHIPNAME;
+	if(rights > GUILD_RIGHTS_ALL) return ErrorType::GUILD_PARAMETER_ERROR;
+	if(!HandsOutOnlyOwnRights(actorRights, rights) || !HandsOutOnlyOwnRights(actorRights, c->rights)) return ErrorType::GUILD_NO_PERMISSION_EDITMEMBERSHIP;
+	return ErrorType::SUCCESS;
+}
+
+ErrorType GuildRegistry::CheckDeleteClass(AccountUID actor, i32 classId) const
+{
+	const GuildRow* guild = GuildOf(actor);
+	if(!guild) return ErrorType::GUILD_NOT_JOINED_GUILDUSER;
+	const u16 actorRights = GuildRightsOf(*guild, actor);
+	if(!(actorRights & GUILD_RIGHT_EDIT_CLASS)) return ErrorType::GUILD_NO_PERMISSION_EDITMEMBERSHIP;
+	const GuildClass* c = guild->FindClass(classId);
+	if(!c) return ErrorType::GUILD_NOT_FOUND_GUILDMEMBERSHIP;
+	if(c->type != GuildRankType::Custom) return ErrorType::GUILD_NOT_DELETABLE_GUILDMEMBERSHIP;
+	if(!HandsOutOnlyOwnRights(actorRights, c->rights)) return ErrorType::GUILD_NO_PERMISSION_EDITMEMBERSHIP;
+	return ErrorType::SUCCESS;
+}
+
+ErrorType GuildRegistry::CheckAssignClass(AccountUID actor, const wchar* nickname, i32 len, i32 oldClassId, i32 newClassId) const
+{
+	const GuildRow* guild = GuildOf(actor);
+	if(!guild) return ErrorType::GUILD_NOT_JOINED_GUILDUSER;
+	const u16 actorRights = GuildRightsOf(*guild, actor);
+	if(!(actorRights & GUILD_RIGHT_ASSIGN_CLASS)) return ErrorType::GUILD_NO_PERMISSION_ASSIGNCLASS;
+	const GuildMember* target = guild->FindMemberByNickname(nickname, len);
+	if(!target) return ErrorType::GUILD_NOT_JOINED_GUILDUSER;
+	if(target->accountUID == guild->ownerUID) return ErrorType::GUILD_NO_PERMISSION_ASSIGNCLASS;
+	const GuildClass* to = guild->FindClass(newClassId);
+	if(!to) return ErrorType::GUILD_NOT_FOUND_GUILDMEMBERSHIP;
+	if(target->classId != oldClassId) return ErrorType::GUILD_DIRTY_GUILDMEMBERSHIP;
+	if(oldClassId == newClassId) return ErrorType::GUILD_PARAMETER_ERROR;
+	const GuildClass* from = guild->FindClass(oldClassId);
+	ASSERT(from);
+	if(!HandsOutOnlyOwnRights(actorRights, to->rights) || !HandsOutOnlyOwnRights(actorRights, from->rights)) return ErrorType::GUILD_NO_PERMISSION_ASSIGNCLASS;
+	return ErrorType::SUCCESS;
+}
+
+ErrorType GuildRegistry::CheckDelegate(AccountUID actor, const wchar* nickname, i32 len) const
+{
+	const GuildRow* guild = GuildOf(actor);
+	if(!guild) return ErrorType::GUILD_NOT_JOINED_GUILDUSER;
+	if(guild->ownerUID != actor) return ErrorType::GUILD_NO_PERMISSION_DELEGATEMASTER;
+	const GuildMember* target = guild->FindMemberByNickname(nickname, len);
+	if(!target) return ErrorType::GUILD_NOT_JOINED_GUILDUSER;
+	if(target->accountUID == actor) return ErrorType::GUILD_INCORRECT_GUILDMASTER_DELEGATION;
+	return ErrorType::SUCCESS;
 }

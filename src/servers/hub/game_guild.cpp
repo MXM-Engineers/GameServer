@@ -11,7 +11,7 @@ struct GuildCreateResult
 	u32 guildId = 0;
 };
 
-static GuildHistoryEntry ManagementEntry(GuildHistoryEvent eventType, const WideString& nickname, i64 at)
+GuildHistoryEntry GuildManagementEntry(GuildHistoryEvent eventType, const WideString& nickname, i64 at)
 {
 	GuildHistoryEntry entry;
 	entry.historyType = GuildHistoryType::MANAGEMENT;
@@ -21,7 +21,7 @@ static GuildHistoryEntry ManagementEntry(GuildHistoryEvent eventType, const Wide
 	return entry;
 }
 
-static void RefreshMemberSnapshot(GuildMember* member, const Account& account)
+void RefreshGuildMemberSnapshot(GuildMember* member, const Account& account)
 {
 	member->nickname = account.nickname;
 	member->peer = PeerOf(account);
@@ -37,7 +37,7 @@ GuildProfileWire HubGame::MakeGuildProfileWire(const GuildRow& guild)
 
 	GuildProfileWire wire;
 	wire.level = (u8)guild.level;
-	wire.memberMax = (u8)rules.baseMemberMax;
+	wire.memberMax = (u8)rules.MemberMax(guild);
 	wire.ownerNickname = owner->nickname;
 	wire.maxDailyStageGuildPoint = content.guildActivityCapWeekday;
 	wire.maxDailyArenaGuildPoint = content.guildActivityCapWeekday;
@@ -101,7 +101,7 @@ GuildLoginWire HubGame::GuildOnConnect(Account& account)
 
 	GuildMember* member = guild->FindMember(account.UID);
 	ASSERT(member);
-	RefreshMemberSnapshot(member, account);
+	RefreshGuildMemberSnapshot(member, account);
 	account.guildTag = guild->tag;
 	wire.inGuild = true;
 	wire.tag = guild->tag;
@@ -126,11 +126,19 @@ void HubGame::GuildAfterConnect(Account& account)
 
 void HubGame::GuildOnDisconnect(Account& account)
 {
+	foreach(g, guilds.guilds) {
+		foreach(it, g->joinRequests) {
+			if(it->candidateUID != account.UID) continue;
+			it->peer = PeerOf(account);
+			it->peer.lastLogoutAt = (i64)time(nullptr);
+			it->masterCount = (i32)account.profile.masters.size();
+		}
+	}
 	GuildRow* guild = guilds.GuildOf(account.UID);
 	if(!guild) return;
 	GuildMember* member = guild->FindMember(account.UID);
 	ASSERT(member);
-	RefreshMemberSnapshot(member, account);
+	RefreshGuildMemberSnapshot(member, account);
 	member->peer.lastLogoutAt = (i64)time(nullptr);
 	foreach_const(it, guild->members) {
 		if(it->accountUID == account.UID) continue;
@@ -140,17 +148,33 @@ void HubGame::GuildOnDisconnect(Account& account)
 	}
 }
 
-static Account* GuildActor(HubGame* game, ClientHandle clientHd)
+Account* HubGame::GuildActor(ClientHandle clientHd)
 {
-	const i32 userID = game->plidMap->Get(clientHd);
-	Account* account = game->playerAccountData[userID];
+	const i32 userID = plidMap->Get(clientHd);
+	Account* account = playerAccountData[userID];
 	ASSERT(account);
 	return account;
 }
 
+void HubGame::SendToGuild(const GuildRow& guild, AccountUID except, const eastl::function<void(ClientHandle)>& send)
+{
+	foreach_const(it, guild.members) {
+		if(it->accountUID == except) continue;
+		ClientHandle memberHd;
+		if(FindOnlineAccount(it->accountUID, &memberHd)) send(memberHd);
+	}
+}
+
+void HubGame::BroadcastGuildStatus(const GuildRow& guild)
+{
+	eastl::vector<GuildStatusRow> rows;
+	GuildStatusRows(guild, PresenceFn(this), &rows);
+	SendToGuild(guild, AccountUID::INVALID, [this, &rows](ClientHandle hd) { replication.SendGuildMemberStatus(hd, rows); });
+}
+
 void HubGame::OnPlayerGuildCreate(ClientHandle clientHd, const wchar* name, i32 nameLen, const wchar* tag, i32 tagLen)
 {
-	Account* account = GuildActor(this, clientHd);
+	Account* account = GuildActor(clientHd);
 	PlayerProfile& profile = account->profile;
 	const WideString typedName(name, nameLen);
 	const WideString typedTag(tag, tagLen);
@@ -184,7 +208,7 @@ void HubGame::OnPlayerGuildCreate(ClientHandle clientHd, const wchar* name, i32 
 	GetGameStore().QueueTask("CreateGuild", [master, masterNickname, creation, r](GameStoreBackend& b, AccountDirectory&) {
 		if(!b.CreateGuild(master, creation, &r->guildId, &r->result)) return false;
 		if(r->result != ErrorType::SUCCESS) return true;
-		return b.AddGuildHistory(r->guildId, ManagementEntry(GuildHistoryEvent::JOIN, masterNickname, creation.at));
+		return b.AddGuildHistory(r->guildId, GuildManagementEntry(GuildHistoryEvent::JOIN, masterNickname, creation.at));
 	}, [this, master, masterNickname, creation, r](bool ok, u64 seq) {
 		guilds.EndCreate(master, creation.nameKey);
 		if(!ok) r->result = ErrorType::GUILD_DB_ERROR;
@@ -214,8 +238,9 @@ void HubGame::OnPlayerGuildCreate(ClientHandle clientHd, const wchar* name, i32 
 		member.nickname = masterNickname;
 		member.classId = GUILD_MASTER_CLASS_ID;
 		member.joinedAt = creation.at;
-		if(online) RefreshMemberSnapshot(&member, *online);
+		if(online) RefreshGuildMemberSnapshot(&member, *online);
 		guild.members.push_back(member);
+		guilds.RemoveApplicationsOf(master);
 		guilds.Add(guild);
 
 		if(!online) return;
@@ -227,7 +252,7 @@ void HubGame::OnPlayerGuildCreate(ClientHandle clientHd, const wchar* name, i32 
 
 void HubGame::OnPlayerGuildSetEmblem(ClientHandle clientHd, i32 emblemIndex)
 {
-	Account* account = GuildActor(this, clientHd);
+	Account* account = GuildActor(clientHd);
 	const ErrorType result = guilds.CheckSetEmblem(GetGuildRules(), account->UID, emblemIndex);
 	if(result != ErrorType::SUCCESS) {
 		LOG("[client%x] HubGame :: guild emblem refused (account=%u emblem=%d result=%u)", (u32)clientHd, (u32)account->UID, emblemIndex, (u32)result);
@@ -253,7 +278,7 @@ void HubGame::OnPlayerGuildSetEmblem(ClientHandle clientHd, i32 emblemIndex)
 
 void HubGame::OnPlayerGuildGetProfile(ClientHandle clientHd)
 {
-	Account* account = GuildActor(this, clientHd);
+	Account* account = GuildActor(clientHd);
 	const GuildRow* guild = guilds.GuildOf(account->UID);
 	if(!guild) {
 		replication.SendGuildProfile(clientHd, ErrorType::GUILD_NOT_JOINED_GUILDUSER, nullptr, GuildProfileWire());
@@ -264,7 +289,7 @@ void HubGame::OnPlayerGuildGetProfile(ClientHandle clientHd)
 
 void HubGame::OnPlayerGuildGetMemberList(ClientHandle clientHd)
 {
-	Account* account = GuildActor(this, clientHd);
+	Account* account = GuildActor(clientHd);
 	eastl::vector<GuildMemberWire> wires;
 	const GuildRow* guild = guilds.GuildOf(account->UID);
 	if(!guild) {
@@ -279,7 +304,7 @@ void HubGame::OnPlayerGuildGetMemberList(ClientHandle clientHd)
 
 void HubGame::OnPlayerGuildGetMemberStatus(ClientHandle clientHd)
 {
-	Account* account = GuildActor(this, clientHd);
+	Account* account = GuildActor(clientHd);
 	eastl::vector<GuildStatusRow> rows;
 	const GuildRow* guild = guilds.GuildOf(account->UID);
 	if(guild) GuildStatusRows(*guild, PresenceFn(this), &rows);
@@ -308,14 +333,9 @@ void HubGame::OnPlayerGuildGetPublicProfileFromUser(ClientHandle clientHd, const
 	replication.SendGuildPublicProfileFromUser(clientHd, ErrorType::GUILD_NOT_JOINED_GUILDUSER, nullptr, GuildProfileWire(), typed);
 }
 
-void HubGame::OnPlayerGuildGetInvitations(ClientHandle clientHd)
-{
-	replication.SendGuildInvitationList(clientHd, ErrorType::SUCCESS);
-}
-
 void HubGame::OnPlayerGuildGetHistory(ClientHandle clientHd)
 {
-	Account* account = GuildActor(this, clientHd);
+	Account* account = GuildActor(clientHd);
 	const GuildRow* guild = guilds.GuildOf(account->UID);
 	if(!guild) {
 		replication.SendGuildHistoryList(clientHd, ErrorType::GUILD_NOT_JOINED_GUILDUSER, eastl::vector<GuildHistoryEntry>());
@@ -337,7 +357,7 @@ void HubGame::OnPlayerGuildGetHistory(ClientHandle clientHd)
 
 void HubGame::OnPlayerGuildQuit(ClientHandle clientHd)
 {
-	Account* account = GuildActor(this, clientHd);
+	Account* account = GuildActor(clientHd);
 	const ErrorType result = guilds.CheckLeave(account->UID);
 	if(result != ErrorType::SUCCESS) {
 		LOG("[client%x] HubGame :: guild quit refused (account=%u result=%u)", (u32)clientHd, (u32)account->UID, (u32)result);
@@ -361,7 +381,7 @@ void HubGame::OnPlayerGuildQuit(ClientHandle clientHd)
 	GetGameStore().QueueWrite("LeaveGuild", [guildId, leaver, nickname, now](GameStoreBackend& b) {
 		ErrorType stored = ErrorType::GUILD_DB_ERROR;
 		if(!b.LeaveGuild(guildId, leaver, now, &stored) || stored != ErrorType::SUCCESS) return false;
-		return b.AddGuildHistory(guildId, ManagementEntry(GuildHistoryEvent::QUIT, nickname, now));
+		return b.AddGuildHistory(guildId, GuildManagementEntry(GuildHistoryEvent::QUIT, nickname, now));
 	});
 
 	LOG("[client%x] HubGame :: account %u left guild %u", (u32)clientHd, (u32)leaver, guildId);
@@ -370,12 +390,13 @@ void HubGame::OnPlayerGuildQuit(ClientHandle clientHd)
 		ClientHandle memberHd;
 		if(FindOnlineAccount(it->accountUID, &memberHd)) replication.SendGuildMemberQuit(memberHd, nickname, false);
 	}
+	BroadcastGuildStatus(*guild);
 	SetPlayerGuildTag(leaver, WideString());
 }
 
 void HubGame::OnPlayerGuildDissolve(ClientHandle clientHd)
 {
-	Account* account = GuildActor(this, clientHd);
+	Account* account = GuildActor(clientHd);
 	const ErrorType result = guilds.CheckDissolve(account->UID);
 	if(result != ErrorType::SUCCESS) {
 		LOG("[client%x] HubGame :: guild dissolve refused (account=%u result=%u)", (u32)clientHd, (u32)account->UID, (u32)result);
@@ -397,7 +418,7 @@ void HubGame::OnPlayerGuildDissolve(ClientHandle clientHd)
 
 void HubGame::OnPlayerGuildCancelDissolve(ClientHandle clientHd)
 {
-	Account* account = GuildActor(this, clientHd);
+	Account* account = GuildActor(clientHd);
 	const ErrorType result = guilds.CheckCancelDissolve(account->UID);
 	if(result != ErrorType::SUCCESS) {
 		LOG("[client%x] HubGame :: guild dissolution cancel refused (account=%u result=%u)", (u32)clientHd, (u32)account->UID, (u32)result);
@@ -448,7 +469,7 @@ void HubGame::SweepGuildDissolutions(i64 now)
 
 void HubGame::RunGuildGmCommand(ClientHandle clientHd, const GmCommand& cmd)
 {
-	Account* account = GuildActor(this, clientHd);
+	Account* account = GuildActor(clientHd);
 	GuildRow* guild = guilds.GuildOf(account->UID);
 	if(cmd.args.size() > 1 || (cmd.args.size() == 1 && cmd.args[0] != 1)) {
 		SendDbgMsg(clientHd, L"Usage: #guild (show your guild), #guild 1 (dissolve your disbanding guild now)");

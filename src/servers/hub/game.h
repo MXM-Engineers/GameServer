@@ -216,8 +216,28 @@ struct HubGame
 	GuildMemberWire MakeGuildMemberWire(const GuildMember& member);
 	void SetPlayerGuildTag(AccountUID accountUID, const WideString& tag);
 	void RunGuildGmCommand(ClientHandle clientHd, const GmCommand& cmd);
+	Account* GuildActor(ClientHandle clientHd);
+	void SendToGuild(const GuildRow& guild, AccountUID except, const eastl::function<void(ClientHandle)>& send);
+	void BroadcastGuildStatus(const GuildRow& guild);
+	GuildMember JoiningGuildMember(AccountUID accountUID, const WideString& nickname, i32 masterCount, const SocialPeer& peer, i64 at);
+	void AddGuildMember(u32 guildId, const GuildMember& member, const char* how);
+	void SweepGuildApplications(i64 now);
+	void OnPlayerGuildInvite(ClientHandle clientHd, const wchar* nickname, i32 len);
+	void OnPlayerGuildRespondInvitation(ClientHandle clientHd, const wchar* guildName, i32 len, bool accept);
+	void OnPlayerGuildJoin(ClientHandle clientHd, const wchar* guildName, i32 len);
+	void OnPlayerGuildGetJoinRequests(ClientHandle clientHd);
+	void OnPlayerGuildRespondJoinRequest(ClientHandle clientHd, const wchar* nickname, i32 len, bool accept);
+	void OnPlayerGuildKick(ClientHandle clientHd, const wchar* nickname, i32 len);
+	void OnPlayerGuildSetJoinType(ClientHandle clientHd, u8 joinType);
+	void OnPlayerGuildCreateClass(ClientHandle clientHd, u8 iconIndex, const wchar* name, i32 len, const u8* rightBytes);
+	void OnPlayerGuildEditClass(ClientHandle clientHd, i32 classId, u8 iconIndex, const wchar* name, i32 len, const u8* rightBytes);
+	void OnPlayerGuildDeleteClass(ClientHandle clientHd, i32 classId);
+	void OnPlayerGuildAssignClass(ClientHandle clientHd, const wchar* nickname, i32 len, i32 oldClassId, i32 newClassId);
+	void OnPlayerGuildDelegateMaster(ClientHandle clientHd, const wchar* nickname, i32 len);
 };
 
 SocialPeer PeerOf(const Account& account);
+GuildHistoryEntry GuildManagementEntry(GuildHistoryEvent eventType, const WideString& nickname, i64 at);
+void RefreshGuildMemberSnapshot(GuildMember* member, const Account& account);
 u32 LeaderCreatureIndex(ClassType classType);
 i64 FriendWireTime(i64 unixTime);

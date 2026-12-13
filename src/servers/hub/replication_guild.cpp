@@ -30,6 +30,33 @@ static void WriteRights(Writer& packet, u16 rights)
 }
 
 template<typename Writer>
+static void WriteMemberProfile(Writer& packet, const GuildMemberWire& m)
+{
+	WriteText(packet, m.nickname);
+	packet.template Write<i32>(m.membershipId);
+	packet.template Write<u16>(m.level);
+	packet.template Write<u16>(m.leaderClassType);
+	packet.template Write<u16>(m.masterCount);
+	packet.template Write<i32>(m.achievementScore);
+	packet.template Write<u8>(0);
+	packet.template Write<u16>(0);
+	packet.template Write<i32>(m.contributedGuildPoint);
+	packet.template Write<i32>(m.contributedGuildFund);
+	packet.template Write<u16>(m.guildPvpWin);
+	packet.template Write<u16>(m.guildPvpPlay);
+	packet.template Write<i64>(m.lastLogoutDate);
+}
+
+template<typename Writer>
+static void WriteClass(Writer& packet, const GuildClass& c)
+{
+	packet.template Write<u32>((u32)c.classId);
+	packet.template Write<u8>(c.iconIndex);
+	WriteText(packet, c.name);
+	WriteRights(packet, c.rights);
+}
+
+template<typename Writer>
 static void WritePublicProfile(Writer& packet, ErrorType result, const GuildRow* guild, const GuildProfileWire& extra)
 {
 	const GuildRow empty;
@@ -169,19 +196,7 @@ void HubReplication::SendGuildMemberList(ClientHandle clientHd, ErrorType result
 	packet.Write<i32>((i32)result);
 	packet.Write<u16>((u16)members.size());
 	foreach_const(it, members) {
-		WriteText(packet, it->nickname);
-		packet.Write<i32>(it->membershipId);
-		packet.Write<u16>(it->level);
-		packet.Write<u16>(it->leaderClassType);
-		packet.Write<u16>(it->masterCount);
-		packet.Write<i32>(it->achievementScore);
-		packet.Write<u8>(0);
-		packet.Write<u16>(0);
-		packet.Write<i32>(it->contributedGuildPoint);
-		packet.Write<i32>(it->contributedGuildFund);
-		packet.Write<u16>(it->guildPvpWin);
-		packet.Write<u16>(it->guildPvpPlay);
-		packet.Write<i64>(it->lastLogoutDate);
+		WriteMemberProfile(packet, *it);
 	}
 	SendPacket(clientHd, packet);
 }
@@ -213,11 +228,200 @@ void HubReplication::SendGuildPublicProfileFromUser(ClientHandle clientHd, Error
 	SendPacket(clientHd, packet);
 }
 
-void HubReplication::SendGuildInvitationList(ClientHandle clientHd, ErrorType result)
+void HubReplication::SendGuildInvitationList(ClientHandle clientHd, ErrorType result, const eastl::vector<GuildInvitationWire>& invitations)
 {
-	PacketWriter<Sv::SA_GetGuildinvitationlist> packet;
+	ASSERT(invitations.size() <= GUILD_MEMBER_WIRE_MAX);
+	PacketWriter<Sv::SA_GetGuildinvitationlist,4096> packet;
 	packet.Write<u32>((u32)result);
-	packet.Write<u16>(0);
+	packet.Write<u16>((u16)invitations.size());
+	foreach_const(it, invitations) {
+		WriteText(packet, it->guildName);
+		WriteText(packet, it->inviterNickname);
+	}
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendGuildInviteResult(ClientHandle clientHd, ErrorType result, const WideString& inviteeNickname)
+{
+	PacketWriter<Sv::SA_InviteGuildmember,1024> packet;
+	packet.Write<u32>((u32)result);
+	WriteText(packet, inviteeNickname);
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendGuildInvitation(ClientHandle clientHd, const WideString& guildName, const WideString& inviterNickname)
+{
+	PacketWriter<Sv::SN_GuildInvitation,1024> packet;
+	WriteText(packet, guildName);
+	WriteText(packet, inviterNickname);
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendGuildRespondInvitationResult(ClientHandle clientHd, ErrorType result, bool accept, const WideString& guildName, const WideString& guildTag)
+{
+	PacketWriter<Sv::SA_RespondGuildinvitation,1024> packet;
+	packet.Write<u32>((u32)result);
+	packet.Write<u8>(accept ? 1 : 0);
+	WriteText(packet, guildName);
+	WriteText(packet, guildTag);
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendGuildJoinResult(ClientHandle clientHd, ErrorType result, const WideString& guildName, GuildJoinType joinType)
+{
+	PacketWriter<Sv::SA_JoinGuild,1024> packet;
+	packet.Write<u32>((u32)result);
+	WriteText(packet, guildName);
+	packet.Write<u8>((u8)joinType);
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendGuildJoinRequestList(ClientHandle clientHd, ErrorType result, const eastl::vector<GuildMemberWire>& candidates)
+{
+	ASSERT(candidates.size() <= GUILD_MEMBER_WIRE_MAX);
+	PacketWriter<Sv::SA_GetGuildjoinrequestlist,8192> packet;
+	packet.Write<u32>((u32)result);
+	packet.Write<u16>((u16)candidates.size());
+	foreach_const(it, candidates) {
+		WriteText(packet, it->nickname);
+		packet.Write<u16>(it->level);
+		packet.Write<u16>(it->leaderClassType);
+		packet.Write<u16>(it->masterCount);
+		packet.Write<u32>((u32)it->achievementScore);
+		packet.Write<u8>(0);
+		packet.Write<u16>(0);
+	}
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendGuildRespondJoinRequestResult(ClientHandle clientHd, ErrorType result, bool approve, const GuildMemberWire& candidate)
+{
+	PacketWriter<Sv::SA_RespondGuildjoinrequest,1024> packet;
+	packet.Write<u32>((u32)result);
+	packet.Write<u8>(approve ? 1 : 0);
+	WriteMemberProfile(packet, candidate);
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendGuildJoinApproval(ClientHandle clientHd, const WideString& guildName, const WideString& guildTag)
+{
+	PacketWriter<Sv::SN_GuildJoinapproval,1024> packet;
+	WriteText(packet, guildName);
+	WriteText(packet, guildTag);
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendGuildMemberJoin(ClientHandle clientHd, const GuildMemberWire& member)
+{
+	PacketWriter<Sv::SN_GuildmemberJoin,1024> packet;
+	WriteMemberProfile(packet, member);
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendGuildKickResult(ClientHandle clientHd, ErrorType result, const WideString& nickname)
+{
+	PacketWriter<Sv::SA_KickGuildmember,1024> packet;
+	packet.Write<u32>((u32)result);
+	WriteText(packet, nickname);
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendGuildJoinTypeResult(ClientHandle clientHd, ErrorType result, GuildJoinType joinType)
+{
+	PacketWriter<Sv::SA_SetGuildjointype> packet;
+	packet.Write<u32>((u32)result);
+	packet.Write<u8>((u8)joinType);
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendGuildClassCreateResult(ClientHandle clientHd, ErrorType result, const GuildClass& guildClass)
+{
+	PacketWriter<Sv::SA_CreateGuildmembership,1024> packet;
+	packet.Write<u32>((u32)result);
+	WriteClass(packet, guildClass);
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendGuildClassEditResult(ClientHandle clientHd, ErrorType result, const GuildClass& guildClass)
+{
+	PacketWriter<Sv::SA_EditGuildmembership,1024> packet;
+	packet.Write<u32>((u32)result);
+	WriteClass(packet, guildClass);
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendGuildClassDeleteResult(ClientHandle clientHd, ErrorType result, i32 classId, const GuildClass& regularClass, const eastl::vector<WideString>& movedNicknames)
+{
+	ASSERT(movedNicknames.size() <= GUILD_MEMBER_WIRE_MAX);
+	PacketWriter<Sv::SA_DeleteGuildmembership,4096> packet;
+	packet.Write<u32>((u32)result);
+	packet.Write<u32>((u32)classId);
+	packet.Write<u32>((u32)regularClass.classId);
+	WriteText(packet, regularClass.name);
+	packet.Write<u16>((u16)movedNicknames.size());
+	foreach_const(it, movedNicknames) {
+		WriteText(packet, *it);
+	}
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendGuildClassAdded(ClientHandle clientHd, const GuildClass& guildClass)
+{
+	PacketWriter<Sv::SN_GuildmembershipAdded,1024> packet;
+	WriteClass(packet, guildClass);
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendGuildClassModified(ClientHandle clientHd, const GuildClass& guildClass)
+{
+	PacketWriter<Sv::SN_GuildmembershipModified,1024> packet;
+	WriteClass(packet, guildClass);
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendGuildClassRemoved(ClientHandle clientHd, i32 classId)
+{
+	PacketWriter<Sv::SN_GuildmembershipRemoved> packet;
+	packet.Write<u32>((u32)classId);
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendGuildMemberClassResult(ClientHandle clientHd, ErrorType result, const WideString& nickname, i32 oldClassId, i32 newClassId, const WideString& className)
+{
+	PacketWriter<Sv::SA_SetGuildmemberclass,1024> packet;
+	packet.Write<u32>((u32)result);
+	WriteText(packet, nickname);
+	packet.Write<u32>((u32)oldClassId);
+	packet.Write<u32>((u32)newClassId);
+	WriteText(packet, className);
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendGuildMemberClassChanged(ClientHandle clientHd, i32 oldClassId, i32 newClassId, const WideString& className, const WideString& nickname)
+{
+	PacketWriter<Sv::SN_GuildmemberChgclass,1024> packet;
+	packet.Write<u32>((u32)oldClassId);
+	packet.Write<u32>((u32)newClassId);
+	WriteText(packet, className);
+	WriteText(packet, nickname);
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendGuildMasterResult(ClientHandle clientHd, ErrorType result, i32 myClassId, const WideString& newMasterNickname)
+{
+	PacketWriter<Sv::SA_SetGuildmaster,1024> packet;
+	packet.Write<u32>((u32)result);
+	packet.Write<u32>((u32)myClassId);
+	WriteText(packet, newMasterNickname);
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendGuildMasterDelegation(ClientHandle clientHd, const WideString& formerMasterNickname, i32 formerMasterClassId, const WideString& newMasterNickname)
+{
+	PacketWriter<Sv::SN_GuildmasterDelegation,1024> packet;
+	WriteText(packet, formerMasterNickname);
+	packet.Write<u32>((u32)formerMasterClassId);
+	WriteText(packet, newMasterNickname);
 	SendPacket(clientHd, packet);
 }
 

@@ -258,6 +258,11 @@ void HubGame::OnPlayerChatMessage(ClientHandle clientHd, i32 chatType, const wch
 	// TODO: chat types
 	// TODO: Actual chat system
 
+	if(chatType == (i32)EChatType::GUILD) {
+		OnPlayerGuildChat(clientHd, msg, msgLen);
+		return;
+	}
+
 	const i32 userID = plidMap->Get(clientHd);
 	ASSERT(playerAccountData[userID]);
 	const Account& sender = *playerAccountData[userID];
@@ -387,6 +392,7 @@ void HubGame::OnPlayerSetLeaderCharacter(ClientHandle clientHd, LocalActorID cha
 		return;
 	}
 
+	const bool classChanged = profile.leaderClass != classType;
 	profile.leaderClass = classType;
 	profile.leaderSkin = skinIndex;
 	master->skinIndex = skinIndex;
@@ -399,6 +405,7 @@ void HubGame::OnPlayerSetLeaderCharacter(ClientHandle clientHd, LocalActorID cha
 	}
 
 	SpawnLeader(clientHd, classType, skinIndex);
+	if(classChanged) GuildOnLeaderChange(*account);
 }
 
 void HubGame::OnPlayerSaveSettings(ClientHandle clientHd, u8 settingType, const u8* data, i32 size)

@@ -179,6 +179,36 @@ const GuildJoinRequest* GuildRow::FindJoinRequestByNickname(const wchar* nicknam
 	return nullptr;
 }
 
+bool GuildRow::HasAcquiredEmblem(i32 emblemIndex) const
+{
+	foreach_const(it, acquiredEmblems) {
+		if(*it == emblemIndex) return true;
+	}
+	return false;
+}
+
+bool GuildHistoryTypeOf(GuildHistoryEvent eventType, GuildHistoryType* out)
+{
+	switch(eventType) {
+		case GuildHistoryEvent::JOIN:
+		case GuildHistoryEvent::QUIT:
+		case GuildHistoryEvent::KICK:
+		case GuildHistoryEvent::ASSIGN:
+		case GuildHistoryEvent::DELEGATION:
+		case GuildHistoryEvent::TAGCHANGE:
+		case GuildHistoryEvent::NICKCHANGE: *out = GuildHistoryType::MANAGEMENT; return true;
+		case GuildHistoryEvent::MISSIONCOMPLETE: *out = GuildHistoryType::MISSION; return true;
+		case GuildHistoryEvent::DONATION:
+		case GuildHistoryEvent::EMBLEMACQUISITION: *out = GuildHistoryType::ASSET; return true;
+		case GuildHistoryEvent::LEVELUP:
+		case GuildHistoryEvent::SKILLACQUISITION:
+		case GuildHistoryEvent::SKILLUPGRADE:
+		case GuildHistoryEvent::SKILLEXTENSION: *out = GuildHistoryType::LEVEL; return true;
+		case GuildHistoryEvent::GUILDPVPPLAY: *out = GuildHistoryType::GUILDPVP; return true;
+	}
+	return false;
+}
+
 bool GuildRow::RemoveJoinRequest(AccountUID candidateUID)
 {
 	foreach(it, joinRequests) {

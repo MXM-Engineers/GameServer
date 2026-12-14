@@ -6,7 +6,6 @@
 #include <EASTL/functional.h>
 
 enum {
-	GUILD_HISTORY_LIST_MAX = 100,
 	GUILD_REGULAR_CLASS_ICON = 4,
 	GUILD_CLASS_NAME_MAX_LEN = 16,
 	GUILD_RIGHT_INVITE = 1 << 0,
@@ -18,7 +17,14 @@ enum {
 	GUILD_RIGHT_INTEREST = 1 << 6,
 	GUILD_RIGHT_FUND = 1 << 7,
 	GUILD_RIGHT_JOIN_TYPE = 1 << 8,
-	GUILD_RIGHT_EMBLEM = 1 << 9
+	GUILD_RIGHT_EMBLEM = 1 << 9,
+	GUILD_TEXT_EDIT_COOLDOWN_MS = 10000,
+	GUILD_TEXT_EDIT_SLACK_MS = 1000,
+	GUILD_CHAT_MAX_LEN = 100,
+	GUILD_EMBLEM_CATEGORY_DIVISOR = 10000,
+	GUILD_EMBLEM_LEVEL_DIVISOR = 100,
+	GUILD_EMBLEM_CATEGORY_BASE = 10,
+	GUILD_EMBLEM_LEVEL_TOP = 99
 };
 
 struct GuildLimits
@@ -30,6 +36,7 @@ struct GuildLimits
 	i32 joinRequestsPerGuildMax = 30;
 	i32 joinRequestsPerPlayerMax = 5;
 	i64 applicationExpirySec = 7 * 86400;
+	i32 historyMax = 100;
 };
 
 struct GuildNameFilter
@@ -72,8 +79,10 @@ struct GuildRules
 	i32 joinRequestsPerGuildMax = 30;
 	i32 joinRequestsPerPlayerMax = 5;
 	i64 applicationExpirySec = 7 * 86400;
+	i32 historyMax = 100;
 	eastl::vector<i32> validEmblems;
 	GuildNameFilter filter;
+	GuildNameFilter chatFilter;
 
 	bool Load(const wchar* dataDir, const wchar* clientDataDir);
 	void ApplyLimits(const GuildLimits& limits);
@@ -81,7 +90,13 @@ struct GuildRules
 	i32 DefaultEmblem() const;
 	GuildClass RegularClass() const;
 	i32 MemberMax(const GuildRow& guild) const;
+	i32 EmblemLevelMax(const GuildRow& guild) const;
+	bool OwnsEmblem(const GuildRow& guild, i32 emblemIndex) const;
+	void OwnedEmblems(const GuildRow& guild, eastl::vector<i32>* out) const;
 };
+
+i32 GuildEmblemCategory(i32 emblemIndex);
+i32 GuildEmblemLevel(i32 emblemIndex);
 
 bool GuildLimitsValid(const GuildLimits& limits);
 bool GuildRulesLoad(const wchar* dataDir, const wchar* clientDataDir, const GuildLimits& limits);
@@ -90,6 +105,9 @@ const GuildRules& GetGuildRules();
 ErrorType CheckGuildName(const GuildRules& rules, const wchar* name, i32 len);
 ErrorType CheckGuildTag(const GuildRules& rules, const wchar* tag, i32 len);
 ErrorType CheckGuildClassName(const GuildRules& rules, const wchar* name, i32 len);
+ErrorType CheckGuildText(const GuildRules& rules, const wchar* text, i32 len, i32 maxLen, ErrorType illegal);
+bool GuildInterestFromBytes(const u8* bytes, u8* out);
+GuildHistoryEntry MakeGuildHistory(GuildHistoryEvent eventType, i64 at, const WideString& strParam1, const WideString& strParam2, i32 lParam1, i32 lParam2);
 bool GuildRightsFromBytes(const u8* bytes, u16* out);
 u16 GuildRightsOf(const GuildRow& guild, AccountUID accountUID);
 i32 GuildFreeClassId(const GuildRow& guild);
@@ -150,4 +168,10 @@ struct GuildRegistry
 	ErrorType CheckDeleteClass(AccountUID actor, i32 classId) const;
 	ErrorType CheckAssignClass(AccountUID actor, const wchar* nickname, i32 len, i32 oldClassId, i32 newClassId) const;
 	ErrorType CheckDelegate(AccountUID actor, const wchar* nickname, i32 len) const;
+	ErrorType CheckEditNotice(const GuildRules& rules, AccountUID actor, const wchar* text, i32 len, i64 nowMs) const;
+	ErrorType CheckEditIntro(const GuildRules& rules, AccountUID actor, const wchar* text, i32 len, i64 nowMs) const;
+	ErrorType CheckSetInterest(AccountUID actor, const u8* bytes) const;
+	ErrorType CheckGrantEmblem(const GuildRules& rules, AccountUID actor, i32 emblemIndex) const;
 };
+
+bool GuildTextEditCoolingDown(i64 editedMs, i64 nowMs);

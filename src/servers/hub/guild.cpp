@@ -13,7 +13,8 @@ bool GuildLimitsValid(const GuildLimits& limits)
 {
 	return limits.baseMemberMax >= 1 && limits.baseMemberMax <= 100 && limits.dissolutionDelaySec >= 0 &&
 		limits.invitationsPerGuildMax >= 1 && limits.invitationsPerPlayerMax >= 1 && limits.invitationsPerPlayerMax <= 100 &&
-		limits.joinRequestsPerGuildMax >= 1 && limits.joinRequestsPerGuildMax <= 100 && limits.joinRequestsPerPlayerMax >= 1 && limits.applicationExpirySec >= 1;
+		limits.joinRequestsPerGuildMax >= 1 && limits.joinRequestsPerGuildMax <= 100 && limits.joinRequestsPerPlayerMax >= 1 && limits.applicationExpirySec >= 1 &&
+		limits.historyMax >= 1 && limits.historyMax <= GUILD_HISTORY_KEEP_MAX;
 }
 
 bool GuildRulesLoad(const wchar* dataDir, const wchar* clientDataDir, const GuildLimits& limits)
@@ -23,7 +24,7 @@ bool GuildRulesLoad(const wchar* dataDir, const wchar* clientDataDir, const Guil
 		return false;
 	}
 	if(!GuildLimitsValid(limits)) {
-		LOG("ERROR(GuildRules): GuildBaseMemberMax must be 1..100, GuildDissolutionDelaySec not negative, the guild invitation and join request caps 1..100 (per guild invitations and per player requests at least 1) and GuildApplicationExpirySec at least 1");
+		LOG("ERROR(GuildRules): GuildBaseMemberMax must be 1..100, GuildDissolutionDelaySec not negative, the guild invitation and join request caps 1..100 (per guild invitations and per player requests at least 1), GuildApplicationExpirySec at least 1 and GuildHistoryMax 1..%d", (i32)GUILD_HISTORY_KEEP_MAX);
 		return false;
 	}
 	if(!g_GuildRules.Load(dataDir, clientDataDir)) return false;
@@ -31,6 +32,7 @@ bool GuildRulesLoad(const wchar* dataDir, const wchar* clientDataDir, const Guil
 	LOG("GuildRules :: %d members per guild, dissolution after %lld s, invitations %d per guild / %d per player, join requests %d per guild / %d per player, both expire after %lld s",
 		limits.baseMemberMax, (long long)limits.dissolutionDelaySec, limits.invitationsPerGuildMax, limits.invitationsPerPlayerMax,
 		limits.joinRequestsPerGuildMax, limits.joinRequestsPerPlayerMax, (long long)limits.applicationExpirySec);
+	LOG("GuildRules :: %d history entries kept per guild, notice and intro up to %d letters, chat filter of %d words", limits.historyMax, (i32)GUILD_NOTICE_MAX_LEN, g_GuildRules.chatFilter.WordCount());
 	return true;
 }
 
@@ -44,6 +46,7 @@ void GuildRules::ApplyLimits(const GuildLimits& limits)
 	joinRequestsPerGuildMax = limits.joinRequestsPerGuildMax;
 	joinRequestsPerPlayerMax = limits.joinRequestsPerPlayerMax;
 	applicationExpirySec = limits.applicationExpirySec;
+	historyMax = limits.historyMax;
 }
 
 i32 GuildRules::MemberMax(const GuildRow& guild) const
@@ -230,6 +233,10 @@ bool GuildRules::Load(const wchar* dataDir, const wchar* clientDataDir)
 	PathAppend(filterPath, L"/Design/STRING/mbaFilterName.txt");
 	if(!filter.Load(filterPath.data())) return false;
 
+	Path chatFilterPath = clientDataDir;
+	PathAppend(chatFilterPath, L"/Design/STRING/mbaFilterChat.txt");
+	if(!chatFilter.Load(chatFilterPath.data())) return false;
+
 	LOG("GuildRules :: create at account level %d for %lld gold, %d emblems, %d classes, name filter of %d words", requiredAccountLevel, (long long)creationGold, (i32)validEmblems.size(), classMax, filter.WordCount());
 	return true;
 }
@@ -240,6 +247,37 @@ bool GuildRules::IsValidEmblem(i32 emblemIndex) const
 		if(*it == emblemIndex) return true;
 	}
 	return false;
+}
+
+i32 GuildEmblemCategory(i32 emblemIndex)
+{
+	return emblemIndex / GUILD_EMBLEM_CATEGORY_DIVISOR;
+}
+
+i32 GuildEmblemLevel(i32 emblemIndex)
+{
+	return (emblemIndex % GUILD_EMBLEM_CATEGORY_DIVISOR) / GUILD_EMBLEM_LEVEL_DIVISOR;
+}
+
+i32 GuildRules::EmblemLevelMax(const GuildRow& guild) const
+{
+	(void)guild;
+	return GUILD_EMBLEM_LEVEL_TOP;
+}
+
+bool GuildRules::OwnsEmblem(const GuildRow& guild, i32 emblemIndex) const
+{
+	if(!IsValidEmblem(emblemIndex)) return false;
+	if(GuildEmblemCategory(emblemIndex) == GUILD_EMBLEM_CATEGORY_BASE) return GuildEmblemLevel(emblemIndex) <= EmblemLevelMax(guild);
+	return guild.HasAcquiredEmblem(emblemIndex);
+}
+
+void GuildRules::OwnedEmblems(const GuildRow& guild, eastl::vector<i32>* out) const
+{
+	out->clear();
+	foreach_const(it, validEmblems) {
+		if(OwnsEmblem(guild, *it)) out->push_back(*it);
+	}
 }
 
 i32 GuildRules::DefaultEmblem() const
@@ -292,6 +330,47 @@ ErrorType CheckGuildClassName(const GuildRules& rules, const wchar* name, i32 le
 	if(HasControlLetter(name, len) || name[0] == L' ' || name[len - 1] == L' ') return ErrorType::GUILD_ILLEGAL_LETTER_IN_GUILDCLASSNAME;
 	if(rules.filter.Contains(name, len)) return ErrorType::GUILD_ILLEGAL_LETTER_IN_GUILDCLASSNAME;
 	return ErrorType::SUCCESS;
+}
+
+ErrorType CheckGuildText(const GuildRules& rules, const wchar* text, i32 len, i32 maxLen, ErrorType illegal)
+{
+	if(len < 0 || len > maxLen) return ErrorType::GUILD_PARAMETER_ERROR;
+	for(i32 i = 0; i < len; i++) {
+		if(text[i] == L'\n' || text[i] == L'\r') continue;
+		if(text[i] < 0x20 || text[i] == 0x7F) return illegal;
+	}
+	if(rules.chatFilter.Contains(text, len)) return illegal;
+	return ErrorType::SUCCESS;
+}
+
+bool GuildInterestFromBytes(const u8* bytes, u8* out)
+{
+	u8 interest = 0;
+	for(i32 i = 0; i < GUILD_INTEREST_BITS; i++) {
+		if(bytes[i] > 1) return false;
+		if(bytes[i]) interest |= (u8)(1 << i);
+	}
+	*out = interest;
+	return true;
+}
+
+GuildHistoryEntry MakeGuildHistory(GuildHistoryEvent eventType, i64 at, const WideString& strParam1, const WideString& strParam2, i32 lParam1, i32 lParam2)
+{
+	GuildHistoryEntry entry;
+	const bool known = GuildHistoryTypeOf(eventType, &entry.historyType);
+	ASSERT(known);
+	entry.eventType = eventType;
+	entry.at = at;
+	entry.strParam1 = strParam1;
+	entry.strParam2 = strParam2;
+	entry.lParam1 = lParam1;
+	entry.lParam2 = lParam2;
+	return entry;
+}
+
+bool GuildTextEditCoolingDown(i64 editedMs, i64 nowMs)
+{
+	return editedMs >= 0 && nowMs - editedMs < GUILD_TEXT_EDIT_COOLDOWN_MS - GUILD_TEXT_EDIT_SLACK_MS;
 }
 
 bool GuildRightsFromBytes(const u8* bytes, u16* out)
@@ -461,7 +540,9 @@ ErrorType GuildRegistry::CheckSetEmblem(const GuildRules& rules, AccountUID acco
 	if(!guild) return ErrorType::GUILD_NOT_JOINED_GUILDUSER;
 	if(!(GuildRightsOf(*guild, accountUID) & GUILD_RIGHT_EMBLEM)) return ErrorType::GUILD_NO_PERMISSION_CHGEMBLEM;
 	if(!rules.IsValidEmblem(emblemIndex)) return ErrorType::GUILD_PARAMETER_ERROR;
-	return ErrorType::SUCCESS;
+	if(rules.OwnsEmblem(*guild, emblemIndex)) return ErrorType::SUCCESS;
+	if(GuildEmblemCategory(emblemIndex) == GUILD_EMBLEM_CATEGORY_BASE) return ErrorType::GUILD_LOCKED_GUILDEMBLEM_LEVEL;
+	return ErrorType::GUILD_PARAMETER_ERROR;
 }
 
 ErrorType GuildRegistry::CheckLeave(AccountUID accountUID) const
@@ -748,5 +829,46 @@ ErrorType GuildRegistry::CheckDelegate(AccountUID actor, const wchar* nickname, 
 	const GuildMember* target = guild->FindMemberByNickname(nickname, len);
 	if(!target) return ErrorType::GUILD_NOT_JOINED_GUILDUSER;
 	if(target->accountUID == actor) return ErrorType::GUILD_INCORRECT_GUILDMASTER_DELEGATION;
+	return ErrorType::SUCCESS;
+}
+
+static ErrorType CheckEditText(const GuildRules& rules, const GuildRow* guild, AccountUID actor, u16 right, ErrorType noRight, const wchar* text, i32 len, i32 maxLen, ErrorType illegal, i64 editedMs, i64 nowMs)
+{
+	if(!guild) return ErrorType::GUILD_NOT_JOINED_GUILDUSER;
+	if(!(GuildRightsOf(*guild, actor) & right)) return noRight;
+	if(GuildTextEditCoolingDown(editedMs, nowMs)) return ErrorType::GUILD_PARAMETER_ERROR;
+	return CheckGuildText(rules, text, len, maxLen, illegal);
+}
+
+ErrorType GuildRegistry::CheckEditNotice(const GuildRules& rules, AccountUID actor, const wchar* text, i32 len, i64 nowMs) const
+{
+	const GuildRow* guild = GuildOf(actor);
+	return CheckEditText(rules, guild, actor, GUILD_RIGHT_NOTICE, ErrorType::GUILD_NO_PERMISSION_EDITNOTICE, text, len, GUILD_NOTICE_MAX_LEN,
+		ErrorType::GUILD_ILLEGAL_LETTER_IN_NOTICE, guild ? guild->noticeEditedMs : -1, nowMs);
+}
+
+ErrorType GuildRegistry::CheckEditIntro(const GuildRules& rules, AccountUID actor, const wchar* text, i32 len, i64 nowMs) const
+{
+	const GuildRow* guild = GuildOf(actor);
+	return CheckEditText(rules, guild, actor, GUILD_RIGHT_INTRO, ErrorType::GUILD_NO_PERMISSION_EDITINTRO, text, len, GUILD_INTRO_MAX_LEN,
+		ErrorType::GUILD_ILLEGAL_LETTER_IN_INTRO, guild ? guild->introEditedMs : -1, nowMs);
+}
+
+ErrorType GuildRegistry::CheckSetInterest(AccountUID actor, const u8* bytes) const
+{
+	const GuildRow* guild = GuildOf(actor);
+	if(!guild) return ErrorType::GUILD_NOT_JOINED_GUILDUSER;
+	if(!(GuildRightsOf(*guild, actor) & GUILD_RIGHT_INTEREST)) return ErrorType::GUILD_NO_PERMISSION_SETINTEREST;
+	u8 interest;
+	if(!GuildInterestFromBytes(bytes, &interest)) return ErrorType::GUILD_PARAMETER_ERROR;
+	return ErrorType::SUCCESS;
+}
+
+ErrorType GuildRegistry::CheckGrantEmblem(const GuildRules& rules, AccountUID actor, i32 emblemIndex) const
+{
+	const GuildRow* guild = GuildOf(actor);
+	if(!guild) return ErrorType::GUILD_NOT_JOINED_GUILDUSER;
+	if(!rules.IsValidEmblem(emblemIndex) || GuildEmblemCategory(emblemIndex) == GUILD_EMBLEM_CATEGORY_BASE) return ErrorType::GUILD_PARAMETER_ERROR;
+	if(guild->HasAcquiredEmblem(emblemIndex)) return ErrorType::GUILD_DUPLICATED_GUILDEMBLEM;
 	return ErrorType::SUCCESS;
 }

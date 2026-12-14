@@ -50,7 +50,7 @@ void HubGame::AddGuildMember(u32 guildId, const GuildMember& member, const char*
 	GetGameStore().QueueWrite("JoinGuild", [guildId, joiner, nickname, at](GameStoreBackend& b) {
 		ErrorType stored = ErrorType::GUILD_DB_ERROR;
 		if(!b.JoinGuild(guildId, joiner, at, &stored) || stored != ErrorType::SUCCESS) return false;
-		return b.AddGuildHistory(guildId, GuildManagementEntry(GuildHistoryEvent::JOIN, nickname, at));
+		return b.AddGuildHistory(guildId, GuildManagementEntry(GuildHistoryEvent::JOIN, nickname, at), GetGuildRules().historyMax);
 	});
 
 	LOG("HubGame :: account %u '%ls' joined guild %u '%ls' (%s, %d/%d members)", (u32)joiner, nickname.data(), guildId, guild->name.data(), how,
@@ -295,7 +295,7 @@ void HubGame::OnPlayerGuildKick(ClientHandle clientHd, const wchar* nickname, i3
 		if(!b.LeaveGuild(guildId, kicked, now, &stored) || stored != ErrorType::SUCCESS) return false;
 		GuildHistoryEntry entry = GuildManagementEntry(GuildHistoryEvent::KICK, kickedNickname, now);
 		entry.strParam2 = kickerNickname;
-		return b.AddGuildHistory(guildId, entry);
+		return b.AddGuildHistory(guildId, entry, GetGuildRules().historyMax);
 	});
 
 	LOG("[client%x] HubGame :: account %u kicked %u '%ls' from guild %u", (u32)clientHd, (u32)account->UID, (u32)kicked, kickedNickname.data(), guildId);
@@ -445,7 +445,7 @@ void HubGame::OnPlayerGuildAssignClass(ClientHandle clientHd, const wchar* nickn
 	entry.lParam1 = oldClassId;
 	entry.lParam2 = newClassId;
 	GetGameStore().QueueWrite("SetGuildMemberClass", [guildId, targetUID, newClassId, entry](GameStoreBackend& b) {
-		return b.SetGuildMemberClass(guildId, targetUID, newClassId) && b.AddGuildHistory(guildId, entry);
+		return b.SetGuildMemberClass(guildId, targetUID, newClassId) && b.AddGuildHistory(guildId, entry, GetGuildRules().historyMax);
 	});
 	LOG("[client%x] HubGame :: guild %u: account %u moved '%ls' from class %d to %d", (u32)clientHd, guildId, (u32)account->UID, targetNickname.data(), oldClassId, newClassId);
 	replication.SendGuildMemberClassResult(clientHd, ErrorType::SUCCESS, targetNickname, oldClassId, newClassId, className);
@@ -482,7 +482,7 @@ void HubGame::OnPlayerGuildDelegateMaster(ClientHandle clientHd, const wchar* ni
 	GuildHistoryEntry entry = GuildManagementEntry(GuildHistoryEvent::DELEGATION, formerNickname, (i64)time(nullptr));
 	entry.strParam2 = heirNickname;
 	GetGameStore().QueueWrite("DelegateGuildMaster", [guildId, former, heirUID, formerClassId, entry](GameStoreBackend& b) {
-		return b.DelegateGuildMaster(guildId, former, heirUID, formerClassId) && b.AddGuildHistory(guildId, entry);
+		return b.DelegateGuildMaster(guildId, former, heirUID, formerClassId) && b.AddGuildHistory(guildId, entry, GetGuildRules().historyMax);
 	});
 	LOG("[client%x] HubGame :: guild %u master is now %u '%ls', former master %u takes class %d", (u32)clientHd, guildId, (u32)heirUID, heirNickname.data(), (u32)former, formerClassId);
 	replication.SendGuildMasterResult(clientHd, ErrorType::SUCCESS, formerClassId, heirNickname);

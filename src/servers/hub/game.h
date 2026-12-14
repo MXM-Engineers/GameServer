@@ -234,6 +234,14 @@ struct HubGame
 	void OnPlayerGuildDeleteClass(ClientHandle clientHd, i32 classId);
 	void OnPlayerGuildAssignClass(ClientHandle clientHd, const wchar* nickname, i32 len, i32 oldClassId, i32 newClassId);
 	void OnPlayerGuildDelegateMaster(ClientHandle clientHd, const wchar* nickname, i32 len);
+	void OnPlayerGuildEditNotice(ClientHandle clientHd, const wchar* notice, i32 len);
+	void OnPlayerGuildEditIntro(ClientHandle clientHd, const wchar* intro, i32 len);
+	void OnPlayerGuildSetInterest(ClientHandle clientHd, const u8* interestBytes);
+	void OnPlayerGuildChat(ClientHandle clientHd, const wchar* msg, i32 len);
+	void SendGuildEmblemList(ClientHandle clientHd, const GuildRow& guild);
+	void GrantGuildEmblem(ClientHandle clientHd, i32 emblemIndex);
+	void AddGuildHistorySamples(ClientHandle clientHd);
+	void GuildOnLeaderChange(const Account& account);
 };
 
 SocialPeer PeerOf(const Account& account);

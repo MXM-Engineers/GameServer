@@ -277,6 +277,10 @@ enum {
 	GUILD_MASTER_CLASS_ID = 0,
 	GUILD_REGULAR_CLASS_ID = 1,
 	GUILD_INTEREST_BITS = 7,
+	GUILD_INTEREST_ALL = (1 << GUILD_INTEREST_BITS) - 1,
+	GUILD_NOTICE_MAX_LEN = 100,
+	GUILD_INTRO_MAX_LEN = 100,
+	GUILD_HISTORY_KEEP_MAX = 150,
 	GUILD_RIGHTS_BITS = 10,
 	GUILD_RIGHTS_ALL = (1 << GUILD_RIGHTS_BITS) - 1,
 	GUILD_CLASS_ID_MAX = 99
@@ -318,6 +322,17 @@ enum class GuildHistoryEvent: u8
 	SKILLEXTENSION = 44,
 	GUILDPVPPLAY = 51
 };
+
+enum class GuildAssetChangeReason: u8
+{
+	INVALID = 0,
+	EVENT = 1,
+	REWARD = 2,
+	SHOP = 3,
+	DONATION = 4
+};
+
+bool GuildHistoryTypeOf(GuildHistoryEvent eventType, GuildHistoryType* out);
 
 struct GuildClass
 {
@@ -384,7 +399,12 @@ struct GuildRow
 	eastl::vector<GuildMember> members;
 	eastl::vector<GuildInvitation> invitations;
 	eastl::vector<GuildJoinRequest> joinRequests;
+	eastl::vector<i32> acquiredEmblems;
 	i32 memberMaxBonus = 0;
+	i64 noticeEditedMs = -1;
+	i64 introEditedMs = -1;
+
+	bool HasAcquiredEmblem(i32 emblemIndex) const;
 
 	GuildMember* FindMember(AccountUID accountUID);
 	const GuildMember* FindMember(AccountUID accountUID) const;
@@ -595,7 +615,7 @@ struct GameStoreBackend
 	virtual bool LeaveGuild(u32 guildId, AccountUID accountUID, i64 at, ErrorType* out) = 0;
 	virtual bool SetGuildDissolution(u32 guildId, i64 dissolveAt) = 0;
 	virtual bool DissolveGuild(u32 guildId, i64 at) = 0;
-	virtual bool AddGuildHistory(u32 guildId, const GuildHistoryEntry& entry) = 0;
+	virtual bool AddGuildHistory(u32 guildId, const GuildHistoryEntry& entry, i32 keep) = 0;
 	virtual bool LoadGuildHistory(u32 guildId, i32 limit, eastl::vector<GuildHistoryEntry>* out) = 0;
 	virtual bool AddGuildInvitation(u32 guildId, AccountUID invitee, AccountUID inviter, i64 at, ErrorType* out) = 0;
 	virtual bool RemoveGuildInvitation(u32 guildId, AccountUID invitee) = 0;
@@ -609,6 +629,10 @@ struct GameStoreBackend
 	virtual bool DeleteGuildClass(u32 guildId, i32 classId) = 0;
 	virtual bool SetGuildMemberClass(u32 guildId, AccountUID accountUID, i32 classId) = 0;
 	virtual bool DelegateGuildMaster(u32 guildId, AccountUID formerMaster, AccountUID newMaster, i32 formerMasterClassId) = 0;
+	virtual bool SetGuildNotice(u32 guildId, const WideString& notice) = 0;
+	virtual bool SetGuildIntro(u32 guildId, const WideString& intro) = 0;
+	virtual bool SetGuildInterest(u32 guildId, u8 interest) = 0;
+	virtual bool AddGuildEmblem(u32 guildId, i32 emblemIndex, GuildAssetChangeReason reason, i64 at, ErrorType* out) = 0;
 
 	ItemUIDAllocator itemUIDs;
 };

@@ -13,12 +13,7 @@ struct GuildCreateResult
 
 GuildHistoryEntry GuildManagementEntry(GuildHistoryEvent eventType, const WideString& nickname, i64 at)
 {
-	GuildHistoryEntry entry;
-	entry.historyType = GuildHistoryType::MANAGEMENT;
-	entry.eventType = eventType;
-	entry.at = at;
-	entry.strParam1 = nickname;
-	return entry;
+	return MakeGuildHistory(eventType, at, nickname, WideString(), 0, 0);
 }
 
 void RefreshGuildMemberSnapshot(GuildMember* member, const Account& account)
@@ -208,7 +203,7 @@ void HubGame::OnPlayerGuildCreate(ClientHandle clientHd, const wchar* name, i32 
 	GetGameStore().QueueTask("CreateGuild", [master, masterNickname, creation, r](GameStoreBackend& b, AccountDirectory&) {
 		if(!b.CreateGuild(master, creation, &r->guildId, &r->result)) return false;
 		if(r->result != ErrorType::SUCCESS) return true;
-		return b.AddGuildHistory(r->guildId, GuildManagementEntry(GuildHistoryEvent::JOIN, masterNickname, creation.at));
+		return b.AddGuildHistory(r->guildId, GuildManagementEntry(GuildHistoryEvent::JOIN, masterNickname, creation.at), GetGuildRules().historyMax);
 	}, [this, master, masterNickname, creation, r](bool ok, u64 seq) {
 		guilds.EndCreate(master, creation.nameKey);
 		if(!ok) r->result = ErrorType::GUILD_DB_ERROR;
@@ -285,6 +280,7 @@ void HubGame::OnPlayerGuildGetProfile(ClientHandle clientHd)
 		return;
 	}
 	replication.SendGuildProfile(clientHd, ErrorType::SUCCESS, guild, MakeGuildProfileWire(*guild));
+	SendGuildEmblemList(clientHd, *guild);
 }
 
 void HubGame::OnPlayerGuildGetMemberList(ClientHandle clientHd)
@@ -346,7 +342,7 @@ void HubGame::OnPlayerGuildGetHistory(ClientHandle clientHd)
 	const AccountUID requester = account->UID;
 	eastl::shared_ptr<eastl::vector<GuildHistoryEntry>> entries = eastl::make_shared<eastl::vector<GuildHistoryEntry>>();
 	GetGameStore().QueueTask("LoadGuildHistory", [guildId, entries](GameStoreBackend& b, AccountDirectory&) {
-		return b.LoadGuildHistory(guildId, GUILD_HISTORY_LIST_MAX, entries.get());
+		return b.LoadGuildHistory(guildId, GetGuildRules().historyMax, entries.get());
 	}, [this, requester, entries](bool ok, u64) {
 		ClientHandle hd;
 		if(!FindOnlineAccount(requester, &hd)) return;
@@ -381,7 +377,7 @@ void HubGame::OnPlayerGuildQuit(ClientHandle clientHd)
 	GetGameStore().QueueWrite("LeaveGuild", [guildId, leaver, nickname, now](GameStoreBackend& b) {
 		ErrorType stored = ErrorType::GUILD_DB_ERROR;
 		if(!b.LeaveGuild(guildId, leaver, now, &stored) || stored != ErrorType::SUCCESS) return false;
-		return b.AddGuildHistory(guildId, GuildManagementEntry(GuildHistoryEvent::QUIT, nickname, now));
+		return b.AddGuildHistory(guildId, GuildManagementEntry(GuildHistoryEvent::QUIT, nickname, now), GetGuildRules().historyMax);
 	});
 
 	LOG("[client%x] HubGame :: account %u left guild %u", (u32)clientHd, (u32)leaver, guildId);
@@ -471,8 +467,19 @@ void HubGame::RunGuildGmCommand(ClientHandle clientHd, const GmCommand& cmd)
 {
 	Account* account = GuildActor(clientHd);
 	GuildRow* guild = guilds.GuildOf(account->UID);
-	if(cmd.args.size() > 1 || (cmd.args.size() == 1 && cmd.args[0] != 1)) {
-		SendDbgMsg(clientHd, L"Usage: #guild (show your guild), #guild 1 (dissolve your disbanding guild now)");
+	const bool dissolveNow = cmd.args.size() == 1 && cmd.args[0] == 1;
+	const bool grantEmblem = cmd.args.size() == 2 && cmd.args[0] == 2 && cmd.args[1] > 0 && cmd.args[1] <= 0x7FFFFFFF;
+	const bool historySamples = cmd.args.size() == 1 && cmd.args[0] == 3;
+	if(!cmd.args.empty() && !dissolveNow && !grantEmblem && !historySamples) {
+		SendDbgMsg(clientHd, L"Usage: #guild (show your guild), #guild 1 (dissolve your disbanding guild now), #guild 2 <emblem> (grant an event emblem), #guild 3 (add one history entry of each kind)");
+		return;
+	}
+	if(grantEmblem) {
+		GrantGuildEmblem(clientHd, (i32)cmd.args[1]);
+		return;
+	}
+	if(historySamples) {
+		AddGuildHistorySamples(clientHd);
 		return;
 	}
 	if(!guild) {

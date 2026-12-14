@@ -56,6 +56,7 @@ int main(int argc, char** argv)
 	guildLimits.joinRequestsPerGuildMax = Config().GuildJoinRequestsPerGuildMax;
 	guildLimits.joinRequestsPerPlayerMax = Config().GuildJoinRequestsPerPlayerMax;
 	guildLimits.applicationExpirySec = Config().GuildApplicationExpirySec;
+	guildLimits.historyMax = Config().GuildHistoryMax;
 	Path clientDataDir;
 	clientDataDir.append_convert(Config().ClientDataPath);
 	r = GuildRulesLoad(L"gamedata", clientDataDir.data(), guildLimits);

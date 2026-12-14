@@ -336,6 +336,14 @@ struct HubReplication
 	void SendGuildHistoryList(ClientHandle clientHd, ErrorType result, const eastl::vector<GuildHistoryEntry>& entries);
 	void SendGuildChannelEnter(ClientHandle clientHd, const WideString& guildName, const WideString& nickname, u8 onlineStatus);
 	void SendGuildChannelLeave(ClientHandle clientHd, const WideString& guildName, const WideString& nickname);
+	void SendGuildNoticeResult(ClientHandle clientHd, ErrorType result, const WideString& notice);
+	void SendGuildIntroResult(ClientHandle clientHd, ErrorType result, const WideString& intro);
+	void SendGuildInterestResult(ClientHandle clientHd, ErrorType result, u8 interest);
+	void SendGuildNotice(ClientHandle clientHd, const WideString& notice);
+	void SendGuildEmblemList(ClientHandle clientHd, ErrorType result, const eastl::vector<i32>& emblems);
+	void SendGuildEmblemAdded(ClientHandle clientHd, i32 emblemIndex, GuildAssetChangeReason reason);
+	void SendGuildMemberLeaderClass(ClientHandle clientHd, const WideString& nickname, u16 leaderClass);
+	void SendChatMessageFrom(ClientHandle toClientHd, i32 chatType, const WideString& senderName, u8 senderStaffType, const wchar* msg, i32 msgLen);
 	void SendFriendRequestResult(ClientHandle clientHd, ErrorType result, const wchar* nickname, i32 len);
 	void SendFriendRequested(ClientHandle clientHd, const RequestWire& request);
 	void SendFriendRespondResult(ClientHandle clientHd, ErrorType result, const wchar* nickname, i32 len, bool accept);

@@ -135,4 +135,27 @@ void HubPacketHandler::HandlePacket_CQ_EditGuildMembership(ClientHandle clientHd
 	game->OnPlayerGuildEditClass(clientHd, (i32)classId, iconIndex, name, len, rights);
 }
 
+void HubPacketHandler::HandlePacket_CQ_EditGuildNotice(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	GUILD_PACKET_PROLOGUE(CQ_EditGuildNotice);
+	i32 len;
+	const wchar* notice = ReadText(buff, &len);
+	game->OnPlayerGuildEditNotice(clientHd, notice, len);
+}
+
+void HubPacketHandler::HandlePacket_CQ_EditGuildIntro(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	GUILD_PACKET_PROLOGUE(CQ_EditGuildIntro);
+	i32 len;
+	const wchar* intro = ReadText(buff, &len);
+	game->OnPlayerGuildEditIntro(clientHd, intro, len);
+}
+
+void HubPacketHandler::HandlePacket_CQ_SetGuildInterest(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	GUILD_PACKET_PROLOGUE(CQ_SetGuildInterest);
+	const u8* interest = buff.ReadRaw(GUILD_INTEREST_BITS);
+	game->OnPlayerGuildSetInterest(clientHd, interest);
+}
+
 #undef GUILD_PACKET_PROLOGUE

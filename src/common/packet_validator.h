@@ -578,3 +578,15 @@ inline bool ValidatePacket<Cl::CQ_EditGuildMembership>(const void* packetData, i
 {
 	return ValidateWideStringThenBytes(packetData, packetSize, sizeof(u32) + sizeof(u8), GUILD_RIGHTS_WIRE_SIZE);
 }
+
+template<>
+inline bool ValidatePacket<Cl::CQ_EditGuildNotice>(const void* packetData, i32 packetSize)
+{
+	return ValidateSingleWideString(packetData, packetSize);
+}
+
+template<>
+inline bool ValidatePacket<Cl::CQ_EditGuildIntro>(const void* packetData, i32 packetSize)
+{
+	return ValidateSingleWideString(packetData, packetSize);
+}

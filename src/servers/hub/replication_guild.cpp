@@ -427,7 +427,7 @@ void HubReplication::SendGuildMasterDelegation(ClientHandle clientHd, const Wide
 
 void HubReplication::SendGuildHistoryList(ClientHandle clientHd, ErrorType result, const eastl::vector<GuildHistoryEntry>& entries)
 {
-	ASSERT(entries.size() <= GUILD_HISTORY_LIST_MAX);
+	ASSERT(entries.size() <= GUILD_HISTORY_KEEP_MAX);
 	PacketWriter<Sv::SA_GetGuildHistoryList,16384> packet;
 	packet.Write<i32>((i32)result);
 	packet.Write<u16>((u16)entries.size());
@@ -458,4 +458,73 @@ void HubReplication::SendGuildChannelLeave(ClientHandle clientHd, const WideStri
 	WriteText(packet, guildName);
 	WriteText(packet, nickname);
 	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendGuildNoticeResult(ClientHandle clientHd, ErrorType result, const WideString& notice)
+{
+	PacketWriter<Sv::SA_EditGuildnotice,1024> packet;
+	packet.Write<u32>((u32)result);
+	WriteText(packet, notice);
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendGuildIntroResult(ClientHandle clientHd, ErrorType result, const WideString& intro)
+{
+	PacketWriter<Sv::SA_EditGuildintro,1024> packet;
+	packet.Write<u32>((u32)result);
+	WriteText(packet, intro);
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendGuildInterestResult(ClientHandle clientHd, ErrorType result, u8 interest)
+{
+	PacketWriter<Sv::SA_SetGuildinterest> packet;
+	packet.Write<u32>((u32)result);
+	WriteInterest(packet, interest);
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendGuildNotice(ClientHandle clientHd, const WideString& notice)
+{
+	PacketWriter<Sv::SN_GuildNotice,1024> packet;
+	WriteText(packet, notice);
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendGuildEmblemList(ClientHandle clientHd, ErrorType result, const eastl::vector<i32>& emblems)
+{
+	PacketWriter<Sv::SA_GetGuildemblemlist,1024> packet;
+	ASSERT(emblems.size() <= 200);
+	packet.Write<u32>((u32)result);
+	packet.Write<u16>((u16)emblems.size());
+	foreach_const(it, emblems) {
+		packet.Write<u32>((u32)*it);
+	}
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendGuildEmblemAdded(ClientHandle clientHd, i32 emblemIndex, GuildAssetChangeReason reason)
+{
+	PacketWriter<Sv::SN_GuildemblemAdded> packet;
+	packet.Write<u32>((u32)emblemIndex);
+	packet.Write<u8>((u8)reason);
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendGuildMemberLeaderClass(ClientHandle clientHd, const WideString& nickname, u16 leaderClass)
+{
+	PacketWriter<Sv::SN_GuildmemberChgleaderclass> packet;
+	WriteText(packet, nickname);
+	packet.Write<u16>(leaderClass);
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendChatMessageFrom(ClientHandle toClientHd, i32 chatType, const WideString& senderName, u8 senderStaffType, const wchar* msg, i32 msgLen)
+{
+	PacketWriter<Sv::SN_ChatChannelMessage,1024> packet;
+	packet.Write<i32>(chatType);
+	WriteText(packet, senderName);
+	packet.Write<u8>(senderStaffType);
+	packet.WriteStringObj(msg, msgLen);
+	SendPacket(toClientHd, packet);
 }

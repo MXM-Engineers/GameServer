@@ -102,6 +102,10 @@ bool SqliteGameStore::LoadGuilds(eastl::vector<GuildRow>* out)
 				LOG("ERROR(GameStore): guild %u has a name or tag of the wrong length", g.guildId);
 				return false;
 			}
+			if(!GuildTextFits(g.notice, 0, GUILD_NOTICE_MAX_LEN) || !GuildTextFits(g.intro, 0, GUILD_INTRO_MAX_LEN)) {
+				LOG("ERROR(GameStore): guild %u has a notice or intro longer than %d", g.guildId, (i32)GUILD_NOTICE_MAX_LEN);
+				return false;
+			}
 			out->push_back(g);
 		}
 		if(r != StepResult::DONE) return false;
@@ -111,6 +115,7 @@ bool SqliteGameStore::LoadGuilds(eastl::vector<GuildRow>* out)
 		if(!LoadGuildClasses(&*it)) return false;
 		if(!LoadGuildMembers(&*it)) return false;
 		if(!LoadGuildApplications(&*it)) return false;
+		if(!LoadGuildEmblems(&*it)) return false;
 		if(!it->FindMember(it->ownerUID)) {
 			LOG("ERROR(GameStore): guild %u: its master %u is not a member", it->guildId, (u32)it->ownerUID);
 			return false;
@@ -300,8 +305,15 @@ bool SqliteGameStore::DissolveGuild(u32 guildId, i64 at)
 	return true;
 }
 
-bool SqliteGameStore::AddGuildHistory(u32 guildId, const GuildHistoryEntry& entry)
+static bool GuildHistoryEntryValid(const GuildHistoryEntry& entry)
 {
+	GuildHistoryType expected;
+	return GuildHistoryTypeOf(entry.eventType, &expected) && expected == entry.historyType;
+}
+
+bool SqliteGameStore::AddGuildHistory(u32 guildId, const GuildHistoryEntry& entry, i32 keep)
+{
+	if(keep < 1 || keep > GUILD_HISTORY_KEEP_MAX || !GuildHistoryEntryValid(entry)) return false;
 	i64 historyId = 0;
 	{
 		Statement select(db, "SELECT COALESCE(MAX(history_id), 0) FROM guild_history");
@@ -309,18 +321,26 @@ bool SqliteGameStore::AddGuildHistory(u32 guildId, const GuildHistoryEntry& entr
 		historyId = select.ColumnInt(0) + 1;
 	}
 
-	Statement insert(db, "INSERT INTO guild_history(history_id, guild_id, history_type, event_type, event_at, str_param1, str_param2, l_param1, l_param2) "
-		"VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)");
-	insert.BindInt(1, historyId);
-	insert.BindInt(2, guildId);
-	insert.BindInt(3, (i32)entry.historyType);
-	insert.BindInt(4, (i32)entry.eventType);
-	insert.BindInt(5, entry.at);
-	BindWideOrEmpty(insert, 6, entry.strParam1);
-	BindWideOrEmpty(insert, 7, entry.strParam2);
-	insert.BindInt(8, entry.lParam1);
-	insert.BindInt(9, entry.lParam2);
-	return insert.Step() == StepResult::DONE;
+	{
+		Statement insert(db, "INSERT INTO guild_history(history_id, guild_id, history_type, event_type, event_at, str_param1, str_param2, l_param1, l_param2) "
+			"VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)");
+		insert.BindInt(1, historyId);
+		insert.BindInt(2, guildId);
+		insert.BindInt(3, (i32)entry.historyType);
+		insert.BindInt(4, (i32)entry.eventType);
+		insert.BindInt(5, entry.at);
+		BindWideOrEmpty(insert, 6, entry.strParam1);
+		BindWideOrEmpty(insert, 7, entry.strParam2);
+		insert.BindInt(8, entry.lParam1);
+		insert.BindInt(9, entry.lParam2);
+		if(insert.Step() != StepResult::DONE) return false;
+	}
+
+	Statement prune(db, "DELETE FROM guild_history WHERE guild_id=?1 AND history_id NOT IN "
+		"(SELECT history_id FROM guild_history WHERE guild_id=?1 ORDER BY event_at DESC, history_id DESC LIMIT ?2)");
+	prune.BindInt(1, guildId);
+	prune.BindInt(2, keep);
+	return prune.Step() == StepResult::DONE;
 }
 
 bool SqliteGameStore::LoadGuildHistory(u32 guildId, i32 limit, eastl::vector<GuildHistoryEntry>* out)
@@ -341,6 +361,10 @@ bool SqliteGameStore::LoadGuildHistory(u32 guildId, i32 limit, eastl::vector<Gui
 		ReadWide(select, 4, &e.strParam2);
 		e.lParam1 = (i32)select.ColumnInt(5);
 		e.lParam2 = (i32)select.ColumnInt(6);
+		if(!GuildHistoryEntryValid(e)) {
+			LOG("ERROR(GameStore): guild %u has a history row with type %d and event %d", guildId, (i32)e.historyType, (i32)e.eventType);
+			return false;
+		}
 		out->push_back(e);
 	}
 	return r == StepResult::DONE;
@@ -649,4 +673,78 @@ bool SqliteGameStore::DelegateGuildMaster(u32 guildId, AccountUID formerMaster, 
 	update.BindInt(2, (u32)formerMaster);
 	update.BindInt(3, formerMasterClassId);
 	return update.Step() == StepResult::DONE && db.Changes() == 1;
+}
+
+bool SqliteGameStore::LoadGuildEmblems(GuildRow* guild)
+{
+	Statement select(db, "SELECT emblem_index FROM guild_emblems WHERE guild_id=?1 ORDER BY acquired_at, emblem_index");
+	select.BindInt(1, guild->guildId);
+	StepResult r;
+	while((r = select.Step()) == StepResult::ROW) {
+		guild->acquiredEmblems.push_back((i32)select.ColumnInt(0));
+	}
+	return r == StepResult::DONE;
+}
+
+bool SqliteGameStore::SetGuildText(u32 guildId, const char* sql, const WideString& text, i32 maxLen)
+{
+	if((i32)text.size() > maxLen) return false;
+	bool active = false;
+	if(!ActiveGuildExists(guildId, &active) || !active) return false;
+	Statement update(db, sql);
+	update.BindInt(1, guildId);
+	BindWideOrEmpty(update, 2, text);
+	return update.Step() == StepResult::DONE;
+}
+
+bool SqliteGameStore::SetGuildNotice(u32 guildId, const WideString& notice)
+{
+	return SetGuildText(guildId, "UPDATE guilds SET notice=?2 WHERE guild_id=?1", notice, GUILD_NOTICE_MAX_LEN);
+}
+
+bool SqliteGameStore::SetGuildIntro(u32 guildId, const WideString& intro)
+{
+	return SetGuildText(guildId, "UPDATE guilds SET intro=?2 WHERE guild_id=?1", intro, GUILD_INTRO_MAX_LEN);
+}
+
+bool SqliteGameStore::SetGuildInterest(u32 guildId, u8 interest)
+{
+	if(interest > GUILD_INTEREST_ALL) return false;
+	bool active = false;
+	if(!ActiveGuildExists(guildId, &active) || !active) return false;
+	Statement update(db, "UPDATE guilds SET interest=?2 WHERE guild_id=?1");
+	update.BindInt(1, guildId);
+	update.BindInt(2, interest);
+	return update.Step() == StepResult::DONE;
+}
+
+bool SqliteGameStore::AddGuildEmblem(u32 guildId, i32 emblemIndex, GuildAssetChangeReason reason, i64 at, ErrorType* out)
+{
+	*out = ErrorType::GUILD_DB_ERROR;
+	if(emblemIndex <= 0 || reason == GuildAssetChangeReason::INVALID || reason > GuildAssetChangeReason::DONATION) return false;
+	bool active = false;
+	if(!ActiveGuildExists(guildId, &active)) return false;
+	if(!active) {
+		*out = ErrorType::GUILD_NOT_FOUND_GUILD;
+		return true;
+	}
+	{
+		Statement select(db, "SELECT 1 FROM guild_emblems WHERE guild_id=?1 AND emblem_index=?2");
+		select.BindInt(1, guildId);
+		select.BindInt(2, emblemIndex);
+		const StepResult r = select.Step();
+		if(r == StepResult::FAILED) return false;
+		if(r == StepResult::ROW) {
+			*out = ErrorType::GUILD_DUPLICATED_GUILDEMBLEM;
+			return true;
+		}
+	}
+	Statement insert(db, "INSERT INTO guild_emblems(guild_id, emblem_index, reason, acquired_at) VALUES(?1, ?2, ?3, ?4)");
+	insert.BindInt(1, guildId);
+	insert.BindInt(2, emblemIndex);
+	insert.BindInt(3, (i32)reason);
+	insert.BindInt(4, at);
+	if(insert.Step() != StepResult::DONE) return false;
+	*out = ErrorType::SUCCESS;
+	return true;
 }

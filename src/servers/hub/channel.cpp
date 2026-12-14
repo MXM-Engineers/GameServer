@@ -61,6 +61,9 @@ void HubPacketHandler::OnNewPacket(ClientHandle clientHd, const NetHeader& heade
 		HANDLE_CASE(CQ_CreateGuildMembership);
 		HANDLE_CASE(CQ_DeleteGuildMembership);
 		HANDLE_CASE(CQ_EditGuildMembership);
+		HANDLE_CASE(CQ_EditGuildNotice);
+		HANDLE_CASE(CQ_EditGuildIntro);
+		HANDLE_CASE(CQ_SetGuildInterest);
 
 		HANDLE_CASE(CN_ReadyToLoadCharacter);
 		HANDLE_CASE(CN_ReadyToLoadGameMap);

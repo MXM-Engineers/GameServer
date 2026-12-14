@@ -43,6 +43,7 @@ struct CConfigHub
 	i32 GuildJoinRequestsPerGuildMax = 30;
 	i32 GuildJoinRequestsPerPlayerMax = 5;
 	i32 GuildApplicationExpirySec = 604800;
+	i32 GuildHistoryMax = 100;
 	eastl::fixed_vector<i32,16> regionBanMaster = {};
 	eastl::fixed_vector<i32,16> regionNewMaster = {};
 	eastl::fixed_vector<i32,16> eventBanMaster = {};

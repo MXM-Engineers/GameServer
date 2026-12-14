@@ -283,7 +283,11 @@ enum {
 	GUILD_HISTORY_KEEP_MAX = 150,
 	GUILD_RIGHTS_BITS = 10,
 	GUILD_RIGHTS_ALL = (1 << GUILD_RIGHTS_BITS) - 1,
-	GUILD_CLASS_ID_MAX = 99
+	GUILD_CLASS_ID_MAX = 99,
+	GUILD_FUND_MAX = 2000000000,
+	GUILD_POINT_MAX = 2000000000,
+	GUILD_LEVEL_MAX = 99,
+	GUILD_SKILL_LEVEL_MAX = 99
 };
 
 enum class GuildJoinType: u8
@@ -334,6 +338,43 @@ enum class GuildAssetChangeReason: u8
 
 bool GuildHistoryTypeOf(GuildHistoryEvent eventType, GuildHistoryType* out);
 
+enum class GuildSkillType: u8
+{
+	NONE = 0,
+	GUILD_MEMBER_MAX_UP = 1,
+	STAGE_POINT_LIMIT_UP = 2,
+	ARENA_POINT_LIMIT_UP = 3,
+	GAIN_GOLD_UP = 4,
+	GAIN_XP_UP = 5,
+	GUILD_MISSION = 6,
+	GUILD_EMBLEM = 7,
+	PASSIVE_END = 8,
+	LIMITED_START = 20,
+	LIMITED_REWARD_SLOT_ADD = 21,
+	LIMITED_GAIN_GOLD_UP = 22,
+	LIMITED_GAIN_XP_UP = 23,
+	LIMITED_END = 24
+};
+
+bool GuildSkillIsPassive(GuildSkillType type);
+bool GuildSkillIsLimited(GuildSkillType type);
+
+struct GuildSkill
+{
+	GuildSkillType type = GuildSkillType::NONE;
+	i32 level = 0;
+	i64 expireAt = 0;
+	i32 extensionCount = 0;
+};
+
+enum class GuildPointSource: u8
+{
+	ROLLCALL = 1,
+	STAGE = 2,
+	ARENA = 3,
+	GM = 4
+};
+
 struct GuildClass
 {
 	i32 classId = GUILD_REGULAR_CLASS_ID;
@@ -354,6 +395,7 @@ struct GuildMember
 	i32 pvpWin = 0;
 	i32 pvpPlay = 0;
 	i32 masterCount = 0;
+	i64 lastRollCallDay = 0;
 	SocialPeer peer;
 };
 
@@ -400,11 +442,18 @@ struct GuildRow
 	eastl::vector<GuildInvitation> invitations;
 	eastl::vector<GuildJoinRequest> joinRequests;
 	eastl::vector<i32> acquiredEmblems;
+	eastl::vector<GuildSkill> skills;
+	i64 dailyDay = 0;
+	i32 dailyStagePoint = 0;
+	i32 dailyArenaPoint = 0;
+	i32 dailyRollCallCount = 0;
 	i32 memberMaxBonus = 0;
 	i64 noticeEditedMs = -1;
 	i64 introEditedMs = -1;
 
 	bool HasAcquiredEmblem(i32 emblemIndex) const;
+	GuildSkill* FindSkill(GuildSkillType type);
+	const GuildSkill* FindSkill(GuildSkillType type) const;
 
 	GuildMember* FindMember(AccountUID accountUID);
 	const GuildMember* FindMember(AccountUID accountUID) const;
@@ -633,6 +682,15 @@ struct GameStoreBackend
 	virtual bool SetGuildIntro(u32 guildId, const WideString& intro) = 0;
 	virtual bool SetGuildInterest(u32 guildId, u8 interest) = 0;
 	virtual bool AddGuildEmblem(u32 guildId, i32 emblemIndex, GuildAssetChangeReason reason, i64 at, ErrorType* out) = 0;
+	virtual bool DonateToGuild(u32 guildId, AccountUID donor, i64 gold, i64 fund, i64 at, ErrorType* out) = 0;
+	virtual bool ChangeGuildFund(u32 guildId, i64 delta, AssetChangeReason reason, AccountUID accountUID, i64 at) = 0;
+	virtual bool AddGuildPoints(u32 guildId, AccountUID member, i64 points, GuildPointSource source, i64 day, i32 level) = 0;
+	virtual bool ResetGuildRollCall(u32 guildId, AccountUID member, i64 day) = 0;
+	virtual bool BuyGuildSkill(u32 guildId, AccountUID buyer, const GuildSkill& skill, i64 cost, i64 at) = 0;
+	virtual bool ExtendGuildSkill(u32 guildId, AccountUID buyer, const GuildSkill& skill, i64 cost, i64 at) = 0;
+	virtual bool ExpireGuildSkills(i64 now) = 0;
+	virtual bool RemoveGuildLimitedSkills(u32 guildId) = 0;
+	virtual bool ChangeGuildTag(u32 guildId, const WideString& tag, i64 cost, AccountUID master, i64 at) = 0;
 
 	ItemUIDAllocator itemUIDs;
 };

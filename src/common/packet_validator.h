@@ -590,3 +590,9 @@ inline bool ValidatePacket<Cl::CQ_EditGuildIntro>(const void* packetData, i32 pa
 {
 	return ValidateSingleWideString(packetData, packetSize);
 }
+
+template<>
+inline bool ValidatePacket<Cl::CQ_EditGuildTag>(const void* packetData, i32 packetSize)
+{
+	return ValidateSingleWideString(packetData, packetSize);
+}

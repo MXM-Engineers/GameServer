@@ -1196,7 +1196,7 @@ void HubReplication::SendAccountDataLobby(ClientHandle clientHd, const Account& 
 		SendPacket(clientHd, packet);
 	}
 
-	SendMyGuild(clientHd, guild.tag, guild.dissolutionDate);
+	SendMyGuild(clientHd, guild.tag, guild.dissolutionDate, guild.firstTodayRollCall);
 
 	// SN_ProfileMasterGears
 	{

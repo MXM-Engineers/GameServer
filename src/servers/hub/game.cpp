@@ -38,6 +38,12 @@ void HubGame::Init(Server* server_, const ClientLocalMapping* plidMap_)
 	eastl::vector<GuildRow> loadedGuilds;
 	GetGameStore().TakeLoadedGuilds(&loadedGuilds);
 	guilds.Load(&loadedGuilds);
+	foreach(g, guilds.guilds) {
+		foreach_const(it, g->skills) {
+			ASSERT_MSG(GetGuildRules().FindSkillLevel(it->type, it->level), "a stored guild skill is not in Guild.xml");
+		}
+		GetGuildRules().RefreshSkillEffects(&*g);
+	}
 	LOG("HubGame :: guild registry holds %d guild(s)", (i32)guilds.guilds.size());
 
 	LoadMap();
@@ -58,6 +64,7 @@ void HubGame::Update(Time localTime_)
 	if(now >= nextGuildSweepAt) {
 		SweepGuildDissolutions(now);
 		SweepGuildApplications(now);
+		SweepGuildSkills(now);
 		nextGuildSweepAt = now + guildSweepIntervalSec;
 	}
 	world.Update(localTime);

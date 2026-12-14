@@ -1,5 +1,6 @@
 #include "guild.h"
 #include <common/utils.h>
+#include <mxm/item_content.h>
 #include <tinyxml2.h>
 #include <EAStdC/EAString.h>
 #include <EAStdC/EASprintf.h>
@@ -14,7 +15,8 @@ bool GuildLimitsValid(const GuildLimits& limits)
 	return limits.baseMemberMax >= 1 && limits.baseMemberMax <= 100 && limits.dissolutionDelaySec >= 0 &&
 		limits.invitationsPerGuildMax >= 1 && limits.invitationsPerPlayerMax >= 1 && limits.invitationsPerPlayerMax <= 100 &&
 		limits.joinRequestsPerGuildMax >= 1 && limits.joinRequestsPerGuildMax <= 100 && limits.joinRequestsPerPlayerMax >= 1 && limits.applicationExpirySec >= 1 &&
-		limits.historyMax >= 1 && limits.historyMax <= GUILD_HISTORY_KEEP_MAX;
+		limits.historyMax >= 1 && limits.historyMax <= GUILD_HISTORY_KEEP_MAX &&
+		limits.dayResetHour >= 0 && limits.dayResetHour <= 23 && limits.skillExtensionMax >= 0 && limits.skillExtensionMax <= 0xFFFF;
 }
 
 bool GuildRulesLoad(const wchar* dataDir, const wchar* clientDataDir, const GuildLimits& limits)
@@ -24,7 +26,7 @@ bool GuildRulesLoad(const wchar* dataDir, const wchar* clientDataDir, const Guil
 		return false;
 	}
 	if(!GuildLimitsValid(limits)) {
-		LOG("ERROR(GuildRules): GuildBaseMemberMax must be 1..100, GuildDissolutionDelaySec not negative, the guild invitation and join request caps 1..100 (per guild invitations and per player requests at least 1), GuildApplicationExpirySec at least 1 and GuildHistoryMax 1..%d", (i32)GUILD_HISTORY_KEEP_MAX);
+		LOG("ERROR(GuildRules): GuildBaseMemberMax must be 1..100, GuildDissolutionDelaySec not negative, the guild invitation and join request caps 1..100 (per guild invitations and per player requests at least 1), GuildApplicationExpirySec at least 1, GuildHistoryMax 1..%d, GuildDayResetHourUtc 0..23 and GuildSkillExtensionMax 0..65535", (i32)GUILD_HISTORY_KEEP_MAX);
 		return false;
 	}
 	if(!g_GuildRules.Load(dataDir, clientDataDir)) return false;
@@ -33,6 +35,9 @@ bool GuildRulesLoad(const wchar* dataDir, const wchar* clientDataDir, const Guil
 		limits.baseMemberMax, (long long)limits.dissolutionDelaySec, limits.invitationsPerGuildMax, limits.invitationsPerPlayerMax,
 		limits.joinRequestsPerGuildMax, limits.joinRequestsPerPlayerMax, (long long)limits.applicationExpirySec);
 	LOG("GuildRules :: %d history entries kept per guild, notice and intro up to %d letters, chat filter of %d words", limits.historyMax, (i32)GUILD_NOTICE_MAX_LEN, g_GuildRules.chatFilter.WordCount());
+	LOG("GuildRules :: %d guild levels, %d skills, roll call %lld points, donation %lld gold per fund in units of %lld, tag change %lld fund, medal item %u, server day starts at %02d:00 UTC, %d extensions per limited skill",
+		(i32)g_GuildRules.levels.size(), (i32)g_GuildRules.skills.size(), (long long)g_GuildRules.rollCallPoint, (long long)g_GuildRules.donationGoldPerFund, (long long)g_GuildRules.donationUnit,
+		(long long)g_GuildRules.tagChangeCost, (u32)g_GuildRules.medalItem, limits.dayResetHour, limits.skillExtensionMax);
 	return true;
 }
 
@@ -47,11 +52,13 @@ void GuildRules::ApplyLimits(const GuildLimits& limits)
 	joinRequestsPerPlayerMax = limits.joinRequestsPerPlayerMax;
 	applicationExpirySec = limits.applicationExpirySec;
 	historyMax = limits.historyMax;
+	dayResetHour = limits.dayResetHour;
+	skillExtensionMax = limits.skillExtensionMax;
 }
 
 i32 GuildRules::MemberMax(const GuildRow& guild) const
 {
-	return baseMemberMax + guild.memberMaxBonus;
+	return eastl::min(baseMemberMax + guild.memberMaxBonus, (i32)GUILD_MEMBERS_MAX);
 }
 
 const GuildRules& GetGuildRules()
@@ -177,6 +184,117 @@ i32 GuildNameFilter::WordCount() const
 	return count;
 }
 
+static bool GuildSkillTypeFromName(const char* name, GuildSkillType* out)
+{
+	static const struct { const char* name; GuildSkillType type; } names[] = {
+		{ "GUILD_MEMBER_MAX_UP", GuildSkillType::GUILD_MEMBER_MAX_UP },
+		{ "STAGE_POINT_LIMIT_UP", GuildSkillType::STAGE_POINT_LIMIT_UP },
+		{ "ARENA_POINT_LIMIT_UP", GuildSkillType::ARENA_POINT_LIMIT_UP },
+		{ "GAIN_GOLD_UP", GuildSkillType::GAIN_GOLD_UP },
+		{ "GAIN_XP_UP", GuildSkillType::GAIN_XP_UP },
+		{ "GUILD_MISSION", GuildSkillType::GUILD_MISSION },
+		{ "GUILD_EMBLEM", GuildSkillType::GUILD_EMBLEM },
+		{ "LIMITED_REWARD_SLOT_ADD", GuildSkillType::LIMITED_REWARD_SLOT_ADD },
+		{ "LIMITED_GAIN_GOLD_UP", GuildSkillType::LIMITED_GAIN_GOLD_UP },
+		{ "LIMITED_GAIN_XP_UP", GuildSkillType::LIMITED_GAIN_XP_UP }
+	};
+	for(i32 i = 0; i < ARRAY_COUNT(names); i++) {
+		if(strcmp(names[i].name, name) == 0) {
+			*out = names[i].type;
+			return true;
+		}
+	}
+	return false;
+}
+
+static bool QueryCap(const XMLElement* caps, const char* name, i32* weekday, i32* weekend)
+{
+	const XMLElement* e = caps ? caps->FirstChildElement(name) : nullptr;
+	return e && e->QueryIntAttribute("_Weekday", weekday) == XML_SUCCESS && e->QueryIntAttribute("_Weekend", weekend) == XML_SUCCESS &&
+		*weekday >= 0 && *weekday <= 0xFFFF && *weekend >= 0 && *weekend <= 0xFFFF;
+}
+
+bool GuildRules::LoadGrowth(const XMLElement* info)
+{
+	levels.clear();
+	skills.clear();
+
+	u32 medal = 0;
+	if(info->QueryInt64Attribute("_GuildTagChangeCost", &tagChangeCost) != XML_SUCCESS || tagChangeCost < 0 || tagChangeCost > GUILD_FUND_MAX ||
+		info->QueryUnsignedAttribute("_GuildMedalItemDocIndex", &medal) != XML_SUCCESS || medal == 0) {
+		LOG("ERROR(GuildRules): ST_GUILDINFO needs _GuildTagChangeCost and _GuildMedalItemDocIndex");
+		return false;
+	}
+	medalItem = (ItemDocIndex)medal;
+
+	const XMLElement* reward = info->FirstChildElement("_GuildPointReward");
+	if(!reward || reward->QueryInt64Attribute("_RollcallPoint", &rollCallPoint) != XML_SUCCESS || rollCallPoint < 0 || rollCallPoint > GUILD_POINT_MAX) {
+		LOG("ERROR(GuildRules): ST_GUILDINFO needs _GuildPointReward _RollcallPoint");
+		return false;
+	}
+
+	const XMLElement* donation = info->FirstChildElement("_GuildDonation");
+	if(!donation || donation->QueryInt64Attribute("_Unit", &donationUnit) != XML_SUCCESS || donation->QueryInt64Attribute("_ExchangeRateForOneFund", &donationGoldPerFund) != XML_SUCCESS ||
+		donationUnit < 1 || donationGoldPerFund < 1 || donationUnit % donationGoldPerFund != 0) {
+		LOG("ERROR(GuildRules): ST_GUILDINFO needs _GuildDonation with a positive _Unit that is a multiple of _ExchangeRateForOneFund");
+		return false;
+	}
+
+	const XMLElement* caps = info->FirstChildElement("_MaxGuildActivityPointPerDay");
+	if(!QueryCap(caps, "_Stage", &stageCapWeekday, &stageCapWeekend) || !QueryCap(caps, "_Arena", &arenaCapWeekday, &arenaCapWeekend)) {
+		LOG("ERROR(GuildRules): ST_GUILDINFO needs _MaxGuildActivityPointPerDay _Stage and _Arena with _Weekday and _Weekend");
+		return false;
+	}
+
+	for(const XMLElement* lvl = info->FirstChildElement("_GuildLevel"); lvl; lvl = lvl->NextSiblingElement("_GuildLevel")) {
+		i32 key = 0;
+		GuildLevelRule rule;
+		if(lvl->QueryIntAttribute("DATAKEY", &key) != XML_SUCCESS || key != (i32)levels.size() + 1 ||
+			lvl->QueryInt64Attribute("_RequireGuildPoint", &rule.requiredPoint) != XML_SUCCESS || lvl->QueryIntAttribute("_GuildMedalGiftCount", &rule.medalGiftCount) != XML_SUCCESS ||
+			rule.medalGiftCount < 0 || rule.requiredPoint < 0 || rule.requiredPoint > GUILD_POINT_MAX || (levels.empty() ? rule.requiredPoint != 0 : rule.requiredPoint <= levels.back().requiredPoint)) {
+			LOG("ERROR(GuildRules): _GuildLevel %d is out of order or has bad values", (i32)levels.size() + 1);
+			return false;
+		}
+		levels.push_back(rule);
+	}
+	if(levels.empty() || (i32)levels.size() > GUILD_LEVEL_MAX) {
+		LOG("ERROR(GuildRules): ST_GUILDINFO needs 1..%d _GuildLevel rows", (i32)GUILD_LEVEL_MAX);
+		return false;
+	}
+
+	const XMLElement* set = info->FirstChildElement("_GuildSkillSet");
+	for(const XMLElement* skill = set ? set->FirstChildElement("_GuildSkill") : nullptr; skill; skill = skill->NextSiblingElement("_GuildSkill")) {
+		GuildSkillRule rule;
+		const char* key = skill->Attribute("DATAKEY");
+		if(!key || !GuildSkillTypeFromName(key, &rule.type) || skill->QueryIntAttribute("_LimitedHours", &rule.limitedHours) != XML_SUCCESS ||
+			(GuildSkillIsLimited(rule.type) ? (rule.limitedHours < 1 || rule.limitedHours > 0xFFFF) : rule.limitedHours != 0) || FindSkill(rule.type)) {
+			LOG("ERROR(GuildRules): _GuildSkill '%s' is unknown, repeated or has a bad _LimitedHours", key ? key : "");
+			return false;
+		}
+		for(const XMLElement* lvl = skill->FirstChildElement("_GuildSkillLevel"); lvl; lvl = lvl->NextSiblingElement("_GuildSkillLevel")) {
+			i32 lvlKey = 0;
+			GuildSkillLevelRule level;
+			if(lvl->QueryIntAttribute("DATAKEY", &lvlKey) != XML_SUCCESS || lvlKey != (i32)rule.levels.size() + 1 ||
+				lvl->QueryIntAttribute("_UnlockGuildLevel", &level.unlockGuildLevel) != XML_SUCCESS || lvl->QueryInt64Attribute("_Cost", &level.cost) != XML_SUCCESS ||
+				lvl->QueryIntAttribute("_Value", &level.value) != XML_SUCCESS || level.unlockGuildLevel < 1 || level.cost < 1 || level.cost > GUILD_FUND_MAX || level.value < 0 || level.value > 0xFFFF) {
+				LOG("ERROR(GuildRules): _GuildSkill '%s' level %d is out of order or has bad values", key, (i32)rule.levels.size() + 1);
+				return false;
+			}
+			rule.levels.push_back(level);
+		}
+		if(rule.levels.empty() || (i32)rule.levels.size() > GUILD_SKILL_LEVEL_MAX) {
+			LOG("ERROR(GuildRules): _GuildSkill '%s' needs 1..%d levels", key, (i32)GUILD_SKILL_LEVEL_MAX);
+			return false;
+		}
+		skills.push_back(rule);
+	}
+	if(skills.empty()) {
+		LOG("ERROR(GuildRules): ST_GUILDINFO lists no _GuildSkill");
+		return false;
+	}
+	return true;
+}
+
 bool GuildRules::Load(const wchar* dataDir, const wchar* clientDataDir)
 {
 	validEmblems.clear();
@@ -229,6 +347,8 @@ bool GuildRules::Load(const wchar* dataDir, const wchar* clientDataDir)
 		return false;
 	}
 
+	if(!LoadGrowth(info)) return false;
+
 	Path filterPath = clientDataDir;
 	PathAppend(filterPath, L"/Design/STRING/mbaFilterName.txt");
 	if(!filter.Load(filterPath.data())) return false;
@@ -261,8 +381,7 @@ i32 GuildEmblemLevel(i32 emblemIndex)
 
 i32 GuildRules::EmblemLevelMax(const GuildRow& guild) const
 {
-	(void)guild;
-	return GUILD_EMBLEM_LEVEL_TOP;
+	return SkillLevel(guild, GuildSkillType::GUILD_EMBLEM);
 }
 
 bool GuildRules::OwnsEmblem(const GuildRow& guild, i32 emblemIndex) const
@@ -871,4 +990,192 @@ ErrorType GuildRegistry::CheckGrantEmblem(const GuildRules& rules, AccountUID ac
 	if(!rules.IsValidEmblem(emblemIndex) || GuildEmblemCategory(emblemIndex) == GUILD_EMBLEM_CATEGORY_BASE) return ErrorType::GUILD_PARAMETER_ERROR;
 	if(guild->HasAcquiredEmblem(emblemIndex)) return ErrorType::GUILD_DUPLICATED_GUILDEMBLEM;
 	return ErrorType::SUCCESS;
+}
+
+bool GuildRulesValidate(const GuildRules& rules, const ItemCatalogue& catalogue)
+{
+	const ItemInfo* medal = catalogue.FindItem(rules.medalItem);
+	i32 most = 0;
+	for(i32 level = 2; level <= (i32)rules.levels.size(); level++) {
+		most += rules.levels[level - 1].medalGiftCount;
+	}
+	if(!medal || medal->inventoryTab < 0 || most > medal->maxStack * INVENTORY_MAX_LINES * INVENTORY_SLOTS_PER_LINE) {
+		LOG("ERROR(GuildRules): the guild medal item %u is not in the item catalogue or cannot hold %d medals", (u32)rules.medalItem, most);
+		return false;
+	}
+	return true;
+}
+
+i64 GuildServerDay(i64 unixTime, i32 resetHour)
+{
+	const i64 shifted = unixTime - (i64)resetHour * GUILD_HOUR_SEC;
+	return shifted >= 0 ? shifted / GUILD_DAY_SEC : (shifted - GUILD_DAY_SEC + 1) / GUILD_DAY_SEC;
+}
+
+bool GuildDayIsWeekend(i64 day)
+{
+	const i64 weekday = ((day % 7) + 7 + 4) % 7;
+	return weekday == 0 || weekday == 6;
+}
+
+void GuildRollDay(GuildRow* guild, i64 day)
+{
+	if(guild->dailyDay == day) return;
+	guild->dailyDay = day;
+	guild->dailyStagePoint = 0;
+	guild->dailyArenaPoint = 0;
+	guild->dailyRollCallCount = 0;
+}
+
+i64 GuildRules::ServerDay(i64 unixTime) const
+{
+	return GuildServerDay(unixTime, dayResetHour);
+}
+
+i64 GuildRules::DonationFund(i64 gold) const
+{
+	return gold / donationGoldPerFund;
+}
+
+i32 GuildRules::LevelForPoints(i64 points) const
+{
+	i32 level = 1;
+	for(i32 i = 1; i < (i32)levels.size(); i++) {
+		if(points >= levels[i].requiredPoint) level = i + 1;
+	}
+	return level;
+}
+
+i32 GuildRules::MedalGifts(i32 fromLevel, i32 toLevel) const
+{
+	i32 count = 0;
+	for(i32 level = fromLevel + 1; level <= toLevel && level <= (i32)levels.size(); level++) {
+		if(level >= 1) count += levels[level - 1].medalGiftCount;
+	}
+	return count;
+}
+
+const GuildSkillRule* GuildRules::FindSkill(GuildSkillType type) const
+{
+	foreach_const(it, skills) {
+		if(it->type == type) return &*it;
+	}
+	return nullptr;
+}
+
+const GuildSkillLevelRule* GuildRules::FindSkillLevel(GuildSkillType type, i32 level) const
+{
+	const GuildSkillRule* rule = FindSkill(type);
+	if(!rule || level < 1 || level > (i32)rule->levels.size()) return nullptr;
+	return &rule->levels[level - 1];
+}
+
+i32 GuildRules::SkillLevel(const GuildRow& guild, GuildSkillType type) const
+{
+	const GuildSkill* skill = guild.FindSkill(type);
+	return skill ? skill->level : 0;
+}
+
+i32 GuildRules::SkillValue(const GuildRow& guild, GuildSkillType type) const
+{
+	const GuildSkill* skill = guild.FindSkill(type);
+	if(!skill) return 0;
+	const GuildSkillLevelRule* level = FindSkillLevel(type, skill->level);
+	ASSERT(level);
+	return level->value;
+}
+
+void GuildRules::RefreshSkillEffects(GuildRow* guild) const
+{
+	guild->memberMaxBonus = SkillValue(*guild, GuildSkillType::GUILD_MEMBER_MAX_UP);
+}
+
+i32 GuildRules::DailyStageMax(const GuildRow& guild, i64 day) const
+{
+	return (GuildDayIsWeekend(day) ? stageCapWeekend : stageCapWeekday) + SkillValue(guild, GuildSkillType::STAGE_POINT_LIMIT_UP);
+}
+
+i32 GuildRules::DailyArenaMax(const GuildRow& guild, i64 day) const
+{
+	return (GuildDayIsWeekend(day) ? arenaCapWeekend : arenaCapWeekday) + SkillValue(guild, GuildSkillType::ARENA_POINT_LIMIT_UP);
+}
+
+GuildConstraint GuildRules::Constraint(const GuildRow& guild, i64 day) const
+{
+	GuildConstraint c;
+	c.maxMember = (u8)MemberMax(guild);
+	c.maxEmblemLevel = (u8)EmblemLevelMax(guild);
+	c.maxGuildMissionLevel = (u8)SkillValue(guild, GuildSkillType::GUILD_MISSION);
+	c.maxDailyStagePoint = (u16)eastl::min(DailyStageMax(guild, day), 0xFFFF);
+	c.maxDailyArenaPoint = (u16)eastl::min(DailyArenaMax(guild, day), 0xFFFF);
+	return c;
+}
+
+ErrorType GuildRegistry::CheckDonate(const GuildRules& rules, AccountUID actor, i64 gold, i64 walletGold) const
+{
+	const GuildRow* guild = GuildOf(actor);
+	if(!guild) return ErrorType::GUILD_NOT_JOINED_GUILDUSER;
+	if(gold <= 0 || gold > CURRENCY_MAX || gold % rules.donationUnit != 0) return ErrorType::GUILD_PARAMETER_ERROR;
+	if(guild->fund + rules.DonationFund(gold) > GUILD_FUND_MAX) return ErrorType::GUILD_PARAMETER_ERROR;
+	if(walletGold < gold) return ErrorType::ITEM_BUY_NOT_ENOUGH_MONEY;
+	return ErrorType::SUCCESS;
+}
+
+ErrorType GuildRegistry::CheckBuySkill(const GuildRules& rules, AccountUID actor, u8 type, u8 currentLevel, u8 level) const
+{
+	const GuildRow* guild = GuildOf(actor);
+	if(!guild) return ErrorType::GUILD_NOT_JOINED_GUILDUSER;
+	if(!(GuildRightsOf(*guild, actor) & GUILD_RIGHT_FUND)) return ErrorType::GUILD_NO_PERMISSION_BUYGUILDSKILL;
+	const GuildSkillType skillType = (GuildSkillType)type;
+	const GuildSkillLevelRule* rule = rules.FindSkillLevel(skillType, level);
+	if(!rule) return ErrorType::GUILD_NOT_FOUND_SKILL;
+	const i32 stored = rules.SkillLevel(*guild, skillType);
+	if(stored >= level) return ErrorType::GUILD_DUPLICATED_SKILL;
+	if(GuildSkillIsPassive(skillType) && level != stored + 1) return ErrorType::GUILD_NOT_SATISFIED_REQUIREMENTS_FOR_SKILL;
+	if(guild->level < rule->unlockGuildLevel) return ErrorType::GUILD_NOT_SATISFIED_REQUIREMENTS_FOR_SKILL;
+	if(currentLevel != stored) return ErrorType::GUILD_PARAMETER_ERROR;
+	if(guild->fund < rule->cost) return ErrorType::GUILD_NOT_ENOUGH_FUND;
+	return ErrorType::SUCCESS;
+}
+
+ErrorType GuildRegistry::CheckExtendSkill(const GuildRules& rules, AccountUID actor, u8 type, u16 extensionCount, u8 level) const
+{
+	const GuildRow* guild = GuildOf(actor);
+	if(!guild) return ErrorType::GUILD_NOT_JOINED_GUILDUSER;
+	if(!(GuildRightsOf(*guild, actor) & GUILD_RIGHT_FUND)) return ErrorType::GUILD_NO_PERMISSION_EXTENDGUILDSKILL;
+	const GuildSkillType skillType = (GuildSkillType)type;
+	const GuildSkill* skill = guild->FindSkill(skillType);
+	if(!GuildSkillIsLimited(skillType) || !skill) return ErrorType::GUILD_NOT_FOUND_SKILL;
+	if(skill->level != level) return ErrorType::GUILD_PARAMETER_ERROR;
+	if(skill->extensionCount != extensionCount) return ErrorType::GUILD_DUPLICATED_SKILLEXTENSION_WARN;
+	if(skill->extensionCount >= rules.skillExtensionMax) return ErrorType::GUILD_NOT_SATISFIED_REQUIREMENTS_FOR_SKILL;
+	const GuildSkillLevelRule* rule = rules.FindSkillLevel(skillType, level);
+	ASSERT(rule);
+	if(guild->fund < rule->cost) return ErrorType::GUILD_NOT_ENOUGH_FUND;
+	return ErrorType::SUCCESS;
+}
+
+ErrorType GuildRegistry::CheckChangeTag(const GuildRules& rules, AccountUID actor, const wchar* tag, i32 len) const
+{
+	const GuildRow* guild = GuildOf(actor);
+	if(!guild) return ErrorType::GUILD_NOT_JOINED_GUILDUSER;
+	if(guild->ownerUID != actor) return ErrorType::GUILD_NO_PERMISSION_EDITTAG;
+	const ErrorType tagCheck = CheckGuildTag(rules, tag, len);
+	if(tagCheck != ErrorType::SUCCESS) return tagCheck;
+	if((i32)guild->tag.size() == len && memcmp(guild->tag.data(), tag, len * sizeof(wchar)) == 0) return ErrorType::GUILD_PARAMETER_ERROR;
+	if(guild->fund < rules.tagChangeCost) return ErrorType::GUILD_NOT_ENOUGH_FUND;
+	return ErrorType::SUCCESS;
+}
+
+void GuildRegistry::ExpiredSkillGuilds(i64 now, eastl::vector<u32>* out) const
+{
+	out->clear();
+	foreach_const(g, guilds) {
+		foreach_const(it, g->skills) {
+			if(it->expireAt > 0 && it->expireAt <= now) {
+				out->push_back(g->guildId);
+				break;
+			}
+		}
+	}
 }

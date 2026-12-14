@@ -242,6 +242,19 @@ struct HubGame
 	void GrantGuildEmblem(ClientHandle clientHd, i32 emblemIndex);
 	void AddGuildHistorySamples(ClientHandle clientHd);
 	void GuildOnLeaderChange(const Account& account);
+	void SendGuildPointAndFundToMembers(const GuildRow& guild);
+	void SendGuildConstraintToMembers(const GuildRow& guild);
+	void SendGuildSkillsToMembers(const GuildRow& guild);
+	bool GuildRollCallDue(const GuildRow& guild, AccountUID accountUID, i64 now);
+	i64 AddGuildPoints(u32 guildId, AccountUID memberUID, i64 points, GuildPointSource source);
+	void GuildLevelUp(GuildRow* guild, i32 prevLevel);
+	void GuildRollCall(Account& account);
+	void OnPlayerGuildDonate(ClientHandle clientHd, i64 gold);
+	void OnPlayerGuildBuySkill(ClientHandle clientHd, u8 type, u8 currentLevel, u8 level);
+	void OnPlayerGuildExtendSkill(ClientHandle clientHd, u8 type, u16 extensionCount, u8 level);
+	void OnPlayerGuildEditTag(ClientHandle clientHd, const wchar* tag, i32 len);
+	void SweepGuildSkills(i64 now);
+	void RunGuildGrowthGmCommand(ClientHandle clientHd, i64 sub, i64 amount);
 };
 
 SocialPeer PeerOf(const Account& account);

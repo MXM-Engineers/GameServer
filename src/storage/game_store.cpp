@@ -187,6 +187,32 @@ bool GuildRow::HasAcquiredEmblem(i32 emblemIndex) const
 	return false;
 }
 
+GuildSkill* GuildRow::FindSkill(GuildSkillType type)
+{
+	foreach(it, skills) {
+		if(it->type == type) return &*it;
+	}
+	return nullptr;
+}
+
+const GuildSkill* GuildRow::FindSkill(GuildSkillType type) const
+{
+	foreach_const(it, skills) {
+		if(it->type == type) return &*it;
+	}
+	return nullptr;
+}
+
+bool GuildSkillIsPassive(GuildSkillType type)
+{
+	return type > GuildSkillType::NONE && type < GuildSkillType::PASSIVE_END;
+}
+
+bool GuildSkillIsLimited(GuildSkillType type)
+{
+	return type > GuildSkillType::LIMITED_START && type < GuildSkillType::LIMITED_END;
+}
+
 bool GuildHistoryTypeOf(GuildHistoryEvent eventType, GuildHistoryType* out)
 {
 	switch(eventType) {

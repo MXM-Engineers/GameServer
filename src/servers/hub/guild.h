@@ -5,6 +5,9 @@
 #include <EASTL/vector.h>
 #include <EASTL/functional.h>
 
+struct ItemCatalogue;
+namespace tinyxml2 { class XMLElement; }
+
 enum {
 	GUILD_REGULAR_CLASS_ICON = 4,
 	GUILD_CLASS_NAME_MAX_LEN = 16,
@@ -24,7 +27,10 @@ enum {
 	GUILD_EMBLEM_CATEGORY_DIVISOR = 10000,
 	GUILD_EMBLEM_LEVEL_DIVISOR = 100,
 	GUILD_EMBLEM_CATEGORY_BASE = 10,
-	GUILD_EMBLEM_LEVEL_TOP = 99
+	GUILD_EMBLEM_LEVEL_TOP = 99,
+	GUILD_MEMBERS_MAX = 100,
+	GUILD_DAY_SEC = 86400,
+	GUILD_HOUR_SEC = 3600
 };
 
 struct GuildLimits
@@ -37,6 +43,8 @@ struct GuildLimits
 	i32 joinRequestsPerPlayerMax = 5;
 	i64 applicationExpirySec = 7 * 86400;
 	i32 historyMax = 100;
+	i32 dayResetHour = 0;
+	i32 skillExtensionMax = 30;
 };
 
 struct GuildNameFilter
@@ -67,6 +75,35 @@ struct GuildNameFilter
 	i32 WordCount() const;
 };
 
+struct GuildLevelRule
+{
+	i64 requiredPoint = 0;
+	i32 medalGiftCount = 0;
+};
+
+struct GuildSkillLevelRule
+{
+	i32 unlockGuildLevel = 1;
+	i64 cost = 0;
+	i32 value = 0;
+};
+
+struct GuildSkillRule
+{
+	GuildSkillType type = GuildSkillType::NONE;
+	i32 limitedHours = 0;
+	eastl::vector<GuildSkillLevelRule> levels;
+};
+
+struct GuildConstraint
+{
+	u8 maxMember = 0;
+	u8 maxEmblemLevel = 0;
+	u8 maxGuildMissionLevel = 0;
+	u16 maxDailyStagePoint = 0;
+	u16 maxDailyArenaPoint = 0;
+};
+
 struct GuildRules
 {
 	i32 requiredAccountLevel = 0;
@@ -80,11 +117,25 @@ struct GuildRules
 	i32 joinRequestsPerPlayerMax = 5;
 	i64 applicationExpirySec = 7 * 86400;
 	i32 historyMax = 100;
+	i32 dayResetHour = 0;
+	i32 skillExtensionMax = 30;
+	i64 tagChangeCost = 0;
+	i64 rollCallPoint = 0;
+	i64 donationUnit = 0;
+	i64 donationGoldPerFund = 0;
+	ItemDocIndex medalItem = ItemDocIndex::INVALID;
+	i32 stageCapWeekday = 0;
+	i32 stageCapWeekend = 0;
+	i32 arenaCapWeekday = 0;
+	i32 arenaCapWeekend = 0;
+	eastl::vector<GuildLevelRule> levels;
+	eastl::vector<GuildSkillRule> skills;
 	eastl::vector<i32> validEmblems;
 	GuildNameFilter filter;
 	GuildNameFilter chatFilter;
 
 	bool Load(const wchar* dataDir, const wchar* clientDataDir);
+	bool LoadGrowth(const tinyxml2::XMLElement* info);
 	void ApplyLimits(const GuildLimits& limits);
 	bool IsValidEmblem(i32 emblemIndex) const;
 	i32 DefaultEmblem() const;
@@ -93,6 +144,18 @@ struct GuildRules
 	i32 EmblemLevelMax(const GuildRow& guild) const;
 	bool OwnsEmblem(const GuildRow& guild, i32 emblemIndex) const;
 	void OwnedEmblems(const GuildRow& guild, eastl::vector<i32>* out) const;
+	i32 LevelForPoints(i64 points) const;
+	i32 MedalGifts(i32 fromLevel, i32 toLevel) const;
+	const GuildSkillRule* FindSkill(GuildSkillType type) const;
+	const GuildSkillLevelRule* FindSkillLevel(GuildSkillType type, i32 level) const;
+	i32 SkillLevel(const GuildRow& guild, GuildSkillType type) const;
+	i32 SkillValue(const GuildRow& guild, GuildSkillType type) const;
+	void RefreshSkillEffects(GuildRow* guild) const;
+	i32 DailyStageMax(const GuildRow& guild, i64 day) const;
+	i32 DailyArenaMax(const GuildRow& guild, i64 day) const;
+	GuildConstraint Constraint(const GuildRow& guild, i64 day) const;
+	i64 ServerDay(i64 unixTime) const;
+	i64 DonationFund(i64 gold) const;
 };
 
 i32 GuildEmblemCategory(i32 emblemIndex);
@@ -101,6 +164,10 @@ i32 GuildEmblemLevel(i32 emblemIndex);
 bool GuildLimitsValid(const GuildLimits& limits);
 bool GuildRulesLoad(const wchar* dataDir, const wchar* clientDataDir, const GuildLimits& limits);
 const GuildRules& GetGuildRules();
+bool GuildRulesValidate(const GuildRules& rules, const ItemCatalogue& catalogue);
+i64 GuildServerDay(i64 unixTime, i32 resetHour);
+bool GuildDayIsWeekend(i64 day);
+void GuildRollDay(GuildRow* guild, i64 day);
 
 ErrorType CheckGuildName(const GuildRules& rules, const wchar* name, i32 len);
 ErrorType CheckGuildTag(const GuildRules& rules, const wchar* tag, i32 len);
@@ -172,6 +239,11 @@ struct GuildRegistry
 	ErrorType CheckEditIntro(const GuildRules& rules, AccountUID actor, const wchar* text, i32 len, i64 nowMs) const;
 	ErrorType CheckSetInterest(AccountUID actor, const u8* bytes) const;
 	ErrorType CheckGrantEmblem(const GuildRules& rules, AccountUID actor, i32 emblemIndex) const;
+	ErrorType CheckDonate(const GuildRules& rules, AccountUID actor, i64 gold, i64 walletGold) const;
+	ErrorType CheckBuySkill(const GuildRules& rules, AccountUID actor, u8 type, u8 currentLevel, u8 level) const;
+	ErrorType CheckExtendSkill(const GuildRules& rules, AccountUID actor, u8 type, u16 extensionCount, u8 level) const;
+	ErrorType CheckChangeTag(const GuildRules& rules, AccountUID actor, const wchar* tag, i32 len) const;
+	void ExpiredSkillGuilds(i64 now, eastl::vector<u32>* out) const;
 };
 
 bool GuildTextEditCoolingDown(i64 editedMs, i64 nowMs);

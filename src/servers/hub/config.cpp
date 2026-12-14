@@ -64,6 +64,8 @@ bool CConfigHub::ParseLine(const char* line)
 	if(EA::StdC::Sscanf(line, "GuildJoinRequestsPerPlayerMax=%d", &GuildJoinRequestsPerPlayerMax) == 1) return true;
 	if(EA::StdC::Sscanf(line, "GuildApplicationExpirySec=%d", &GuildApplicationExpirySec) == 1) return true;
 	if(EA::StdC::Sscanf(line, "GuildHistoryMax=%d", &GuildHistoryMax) == 1) return true;
+	if(EA::StdC::Sscanf(line, "GuildDayResetHourUtc=%d", &GuildDayResetHourUtc) == 1) return true;
+	if(EA::StdC::Sscanf(line, "GuildSkillExtensionMax=%d", &GuildSkillExtensionMax) == 1) return true;
 	if(ParseIdList(line, "RegionBanMaster=", regionBanMaster)) return true;
 	if(ParseIdList(line, "RegionNewMaster=", regionNewMaster)) return true;
 	if(ParseIdList(line, "EventBanMaster=", eventBanMaster)) return true;
@@ -168,6 +170,8 @@ bool CConfigHub::SaveConfigFile()
 	out.append_sprintf("GuildJoinRequestsPerPlayerMax=%d\n", GuildJoinRequestsPerPlayerMax);
 	out.append_sprintf("GuildApplicationExpirySec=%d\n", GuildApplicationExpirySec);
 	out.append_sprintf("GuildHistoryMax=%d\n", GuildHistoryMax);
+	out.append_sprintf("GuildDayResetHourUtc=%d\n", GuildDayResetHourUtc);
+	out.append_sprintf("GuildSkillExtensionMax=%d\n", GuildSkillExtensionMax);
 	AppendIdList(out, "RegionBanMaster", regionBanMaster);
 	AppendIdList(out, "RegionNewMaster", regionNewMaster);
 	AppendIdList(out, "EventBanMaster", eventBanMaster);
@@ -231,6 +235,8 @@ void CConfigHub::Print() const
 	LOG("	GuildJoinRequestsPerPlayerMax=%d", GuildJoinRequestsPerPlayerMax);
 	LOG("	GuildApplicationExpirySec=%d", GuildApplicationExpirySec);
 	LOG("	GuildHistoryMax=%d", GuildHistoryMax);
+	LOG("	GuildDayResetHourUtc=%d", GuildDayResetHourUtc);
+	LOG("	GuildSkillExtensionMax=%d", GuildSkillExtensionMax);
 	LogIdList("RegionBanMaster", regionBanMaster);
 	LogIdList("RegionNewMaster", regionNewMaster);
 	LogIdList("EventBanMaster", eventBanMaster);

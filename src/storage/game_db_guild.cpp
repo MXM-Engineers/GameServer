@@ -40,7 +40,7 @@ bool SqliteGameStore::LoadGuildClasses(GuildRow* guild)
 bool SqliteGameStore::LoadGuildMembers(GuildRow* guild)
 {
 	Statement select(db, "SELECT m.account_uid, m.class_id, m.joined_at, m.contributed_point, m.contributed_fund, m.pvp_win, m.pvp_play, "
-		"p.leader_class, p.account_level, p.last_logout_at, p.status_message, (SELECT COUNT(*) FROM player_masters pm WHERE pm.account_uid=m.account_uid) "
+		"p.leader_class, p.account_level, p.last_logout_at, p.status_message, (SELECT COUNT(*) FROM player_masters pm WHERE pm.account_uid=m.account_uid), m.last_rollcall_day "
 		"FROM guild_members m LEFT JOIN players p ON p.account_uid=m.account_uid WHERE m.guild_id=?1 ORDER BY m.joined_at, m.account_uid");
 	select.BindInt(1, guild->guildId);
 	StepResult r;
@@ -58,6 +58,7 @@ bool SqliteGameStore::LoadGuildMembers(GuildRow* guild)
 		m.peer.lastLogoutAt = select.ColumnIsNull(9) ? 0 : select.ColumnInt(9);
 		ReadWide(select, 10, &m.peer.statusMessage);
 		m.masterCount = (i32)select.ColumnInt(11);
+		m.lastRollCallDay = select.ColumnInt(12);
 		if(m.classId != GUILD_MASTER_CLASS_ID && !guild->FindClass(m.classId)) {
 			LOG("ERROR(GameStore): guild %u: member %u has the unknown class %d", guild->guildId, (u32)m.accountUID, m.classId);
 			return false;
@@ -102,6 +103,10 @@ bool SqliteGameStore::LoadGuilds(eastl::vector<GuildRow>* out)
 				LOG("ERROR(GameStore): guild %u has a name or tag of the wrong length", g.guildId);
 				return false;
 			}
+			if(g.fund < 0 || g.fund > GUILD_FUND_MAX || g.guildPoint < 0 || g.guildPoint > GUILD_POINT_MAX || g.level < 1 || g.level > GUILD_LEVEL_MAX) {
+				LOG("ERROR(GameStore): guild %u has fund %lld, points %lld or level %d out of range", g.guildId, (long long)g.fund, (long long)g.guildPoint, g.level);
+				return false;
+			}
 			if(!GuildTextFits(g.notice, 0, GUILD_NOTICE_MAX_LEN) || !GuildTextFits(g.intro, 0, GUILD_INTRO_MAX_LEN)) {
 				LOG("ERROR(GameStore): guild %u has a notice or intro longer than %d", g.guildId, (i32)GUILD_NOTICE_MAX_LEN);
 				return false;
@@ -116,6 +121,8 @@ bool SqliteGameStore::LoadGuilds(eastl::vector<GuildRow>* out)
 		if(!LoadGuildMembers(&*it)) return false;
 		if(!LoadGuildApplications(&*it)) return false;
 		if(!LoadGuildEmblems(&*it)) return false;
+		if(!LoadGuildSkills(&*it)) return false;
+		if(!LoadGuildDaily(&*it)) return false;
 		if(!it->FindMember(it->ownerUID)) {
 			LOG("ERROR(GameStore): guild %u: its master %u is not a member", it->guildId, (u32)it->ownerUID);
 			return false;
@@ -747,4 +754,272 @@ bool SqliteGameStore::AddGuildEmblem(u32 guildId, i32 emblemIndex, GuildAssetCha
 	if(insert.Step() != StepResult::DONE) return false;
 	*out = ErrorType::SUCCESS;
 	return true;
+}
+
+static bool GuildSkillRowValid(const GuildSkill& skill)
+{
+	if(skill.level < 1 || skill.level > GUILD_SKILL_LEVEL_MAX || skill.extensionCount < 0 || skill.extensionCount > 0xFFFF) return false;
+	if(GuildSkillIsPassive(skill.type)) return skill.expireAt == 0 && skill.extensionCount == 0;
+	if(GuildSkillIsLimited(skill.type)) return skill.expireAt > 0;
+	return false;
+}
+
+bool SqliteGameStore::LoadGuildSkills(GuildRow* guild)
+{
+	Statement select(db, "SELECT skill_type, level, expire_at, extension_count FROM guild_skills WHERE guild_id=?1 ORDER BY skill_type");
+	select.BindInt(1, guild->guildId);
+	StepResult r;
+	while((r = select.Step()) == StepResult::ROW) {
+		GuildSkill skill;
+		skill.type = (GuildSkillType)select.ColumnInt(0);
+		skill.level = (i32)select.ColumnInt(1);
+		skill.expireAt = select.ColumnIsNull(2) ? 0 : select.ColumnInt(2);
+		skill.extensionCount = (i32)select.ColumnInt(3);
+		if(!GuildSkillRowValid(skill)) {
+			LOG("ERROR(GameStore): guild %u has a bad skill row (type=%d level=%d expire=%lld extensions=%d)", guild->guildId, (i32)skill.type, skill.level, (long long)skill.expireAt, skill.extensionCount);
+			return false;
+		}
+		guild->skills.push_back(skill);
+	}
+	return r == StepResult::DONE;
+}
+
+bool SqliteGameStore::LoadGuildDaily(GuildRow* guild)
+{
+	Statement select(db, "SELECT day, stage_point, arena_point, rollcall_count FROM guild_daily WHERE guild_id=?1 ORDER BY day DESC LIMIT 1");
+	select.BindInt(1, guild->guildId);
+	const StepResult r = select.Step();
+	if(r == StepResult::FAILED) return false;
+	if(r == StepResult::DONE) return true;
+	guild->dailyDay = select.ColumnInt(0);
+	guild->dailyStagePoint = (i32)select.ColumnInt(1);
+	guild->dailyArenaPoint = (i32)select.ColumnInt(2);
+	guild->dailyRollCallCount = (i32)select.ColumnInt(3);
+	if(guild->dailyStagePoint < 0 || guild->dailyArenaPoint < 0 || guild->dailyRollCallCount < 0) {
+		LOG("ERROR(GameStore): guild %u has negative daily counters on day %lld", guild->guildId, (long long)guild->dailyDay);
+		return false;
+	}
+	return true;
+}
+
+bool SqliteGameStore::EnsureGuildDaily(u32 guildId, i64 day)
+{
+	Statement insert(db, "INSERT OR IGNORE INTO guild_daily(guild_id, day) VALUES(?1, ?2)");
+	insert.BindInt(1, guildId);
+	insert.BindInt(2, day);
+	return insert.Step() == StepResult::DONE;
+}
+
+bool SqliteGameStore::ChangeGuildFund(u32 guildId, i64 delta, AssetChangeReason reason, AccountUID accountUID, i64 at)
+{
+	i64 balance = 0;
+	{
+		Statement select(db, "SELECT fund FROM guilds WHERE guild_id=?1 AND dissolved_at IS NULL");
+		select.BindInt(1, guildId);
+		if(select.Step() != StepResult::ROW) return false;
+		balance = select.ColumnInt(0);
+	}
+	const i64 after = balance + delta;
+	if(delta == 0 || after < 0 || after > GUILD_FUND_MAX) {
+		LOG("ERROR(GameStore): guild %u fund change refused (balance=%lld delta=%lld)", guildId, (long long)balance, (long long)delta);
+		return false;
+	}
+	{
+		Statement update(db, "UPDATE guilds SET fund=?2 WHERE guild_id=?1");
+		update.BindInt(1, guildId);
+		update.BindInt(2, after);
+		if(update.Step() != StepResult::DONE || db.Changes() != 1) return false;
+	}
+	Statement insert(db, "INSERT INTO guild_fund_ledger(guild_id, at, delta, balance, reason, account_uid) VALUES(?1, ?2, ?3, ?4, ?5, ?6)");
+	insert.BindInt(1, guildId);
+	insert.BindInt(2, at);
+	insert.BindInt(3, delta);
+	insert.BindInt(4, after);
+	insert.BindInt(5, (i32)reason);
+	if(accountUID != AccountUID::INVALID) insert.BindInt(6, (u32)accountUID);
+	else insert.BindNull(6);
+	return insert.Step() == StepResult::DONE;
+}
+
+bool SqliteGameStore::DonateToGuild(u32 guildId, AccountUID donor, i64 gold, i64 fund, i64 at, ErrorType* out)
+{
+	ASSERT(donor != AccountUID::INVALID);
+	*out = ErrorType::GUILD_DB_ERROR;
+	if(gold <= 0 || gold > CURRENCY_MAX || fund <= 0 || fund > gold) return false;
+
+	bool active = false;
+	if(!ActiveGuildExists(guildId, &active)) return false;
+	if(!active) {
+		*out = ErrorType::GUILD_NOT_FOUND_GUILD;
+		return true;
+	}
+	u32 donorGuild = 0;
+	if(!GuildOfAccount(donor, &donorGuild)) return false;
+	if(donorGuild != guildId) {
+		*out = ErrorType::GUILD_NOT_JOINED_GUILDUSER;
+		return true;
+	}
+	{
+		Statement select(db, "SELECT w.gold, g.fund FROM wallets w, guilds g WHERE w.account_uid=?1 AND g.guild_id=?2");
+		select.BindInt(1, (u32)donor);
+		select.BindInt(2, guildId);
+		if(select.Step() != StepResult::ROW) return false;
+		if(select.ColumnInt(0) < gold) {
+			*out = ErrorType::ITEM_BUY_NOT_ENOUGH_MONEY;
+			return true;
+		}
+		if(select.ColumnInt(1) + fund > GUILD_FUND_MAX) {
+			*out = ErrorType::GUILD_PARAMETER_ERROR;
+			return true;
+		}
+	}
+
+	LedgerNote note;
+	note.reason = AssetChangeReason::GUILD_DONATION;
+	note.at = at;
+	if(!SpendCurrency(donor, Currency::GOLD, gold, note)) return false;
+	if(!ChangeGuildFund(guildId, fund, AssetChangeReason::GUILD_DONATION, donor, at)) return false;
+
+	Statement update(db, "UPDATE guild_members SET contributed_fund=contributed_fund+?3 WHERE account_uid=?1 AND guild_id=?2");
+	update.BindInt(1, (u32)donor);
+	update.BindInt(2, guildId);
+	update.BindInt(3, fund);
+	if(update.Step() != StepResult::DONE || db.Changes() != 1) return false;
+	*out = ErrorType::SUCCESS;
+	return true;
+}
+
+bool SqliteGameStore::AddGuildPoints(u32 guildId, AccountUID member, i64 points, GuildPointSource source, i64 day, i32 level)
+{
+	if(points < 0 || points > GUILD_POINT_MAX || day <= 0 || level < 1 || level > GUILD_LEVEL_MAX) return false;
+	if(source < GuildPointSource::ROLLCALL || source > GuildPointSource::GM) return false;
+	if(source == GuildPointSource::ROLLCALL && member == AccountUID::INVALID) return false;
+	if(points == 0 && source != GuildPointSource::ROLLCALL) return false;
+
+	{
+		Statement update(db, "UPDATE guilds SET guild_point=guild_point+?2, level=?3 WHERE guild_id=?1 AND dissolved_at IS NULL AND level<=?3 AND guild_point+?2<=?4");
+		update.BindInt(1, guildId);
+		update.BindInt(2, points);
+		update.BindInt(3, level);
+		update.BindInt(4, (i64)GUILD_POINT_MAX);
+		if(update.Step() != StepResult::DONE || db.Changes() != 1) return false;
+	}
+
+	if(member != AccountUID::INVALID) {
+		const bool rollCall = source == GuildPointSource::ROLLCALL;
+		Statement update(db, rollCall ?
+			"UPDATE guild_members SET contributed_point=contributed_point+?3, last_rollcall_day=?4 WHERE account_uid=?1 AND guild_id=?2 AND last_rollcall_day<?4" :
+			"UPDATE guild_members SET contributed_point=contributed_point+?3 WHERE account_uid=?1 AND guild_id=?2");
+		update.BindInt(1, (u32)member);
+		update.BindInt(2, guildId);
+		update.BindInt(3, points);
+		if(rollCall) update.BindInt(4, day);
+		if(update.Step() != StepResult::DONE || db.Changes() != 1) return false;
+	}
+
+	if(source == GuildPointSource::GM) return true;
+	if(!EnsureGuildDaily(guildId, day)) return false;
+	const char* sql = "UPDATE guild_daily SET rollcall_count=rollcall_count+1 WHERE guild_id=?1 AND day=?2";
+	if(source == GuildPointSource::STAGE) sql = "UPDATE guild_daily SET stage_point=stage_point+?3 WHERE guild_id=?1 AND day=?2";
+	if(source == GuildPointSource::ARENA) sql = "UPDATE guild_daily SET arena_point=arena_point+?3 WHERE guild_id=?1 AND day=?2";
+	Statement update(db, sql);
+	update.BindInt(1, guildId);
+	update.BindInt(2, day);
+	if(source != GuildPointSource::ROLLCALL) update.BindInt(3, points);
+	return update.Step() == StepResult::DONE && db.Changes() == 1;
+}
+
+bool SqliteGameStore::ResetGuildRollCall(u32 guildId, AccountUID member, i64 day)
+{
+	{
+		Statement update(db, "UPDATE guild_members SET last_rollcall_day=0 WHERE account_uid=?1 AND guild_id=?2 AND last_rollcall_day=?3");
+		update.BindInt(1, (u32)member);
+		update.BindInt(2, guildId);
+		update.BindInt(3, day);
+		if(update.Step() != StepResult::DONE || db.Changes() != 1) return false;
+	}
+	Statement update(db, "UPDATE guild_daily SET rollcall_count=MAX(rollcall_count-1, 0) WHERE guild_id=?1 AND day=?2");
+	update.BindInt(1, guildId);
+	update.BindInt(2, day);
+	return update.Step() == StepResult::DONE;
+}
+
+bool SqliteGameStore::BuyGuildSkill(u32 guildId, AccountUID buyer, const GuildSkill& skill, i64 cost, i64 at)
+{
+	if(!GuildSkillRowValid(skill) || skill.extensionCount != 0 || cost <= 0 || cost > GUILD_FUND_MAX) return false;
+	bool active = false;
+	if(!ActiveGuildExists(guildId, &active) || !active) return false;
+
+	if(GuildSkillIsLimited(skill.type)) {
+		Statement remove(db, "DELETE FROM guild_skills WHERE guild_id=?1 AND skill_type>?2 AND skill_type<?3 AND skill_type<>?4");
+		remove.BindInt(1, guildId);
+		remove.BindInt(2, (i32)GuildSkillType::LIMITED_START);
+		remove.BindInt(3, (i32)GuildSkillType::LIMITED_END);
+		remove.BindInt(4, (i32)skill.type);
+		if(remove.Step() != StepResult::DONE) return false;
+	}
+	{
+		Statement select(db, "SELECT level FROM guild_skills WHERE guild_id=?1 AND skill_type=?2");
+		select.BindInt(1, guildId);
+		select.BindInt(2, (i32)skill.type);
+		const StepResult r = select.Step();
+		if(r == StepResult::FAILED) return false;
+		if(r == StepResult::ROW && select.ColumnInt(0) >= skill.level) return false;
+	}
+	{
+		Statement upsert(db, "INSERT OR REPLACE INTO guild_skills(guild_id, skill_type, level, expire_at, extension_count) VALUES(?1, ?2, ?3, ?4, 0)");
+		upsert.BindInt(1, guildId);
+		upsert.BindInt(2, (i32)skill.type);
+		upsert.BindInt(3, skill.level);
+		if(skill.expireAt > 0) upsert.BindInt(4, skill.expireAt);
+		else upsert.BindNull(4);
+		if(upsert.Step() != StepResult::DONE) return false;
+	}
+	return ChangeGuildFund(guildId, -cost, AssetChangeReason::BUY_GUILDSKILL, buyer, at);
+}
+
+bool SqliteGameStore::ExtendGuildSkill(u32 guildId, AccountUID buyer, const GuildSkill& skill, i64 cost, i64 at)
+{
+	if(!GuildSkillIsLimited(skill.type) || !GuildSkillRowValid(skill) || skill.extensionCount < 1 || cost <= 0 || cost > GUILD_FUND_MAX) return false;
+	{
+		Statement update(db, "UPDATE guild_skills SET expire_at=?4, extension_count=?5 WHERE guild_id=?1 AND skill_type=?2 AND level=?3 AND extension_count=?5-1 AND expire_at<?4 "
+			"AND EXISTS(SELECT 1 FROM guilds g WHERE g.guild_id=?1 AND g.dissolved_at IS NULL)");
+		update.BindInt(1, guildId);
+		update.BindInt(2, (i32)skill.type);
+		update.BindInt(3, skill.level);
+		update.BindInt(4, skill.expireAt);
+		update.BindInt(5, skill.extensionCount);
+		if(update.Step() != StepResult::DONE || db.Changes() != 1) return false;
+	}
+	return ChangeGuildFund(guildId, -cost, AssetChangeReason::EXTEND_GUILDSKILL, buyer, at);
+}
+
+bool SqliteGameStore::ExpireGuildSkills(i64 now)
+{
+	Statement remove(db, "DELETE FROM guild_skills WHERE expire_at IS NOT NULL AND expire_at<=?1");
+	remove.BindInt(1, now);
+	return remove.Step() == StepResult::DONE;
+}
+
+bool SqliteGameStore::RemoveGuildLimitedSkills(u32 guildId)
+{
+	Statement remove(db, "DELETE FROM guild_skills WHERE guild_id=?1 AND skill_type>?2 AND skill_type<?3");
+	remove.BindInt(1, guildId);
+	remove.BindInt(2, (i32)GuildSkillType::LIMITED_START);
+	remove.BindInt(3, (i32)GuildSkillType::LIMITED_END);
+	return remove.Step() == StepResult::DONE;
+}
+
+bool SqliteGameStore::ChangeGuildTag(u32 guildId, const WideString& tag, i64 cost, AccountUID master, i64 at)
+{
+	if(!GuildTextFits(tag, GUILD_TAG_MIN_LEN, GUILD_TAG_MAX_LEN) || cost < 0 || cost > GUILD_FUND_MAX) return false;
+	{
+		Statement update(db, "UPDATE guilds SET tag=?3 WHERE guild_id=?1 AND owner_uid=?2 AND dissolved_at IS NULL");
+		update.BindInt(1, guildId);
+		update.BindInt(2, (u32)master);
+		update.BindWide(3, tag.data(), (i32)tag.size());
+		if(update.Step() != StepResult::DONE || db.Changes() != 1) return false;
+	}
+	if(cost == 0) return true;
+	return ChangeGuildFund(guildId, -cost, AssetChangeReason::UNKNOWN, master, at);
 }

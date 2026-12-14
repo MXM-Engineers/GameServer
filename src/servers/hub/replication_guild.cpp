@@ -57,6 +57,21 @@ static void WriteClass(Writer& packet, const GuildClass& c)
 }
 
 template<typename Writer>
+static void WriteSkill(Writer& packet, const GuildSkill& skill)
+{
+	packet.template Write<u8>((u8)skill.type);
+	packet.template Write<u8>((u8)skill.level);
+	packet.template Write<i64>(FriendWireTime(skill.expireAt));
+	packet.template Write<u16>((u16)skill.extensionCount);
+}
+
+static u32 WireAmount(i64 amount)
+{
+	ASSERT(amount >= 0 && amount <= GUILD_FUND_MAX);
+	return (u32)amount;
+}
+
+template<typename Writer>
 static void WritePublicProfile(Writer& packet, ErrorType result, const GuildRow* guild, const GuildProfileWire& extra)
 {
 	const GuildRow empty;
@@ -76,12 +91,12 @@ static void WritePublicProfile(Writer& packet, ErrorType result, const GuildRow*
 	packet.template Write<u8>((u8)g.members.size());
 }
 
-void HubReplication::SendMyGuild(ClientHandle clientHd, const WideString& tag, i64 dissolutionDate)
+void HubReplication::SendMyGuild(ClientHandle clientHd, const WideString& tag, i64 dissolutionDate, bool firstTodayRollCall)
 {
 	PacketWriter<Sv::SN_MyGuild,1024> packet;
 	WriteText(packet, tag);
 	packet.Write<i64>(dissolutionDate);
-	packet.Write<u8>(0);
+	packet.Write<u8>(firstTodayRollCall ? 1 : 0);
 	SendPacket(clientHd, packet);
 }
 
@@ -178,13 +193,16 @@ void HubReplication::SendGuildProfile(ClientHandle clientHd, ErrorType result, c
 		WriteRights(packet, it->rights);
 	}
 
-	packet.Write<u16>(0);
+	packet.Write<u16>((u16)g.skills.size());
+	foreach_const(it, g.skills) {
+		WriteSkill(packet, *it);
+	}
 
-	packet.Write<i32>(0);
+	packet.Write<i32>(guild ? extra.curDailyStageGuildPoint : 0);
 	packet.Write<i32>(guild ? extra.maxDailyStageGuildPoint : 0);
-	packet.Write<i32>(0);
+	packet.Write<i32>(guild ? extra.curDailyArenaGuildPoint : 0);
 	packet.Write<i32>(guild ? extra.maxDailyArenaGuildPoint : 0);
-	packet.Write<u8>(0);
+	packet.Write<u8>(guild ? extra.todayRollCallCount : 0);
 
 	SendPacket(clientHd, packet);
 }
@@ -527,4 +545,148 @@ void HubReplication::SendChatMessageFrom(ClientHandle toClientHd, i32 chatType, 
 	packet.Write<u8>(senderStaffType);
 	packet.WriteStringObj(msg, msgLen);
 	SendPacket(toClientHd, packet);
+}
+
+void HubReplication::SendGuildDonateResult(ClientHandle clientHd, ErrorType result, i64 donatedGold, i64 fundGain, i64 totalFund)
+{
+	Sv::SA_DonateToGuild packet;
+	packet.result = (u32)result;
+	packet.donatedGold = (u32)eastl::clamp(donatedGold, (i64)0, (i64)0xFFFFFFFFll);
+	packet.guildFundGain = WireAmount(fundGain);
+	packet.totalGuildFund = WireAmount(totalFund);
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendGuildFundAdded(ClientHandle clientHd, const WideString& nickname, i64 fundGain, i64 totalFund)
+{
+	PacketWriter<Sv::SN_GuildfundAdded,1024> packet;
+	WriteText(packet, nickname);
+	packet.Write<u32>(WireAmount(fundGain));
+	packet.Write<u32>(WireAmount(totalFund));
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendGuildPointAndFund(ClientHandle clientHd, i64 changeDate, i64 totalPoint, i64 seasonalPoint, i64 totalFund)
+{
+	Sv::SN_GuildpointandfundChange packet;
+	packet.changeDate = changeDate;
+	packet.totalGuildPoint = WireAmount(totalPoint);
+	packet.seasonalGuildPoint = WireAmount(seasonalPoint);
+	packet.totalGuildFund = WireAmount(totalFund);
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendGuildLevelUp(ClientHandle clientHd, i32 prevLevel, i32 level)
+{
+	Sv::SN_GuildLevelup packet;
+	packet.prevGuildLvl = (u8)prevLevel;
+	packet.currGuildLvl = (u8)level;
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendGuildConstraint(ClientHandle clientHd, i64 changeDate, const GuildConstraint& constraint)
+{
+	Sv::SN_GuildconstraintChange packet;
+	packet.changeDate = changeDate;
+	packet.constraint.maxMember = constraint.maxMember;
+	packet.constraint.maxEmblemLevel = constraint.maxEmblemLevel;
+	packet.constraint.maxGuildMissionLevel = constraint.maxGuildMissionLevel;
+	packet.constraint.maxDailyStagePlayGuildPoint = constraint.maxDailyStagePoint;
+	packet.constraint.maxDailyArenaPlayGuildPoint = constraint.maxDailyArenaPoint;
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendGuildSkillList(ClientHandle clientHd, ErrorType result, const eastl::vector<GuildSkill>& skills)
+{
+	PacketWriter<Sv::SA_GetGuildskilllist,1024> packet;
+	packet.Write<u32>((u32)result);
+	packet.Write<u16>((u16)skills.size());
+	foreach_const(it, skills) {
+		WriteSkill(packet, *it);
+	}
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendGuildBuySkillResult(ClientHandle clientHd, ErrorType result, u8 type, u8 level, i64 expiryDate, u16 timeLimitHour, i64 cost, i64 totalFund)
+{
+	Sv::SA_BuyGuildskill packet;
+	packet.result = (u32)result;
+	packet.guildSkillType = type;
+	packet.guildSkillLvl = level;
+	packet.expiryDate = expiryDate;
+	packet.timeLimitHour = timeLimitHour;
+	packet.guildFundCost = WireAmount(cost);
+	packet.totalGuildFund = WireAmount(totalFund);
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendGuildSkillBought(ClientHandle clientHd, bool upgraded, const WideString& nickname, u8 type, u8 level, u16 timeLimitHour, i64 expiryDate, i64 cost, i64 totalFund)
+{
+	PacketWriter<Sv::SN_GuildskillAcquired,1024> acquired;
+	PacketWriter<Sv::SN_GuildskillUpgraded,1024> upgrade;
+	if(upgraded) {
+		WriteText(upgrade, nickname);
+		upgrade.Write<u8>(type);
+		upgrade.Write<u8>(level);
+		upgrade.Write<u16>(timeLimitHour);
+		upgrade.Write<i64>(expiryDate);
+		upgrade.Write<u32>(WireAmount(cost));
+		upgrade.Write<u32>(WireAmount(totalFund));
+		SendPacket(clientHd, upgrade);
+		return;
+	}
+	WriteText(acquired, nickname);
+	acquired.Write<u8>(type);
+	acquired.Write<u8>(level);
+	acquired.Write<u16>(timeLimitHour);
+	acquired.Write<i64>(expiryDate);
+	acquired.Write<u32>(WireAmount(cost));
+	acquired.Write<u32>(WireAmount(totalFund));
+	SendPacket(clientHd, acquired);
+}
+
+void HubReplication::SendGuildExtendSkillResult(ClientHandle clientHd, ErrorType result, u8 type, u8 level, u16 extensionCount, i64 expiryDate, i64 cost, i64 totalFund)
+{
+	Sv::SA_ExtendGuildlimitedskill packet;
+	packet.result = (u32)result;
+	packet.guildSkillType = type;
+	packet.guildSkillLvl = level;
+	packet.extensionCount = extensionCount;
+	packet.expiryDate = expiryDate;
+	packet.guildFundCost = WireAmount(cost);
+	packet.totalGuildFund = WireAmount(totalFund);
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendGuildSkillExtended(ClientHandle clientHd, const WideString& nickname, u8 type, u8 level, u16 extensionCount, u16 extensionHour, i64 expiryDate, i64 cost, i64 totalFund)
+{
+	PacketWriter<Sv::SN_GuildskillExtended,1024> packet;
+	WriteText(packet, nickname);
+	packet.Write<u8>(type);
+	packet.Write<u8>(level);
+	packet.Write<u16>(extensionCount);
+	packet.Write<u16>(extensionHour);
+	packet.Write<i64>(expiryDate);
+	packet.Write<u32>(WireAmount(cost));
+	packet.Write<u32>(WireAmount(totalFund));
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendGuildTagResult(ClientHandle clientHd, ErrorType result, const WideString& tag, i64 cost, i64 totalFund)
+{
+	PacketWriter<Sv::SA_EditGuildtag,1024> packet;
+	packet.Write<u32>((u32)result);
+	WriteText(packet, tag);
+	packet.Write<u32>(WireAmount(cost));
+	packet.Write<u32>(WireAmount(totalFund));
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendGuildTagChanged(ClientHandle clientHd, const WideString& tag, i64 cost, i64 totalFund)
+{
+	PacketWriter<Sv::SN_GuildtagChanged,1024> packet;
+	WriteText(packet, tag);
+	packet.Write<u32>(WireAmount(cost));
+	packet.Write<u32>(WireAmount(totalFund));
+	SendPacket(clientHd, packet);
 }

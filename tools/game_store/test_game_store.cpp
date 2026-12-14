@@ -3164,7 +3164,8 @@ static void TestGuildRegistryRules()
 	registry.DueDissolutions(500, &due);
 	CHECK(due.size() == 1 && due[0] == 2);
 
-	CHECK(registry.CheckSetEmblem(g_GuildRules, ALICE, 100504) == ErrorType::SUCCESS);
+	CHECK(registry.CheckSetEmblem(g_GuildRules, ALICE, 100000) == ErrorType::SUCCESS);
+	CHECK(registry.CheckSetEmblem(g_GuildRules, ALICE, 100504) == ErrorType::GUILD_LOCKED_GUILDEMBLEM_LEVEL);
 	CHECK(registry.CheckSetEmblem(g_GuildRules, ALICE, 12345) == ErrorType::GUILD_PARAMETER_ERROR);
 	CHECK(registry.CheckSetEmblem(g_GuildRules, BOB, 300101) == ErrorType::GUILD_NO_PERMISSION_CHGEMBLEM);
 	CHECK(registry.CheckSetEmblem(g_GuildRules, DAVE, 300101) == ErrorType::GUILD_NOT_JOINED_GUILDUSER);
@@ -3572,7 +3573,7 @@ static void TestGuildKickAndClassRules()
 	CHECK(registry.CheckDissolve(ALICE) == ErrorType::GUILD_NO_PERMISSION_DISSOLVE);
 	CHECK(registry.CheckLeave(ALICE) == ErrorType::SUCCESS);
 	CHECK(registry.CheckLeave(BOB) == ErrorType::GUILD_INCORRECT_GUILDMASTER_DELEGATION);
-	CHECK(registry.CheckSetEmblem(g_GuildRules, BOB, 100504) == ErrorType::SUCCESS);
+	CHECK(registry.CheckSetEmblem(g_GuildRules, BOB, 100000) == ErrorType::SUCCESS);
 	CHECK(registry.CheckSetEmblem(g_GuildRules, ALICE, 300101) == ErrorType::GUILD_NO_PERMISSION_CHGEMBLEM);
 }
 
@@ -4054,8 +4055,21 @@ static void TestGuildEmblemOwnership()
 
 	GuildRegistry registry = TalkRegistry();
 	GuildRow* alpha = registry.Find(1);
-	CHECK(g_GuildRules.EmblemLevelMax(*alpha) >= 5);
+	CHECK(g_GuildRules.EmblemLevelMax(*alpha) == 0);
 	eastl::vector<i32> owned;
+	g_GuildRules.OwnedEmblems(*alpha, &owned);
+	CHECK(owned.size() == 1 && owned.front() == 100000);
+	CHECK(registry.CheckSetEmblem(g_GuildRules, ALICE, 100101) == ErrorType::GUILD_LOCKED_GUILDEMBLEM_LEVEL);
+	GuildSkill emblemSkill;
+	emblemSkill.type = GuildSkillType::GUILD_EMBLEM;
+	emblemSkill.level = 2;
+	alpha->skills.push_back(emblemSkill);
+	CHECK(g_GuildRules.EmblemLevelMax(*alpha) == 2);
+	g_GuildRules.OwnedEmblems(*alpha, &owned);
+	CHECK(owned.size() == 1 + 5 && owned.back() == 100203);
+	CHECK(registry.CheckSetEmblem(g_GuildRules, ALICE, 100301) == ErrorType::GUILD_LOCKED_GUILDEMBLEM_LEVEL);
+	alpha->skills.back().level = 5;
+	CHECK(g_GuildRules.EmblemLevelMax(*alpha) == 5);
 	g_GuildRules.OwnedEmblems(*alpha, &owned);
 	CHECK(owned.size() == 19);
 	bool onlyBase = true;
@@ -4146,6 +4160,451 @@ static void TestGuildTalkAcrossRestart()
 			EA::Thread::ThreadSleep(1);
 		}
 		CHECK(done && history.size() == 4 && history[0].lParam1 == 6 && history[3].lParam1 == 3);
+		store.Shutdown();
+	}
+
+	RemoveDatabase(path);
+}
+
+static void TestGuildGrowthRulesFromGamedata()
+{
+	CHECK(g_GuildRules.levels.size() == 10);
+	CHECK(g_GuildRules.skills.size() == 10);
+	CHECK(g_GuildRules.rollCallPoint == 50 && g_GuildRules.donationUnit == 100 && g_GuildRules.donationGoldPerFund == 100);
+	CHECK(g_GuildRules.tagChangeCost == 30000 && g_GuildRules.medalItem == (ItemDocIndex)138000392);
+	CHECK(g_GuildRules.stageCapWeekday == 100 && g_GuildRules.stageCapWeekend == 250 && g_GuildRules.arenaCapWeekday == 100 && g_GuildRules.arenaCapWeekend == 250);
+	CHECK(GuildRulesValidate(g_GuildRules, g_Catalogue));
+	GuildRules noMedal = g_GuildRules;
+	noMedal.medalItem = (ItemDocIndex)1;
+	CHECK(!GuildRulesValidate(noMedal, g_Catalogue));
+
+	CHECK(g_GuildRules.LevelForPoints(0) == 1);
+	CHECK(g_GuildRules.LevelForPoints(1799) == 1);
+	CHECK(g_GuildRules.LevelForPoints(1800) == 2);
+	CHECK(g_GuildRules.LevelForPoints(5399) == 2);
+	CHECK(g_GuildRules.LevelForPoints(852599) == 9);
+	CHECK(g_GuildRules.LevelForPoints(852600) == 10);
+	CHECK(g_GuildRules.LevelForPoints(GUILD_POINT_MAX) == 10);
+	CHECK(g_GuildRules.MedalGifts(1, 1) == 0);
+	CHECK(g_GuildRules.MedalGifts(1, 2) == 3);
+	CHECK(g_GuildRules.MedalGifts(1, 3) == 8);
+	CHECK(g_GuildRules.MedalGifts(9, 10) == 245);
+	CHECK(g_GuildRules.MedalGifts(1, 10) == 3 + 5 + 9 + 12 + 15 + 21 + 35 + 59 + 245);
+
+	const GuildSkillLevelRule* memberMax = g_GuildRules.FindSkillLevel(GuildSkillType::GUILD_MEMBER_MAX_UP, 1);
+	CHECK(memberMax && memberMax->cost == 300 && memberMax->value == 5 && memberMax->unlockGuildLevel == 1);
+	CHECK(!g_GuildRules.FindSkillLevel(GuildSkillType::GUILD_MEMBER_MAX_UP, 11));
+	CHECK(!g_GuildRules.FindSkillLevel(GuildSkillType::GUILD_MEMBER_MAX_UP, 0));
+	CHECK(!g_GuildRules.FindSkillLevel(GuildSkillType::PASSIVE_END, 1));
+	const GuildSkillLevelRule* emblem = g_GuildRules.FindSkillLevel(GuildSkillType::GUILD_EMBLEM, 1);
+	CHECK(emblem && emblem->unlockGuildLevel == 5 && emblem->cost == 6000 && emblem->value == 2);
+	const GuildSkillRule* slot = g_GuildRules.FindSkill(GuildSkillType::LIMITED_REWARD_SLOT_ADD);
+	CHECK(slot && slot->limitedHours == 24 && slot->levels.size() == 1);
+	const GuildSkillRule* gold = g_GuildRules.FindSkill(GuildSkillType::LIMITED_GAIN_GOLD_UP);
+	CHECK(gold && gold->limitedHours == 24 && gold->levels.size() == 3 && gold->levels[2].cost == 9600);
+	CHECK(g_GuildRules.FindSkill(GuildSkillType::GAIN_XP_UP)->limitedHours == 0);
+	CHECK(GuildSkillIsPassive(GuildSkillType::GUILD_EMBLEM) && !GuildSkillIsPassive(GuildSkillType::PASSIVE_END) && !GuildSkillIsPassive(GuildSkillType::NONE));
+	CHECK(GuildSkillIsLimited(GuildSkillType::LIMITED_GAIN_XP_UP) && !GuildSkillIsLimited(GuildSkillType::LIMITED_START) && !GuildSkillIsLimited(GuildSkillType::LIMITED_END));
+
+	CHECK(GuildServerDay(0, 0) == 0);
+	CHECK(GuildServerDay(86399, 0) == 0);
+	CHECK(GuildServerDay(86400, 0) == 1);
+	CHECK(GuildServerDay(6 * 3600 - 1, 6) == -1);
+	CHECK(GuildServerDay(6 * 3600, 6) == 0);
+	CHECK(GuildServerDay(86400 + 6 * 3600 - 1, 6) == 0);
+	CHECK(!GuildDayIsWeekend(0) && !GuildDayIsWeekend(1) && GuildDayIsWeekend(2) && GuildDayIsWeekend(3) && !GuildDayIsWeekend(4));
+	CHECK(GuildDayIsWeekend(20785) && GuildDayIsWeekend(20786) && !GuildDayIsWeekend(20787) && !GuildDayIsWeekend(20788));
+
+	GuildLimits limits;
+	CHECK(limits.dayResetHour == 0 && limits.skillExtensionMax == 30 && GuildLimitsValid(limits));
+	limits.dayResetHour = 24;
+	CHECK(!GuildLimitsValid(limits));
+	limits.dayResetHour = 23;
+	limits.skillExtensionMax = -1;
+	CHECK(!GuildLimitsValid(limits));
+	limits.skillExtensionMax = 2;
+	CHECK(GuildLimitsValid(limits));
+	GuildRules rules = g_GuildRules;
+	rules.ApplyLimits(limits);
+	CHECK(rules.dayResetHour == 23 && rules.skillExtensionMax == 2);
+	CHECK(rules.ServerDay(86400 + 23 * 3600) == 1 && rules.ServerDay(86400 + 23 * 3600 - 1) == 0);
+
+	GuildRow g = MakeGuild(1, L"Alpha", ALICE);
+	CHECK(g_GuildRules.DailyStageMax(g, 1) == 100 && g_GuildRules.DailyStageMax(g, 2) == 250 && g_GuildRules.DailyArenaMax(g, 3) == 250);
+	GuildSkill stage;
+	stage.type = GuildSkillType::STAGE_POINT_LIMIT_UP;
+	stage.level = 3;
+	g.skills.push_back(stage);
+	GuildSkill members;
+	members.type = GuildSkillType::GUILD_MEMBER_MAX_UP;
+	members.level = 2;
+	g.skills.push_back(members);
+	GuildSkill mission;
+	mission.type = GuildSkillType::GUILD_MISSION;
+	mission.level = 1;
+	g.skills.push_back(mission);
+	CHECK(g_GuildRules.DailyStageMax(g, 1) == 250 && g_GuildRules.DailyArenaMax(g, 1) == 100);
+	CHECK(g_GuildRules.MemberMax(g) == g_GuildRules.baseMemberMax);
+	g_GuildRules.RefreshSkillEffects(&g);
+	CHECK(g.memberMaxBonus == 10 && g_GuildRules.MemberMax(g) == g_GuildRules.baseMemberMax + 10);
+	const GuildConstraint c = g_GuildRules.Constraint(g, 2);
+	CHECK(c.maxMember == g_GuildRules.baseMemberMax + 10 && c.maxEmblemLevel == 0 && c.maxGuildMissionLevel == 1 && c.maxDailyStagePoint == 400 && c.maxDailyArenaPoint == 250);
+	g.memberMaxBonus = 500;
+	CHECK(g_GuildRules.MemberMax(g) == GUILD_MEMBERS_MAX);
+
+	GuildRow day = MakeGuild(2, L"Day", BOB);
+	day.dailyDay = 5;
+	day.dailyStagePoint = 7;
+	day.dailyRollCallCount = 3;
+	GuildRollDay(&day, 5);
+	CHECK(day.dailyStagePoint == 7 && day.dailyRollCallCount == 3);
+	GuildRollDay(&day, 6);
+	CHECK(day.dailyDay == 6 && day.dailyStagePoint == 0 && day.dailyArenaPoint == 0 && day.dailyRollCallCount == 0);
+}
+
+static GuildRegistry GrowthRegistry()
+{
+	GuildRow alpha = MakeGuild(1, L"Alpha", ALICE);
+	alpha.tag = L"ALP";
+	alpha.classes.push_back(CustomClass(2, L"Treasurer", GUILD_RIGHT_FUND));
+	alpha.members.push_back(Member(BOB, L"Bob", 2));
+	alpha.members.push_back(Member(CAROL, L"Carol", GUILD_REGULAR_CLASS_ID));
+	alpha.fund = 1000;
+	GuildRegistry registry;
+	eastl::vector<GuildRow> rows;
+	rows.push_back(alpha);
+	registry.Load(&rows);
+	return registry;
+}
+
+static void TestGuildGrowthRules()
+{
+	GuildRegistry registry = GrowthRegistry();
+	GuildRow* alpha = registry.Find(1);
+	const u8 memberMax = (u8)GuildSkillType::GUILD_MEMBER_MAX_UP;
+	const u8 emblem = (u8)GuildSkillType::GUILD_EMBLEM;
+	const u8 goldUp = (u8)GuildSkillType::LIMITED_GAIN_GOLD_UP;
+	const u8 xpUp = (u8)GuildSkillType::LIMITED_GAIN_XP_UP;
+
+	CHECK(registry.CheckDonate(g_GuildRules, DAVE, 1000, 5000) == ErrorType::GUILD_NOT_JOINED_GUILDUSER);
+	CHECK(registry.CheckDonate(g_GuildRules, CAROL, 0, 5000) == ErrorType::GUILD_PARAMETER_ERROR);
+	CHECK(registry.CheckDonate(g_GuildRules, CAROL, 150, 5000) == ErrorType::GUILD_PARAMETER_ERROR);
+	CHECK(registry.CheckDonate(g_GuildRules, CAROL, -100, 5000) == ErrorType::GUILD_PARAMETER_ERROR);
+	CHECK(registry.CheckDonate(g_GuildRules, CAROL, 5100, 5000) == ErrorType::ITEM_BUY_NOT_ENOUGH_MONEY);
+	CHECK(registry.CheckDonate(g_GuildRules, CAROL, 5000, 5000) == ErrorType::SUCCESS);
+	CHECK(registry.CheckDonate(g_GuildRules, ALICE, 100, 100) == ErrorType::SUCCESS);
+	CHECK(g_GuildRules.DonationFund(5000) == 50);
+	alpha->fund = GUILD_FUND_MAX;
+	CHECK(registry.CheckDonate(g_GuildRules, CAROL, 100, 5000) == ErrorType::GUILD_PARAMETER_ERROR);
+	alpha->fund = 1000;
+
+	CHECK(registry.CheckBuySkill(g_GuildRules, DAVE, memberMax, 0, 1) == ErrorType::GUILD_NOT_JOINED_GUILDUSER);
+	CHECK(registry.CheckBuySkill(g_GuildRules, CAROL, memberMax, 0, 1) == ErrorType::GUILD_NO_PERMISSION_BUYGUILDSKILL);
+	CHECK(registry.CheckBuySkill(g_GuildRules, BOB, 9, 0, 1) == ErrorType::GUILD_NOT_FOUND_SKILL);
+	CHECK(registry.CheckBuySkill(g_GuildRules, BOB, memberMax, 0, 11) == ErrorType::GUILD_NOT_FOUND_SKILL);
+	CHECK(registry.CheckBuySkill(g_GuildRules, BOB, memberMax, 0, 0) == ErrorType::GUILD_NOT_FOUND_SKILL);
+	CHECK(registry.CheckBuySkill(g_GuildRules, BOB, memberMax, 0, 2) == ErrorType::GUILD_NOT_SATISFIED_REQUIREMENTS_FOR_SKILL);
+	CHECK(registry.CheckBuySkill(g_GuildRules, BOB, emblem, 0, 1) == ErrorType::GUILD_NOT_SATISFIED_REQUIREMENTS_FOR_SKILL);
+	CHECK(registry.CheckBuySkill(g_GuildRules, BOB, memberMax, 1, 1) == ErrorType::GUILD_PARAMETER_ERROR);
+	CHECK(registry.CheckBuySkill(g_GuildRules, BOB, memberMax, 0, 1) == ErrorType::SUCCESS);
+	CHECK(registry.CheckBuySkill(g_GuildRules, ALICE, memberMax, 0, 1) == ErrorType::SUCCESS);
+	alpha->fund = 299;
+	CHECK(registry.CheckBuySkill(g_GuildRules, BOB, memberMax, 0, 1) == ErrorType::GUILD_NOT_ENOUGH_FUND);
+	alpha->fund = 100000;
+	GuildSkill bought;
+	bought.type = GuildSkillType::GUILD_MEMBER_MAX_UP;
+	bought.level = 1;
+	alpha->skills.push_back(bought);
+	CHECK(registry.CheckBuySkill(g_GuildRules, BOB, memberMax, 0, 1) == ErrorType::GUILD_DUPLICATED_SKILL);
+	CHECK(registry.CheckBuySkill(g_GuildRules, BOB, memberMax, 1, 2) == ErrorType::GUILD_NOT_SATISFIED_REQUIREMENTS_FOR_SKILL);
+	alpha->level = 2;
+	CHECK(registry.CheckBuySkill(g_GuildRules, BOB, memberMax, 1, 2) == ErrorType::SUCCESS);
+	CHECK(registry.CheckBuySkill(g_GuildRules, BOB, memberMax, 1, 3) == ErrorType::GUILD_NOT_SATISFIED_REQUIREMENTS_FOR_SKILL);
+	alpha->level = 5;
+	CHECK(registry.CheckBuySkill(g_GuildRules, BOB, emblem, 0, 1) == ErrorType::SUCCESS);
+
+	CHECK(registry.CheckBuySkill(g_GuildRules, BOB, goldUp, 0, 3) == ErrorType::SUCCESS);
+	GuildSkill limited;
+	limited.type = GuildSkillType::LIMITED_GAIN_GOLD_UP;
+	limited.level = 2;
+	limited.expireAt = 90000;
+	alpha->skills.push_back(limited);
+	CHECK(registry.CheckBuySkill(g_GuildRules, BOB, goldUp, 2, 2) == ErrorType::GUILD_DUPLICATED_SKILL);
+	CHECK(registry.CheckBuySkill(g_GuildRules, BOB, goldUp, 2, 1) == ErrorType::GUILD_DUPLICATED_SKILL);
+	CHECK(registry.CheckBuySkill(g_GuildRules, BOB, goldUp, 2, 3) == ErrorType::SUCCESS);
+	CHECK(registry.CheckBuySkill(g_GuildRules, BOB, xpUp, 0, 1) == ErrorType::SUCCESS);
+
+	CHECK(registry.CheckExtendSkill(g_GuildRules, DAVE, goldUp, 0, 2) == ErrorType::GUILD_NOT_JOINED_GUILDUSER);
+	CHECK(registry.CheckExtendSkill(g_GuildRules, CAROL, goldUp, 0, 2) == ErrorType::GUILD_NO_PERMISSION_EXTENDGUILDSKILL);
+	CHECK(registry.CheckExtendSkill(g_GuildRules, BOB, xpUp, 0, 1) == ErrorType::GUILD_NOT_FOUND_SKILL);
+	CHECK(registry.CheckExtendSkill(g_GuildRules, BOB, memberMax, 0, 1) == ErrorType::GUILD_NOT_FOUND_SKILL);
+	CHECK(registry.CheckExtendSkill(g_GuildRules, BOB, goldUp, 0, 1) == ErrorType::GUILD_PARAMETER_ERROR);
+	CHECK(registry.CheckExtendSkill(g_GuildRules, BOB, goldUp, 1, 2) == ErrorType::GUILD_DUPLICATED_SKILLEXTENSION_WARN);
+	CHECK(registry.CheckExtendSkill(g_GuildRules, BOB, goldUp, 0, 2) == ErrorType::SUCCESS);
+	alpha->FindSkill(GuildSkillType::LIMITED_GAIN_GOLD_UP)->extensionCount = g_GuildRules.skillExtensionMax;
+	CHECK(registry.CheckExtendSkill(g_GuildRules, BOB, goldUp, (u16)g_GuildRules.skillExtensionMax, 2) == ErrorType::GUILD_NOT_SATISFIED_REQUIREMENTS_FOR_SKILL);
+	alpha->FindSkill(GuildSkillType::LIMITED_GAIN_GOLD_UP)->extensionCount = 1;
+	alpha->fund = 5399;
+	CHECK(registry.CheckExtendSkill(g_GuildRules, BOB, goldUp, 1, 2) == ErrorType::GUILD_NOT_ENOUGH_FUND);
+	alpha->fund = 5400;
+	CHECK(registry.CheckExtendSkill(g_GuildRules, BOB, goldUp, 1, 2) == ErrorType::SUCCESS);
+
+	eastl::vector<u32> expired;
+	registry.ExpiredSkillGuilds(89999, &expired);
+	CHECK(expired.empty());
+	registry.ExpiredSkillGuilds(90000, &expired);
+	CHECK(expired.size() == 1 && expired[0] == 1);
+
+	alpha->fund = 30000;
+	CHECK(registry.CheckChangeTag(g_GuildRules, DAVE, L"NEW", 3) == ErrorType::GUILD_NOT_JOINED_GUILDUSER);
+	CHECK(registry.CheckChangeTag(g_GuildRules, BOB, L"NEW", 3) == ErrorType::GUILD_NO_PERMISSION_EDITTAG);
+	CHECK(registry.CheckChangeTag(g_GuildRules, ALICE, L"N", 1) == ErrorType::GUILD_PARAMETER_ERROR);
+	CHECK(registry.CheckChangeTag(g_GuildRules, ALICE, L"NEWER", 5) == ErrorType::GUILD_PARAMETER_ERROR);
+	CHECK(registry.CheckChangeTag(g_GuildRules, ALICE, L"G M", 3) == ErrorType::GUILD_ILLEGAL_LETTER_IN_TAG);
+	CHECK(registry.CheckChangeTag(g_GuildRules, ALICE, L"GM", 2) == ErrorType::GUILD_ILLEGAL_LETTER_IN_TAG);
+	CHECK(registry.CheckChangeTag(g_GuildRules, ALICE, L"ALP", 3) == ErrorType::GUILD_PARAMETER_ERROR);
+	CHECK(registry.CheckChangeTag(g_GuildRules, ALICE, L"alp", 3) == ErrorType::SUCCESS);
+	CHECK(registry.CheckChangeTag(g_GuildRules, ALICE, L"NEW", 3) == ErrorType::SUCCESS);
+	alpha->fund = 29999;
+	CHECK(registry.CheckChangeTag(g_GuildRules, ALICE, L"NEW", 3) == ErrorType::GUILD_NOT_ENOUGH_FUND);
+}
+
+static i64 GuildIntOf(SqliteGameStore& backend, const char* sql)
+{
+	return CountRows(backend.db, sql);
+}
+
+struct FundLedgerRow
+{
+	i64 delta = 0, balance = 0, reason = 0, account = 0;
+};
+
+static bool LastFundLedger(SqliteGameStore& backend, u32 guildId, FundLedgerRow* out)
+{
+	Statement select(backend.db, "SELECT delta, balance, reason, COALESCE(account_uid, -1) FROM guild_fund_ledger WHERE guild_id=?1 ORDER BY rowid DESC LIMIT 1");
+	select.BindInt(1, guildId);
+	if(select.Step() != StepResult::ROW) return false;
+	out->delta = select.ColumnInt(0);
+	out->balance = select.ColumnInt(1);
+	out->reason = select.ColumnInt(2);
+	out->account = select.ColumnInt(3);
+	return true;
+}
+
+static ErrorType DonateIn(SqliteGameStore& backend, u32 guildId, AccountUID donor, i64 gold, i64 fund)
+{
+	ErrorType r = ErrorType::SUCCESS;
+	if(!InJob(backend, [&]() { return backend.DonateToGuild(guildId, donor, gold, fund, 8000, &r); })) return ErrorType::GUILD_DB_ERROR;
+	return r;
+}
+
+static GuildSkill SkillOf(GuildSkillType type, i32 level, i64 expireAt = 0, i32 extensionCount = 0)
+{
+	GuildSkill skill;
+	skill.type = type;
+	skill.level = level;
+	skill.expireAt = expireAt;
+	skill.extensionCount = extensionCount;
+	return skill;
+}
+
+static void TestGuildGrowthInStore()
+{
+	SqliteGameStore backend;
+	OpenSocial(&backend);
+	GiveGold(backend, ALICE, 18000 + 5000);
+	GiveGold(backend, BOB, 18000);
+	u32 alpha = 0;
+	u32 beta = 0;
+	CHECK(CreateGuildIn(backend, ALICE, Creation(L"Alpha", L"ALP"), &alpha) == ErrorType::SUCCESS);
+	CHECK(CreateGuildIn(backend, BOB, Creation(L"Beta", L"BET"), &beta) == ErrorType::SUCCESS);
+	CHECK(JoinIn(backend, alpha, CAROL, 7200) == ErrorType::SUCCESS);
+
+	const i64 aliceGold = GuildIntOf(backend, "SELECT gold FROM wallets WHERE account_uid=101");
+	CHECK(aliceGold >= 1000);
+	CHECK(DonateIn(backend, alpha, ALICE, 1000, 10) == ErrorType::SUCCESS);
+	CHECK(GuildIntOf(backend, FMT("SELECT fund FROM guilds WHERE guild_id=%u", alpha)) == 10);
+	CHECK(GuildIntOf(backend, "SELECT gold FROM wallets WHERE account_uid=101") == aliceGold - 1000);
+	CHECK(GuildIntOf(backend, "SELECT contributed_fund FROM guild_members WHERE account_uid=101") == 10);
+	LedgerRow gold;
+	CHECK(LastLedger(backend, ALICE, &gold) && gold.delta == -1000 && gold.balance == aliceGold - 1000 && gold.reason == (i64)AssetChangeReason::GUILD_DONATION);
+	FundLedgerRow fund;
+	CHECK(LastFundLedger(backend, alpha, &fund) && fund.delta == 10 && fund.balance == 10 && fund.reason == 37 && fund.account == 101);
+	CHECK(DonateIn(backend, alpha, ALICE, aliceGold - 900, 1) == ErrorType::ITEM_BUY_NOT_ENOUGH_MONEY);
+	CHECK(DonateIn(backend, alpha, BOB, 100, 1) == ErrorType::GUILD_NOT_JOINED_GUILDUSER);
+	CHECK(DonateIn(backend, alpha + 9, ALICE, 100, 1) == ErrorType::GUILD_NOT_FOUND_GUILD);
+	CHECK(DonateIn(backend, alpha, ALICE, 0, 0) == ErrorType::GUILD_DB_ERROR);
+	CHECK(DonateIn(backend, alpha, ALICE, 100, 101) == ErrorType::GUILD_DB_ERROR);
+	CHECK(GuildIntOf(backend, FMT("SELECT COUNT(*) FROM guild_fund_ledger WHERE guild_id=%u", alpha)) == 1);
+
+	CHECK(InJob(backend, [&]() { return backend.AddGuildPoints(alpha, ALICE, 50, GuildPointSource::ROLLCALL, 100, 1); }));
+	CHECK(!InJob(backend, [&]() { return backend.AddGuildPoints(alpha, ALICE, 50, GuildPointSource::ROLLCALL, 100, 1); }));
+	CHECK(InJob(backend, [&]() { return backend.AddGuildPoints(alpha, CAROL, 0, GuildPointSource::ROLLCALL, 100, 1); }));
+	CHECK(!InJob(backend, [&]() { return backend.AddGuildPoints(alpha, AccountUID::INVALID, 50, GuildPointSource::ROLLCALL, 100, 1); }));
+	CHECK(!InJob(backend, [&]() { return backend.AddGuildPoints(alpha, BOB, 50, GuildPointSource::STAGE, 100, 1); }));
+	CHECK(InJob(backend, [&]() { return backend.AddGuildPoints(alpha, CAROL, 30, GuildPointSource::STAGE, 100, 1); }));
+	CHECK(InJob(backend, [&]() { return backend.AddGuildPoints(alpha, AccountUID::INVALID, 20, GuildPointSource::ARENA, 100, 1); }));
+	CHECK(!InJob(backend, [&]() { return backend.AddGuildPoints(alpha, AccountUID::INVALID, 0, GuildPointSource::GM, 100, 1); }));
+	CHECK(InJob(backend, [&]() { return backend.AddGuildPoints(alpha, AccountUID::INVALID, 1800, GuildPointSource::GM, 100, 2); }));
+	CHECK(!InJob(backend, [&]() { return backend.AddGuildPoints(alpha, AccountUID::INVALID, 1, GuildPointSource::GM, 100, 1); }));
+	CHECK(!InJob(backend, [&]() { return backend.AddGuildPoints(alpha, AccountUID::INVALID, GUILD_POINT_MAX, GuildPointSource::GM, 100, 2); }));
+	CHECK(InJob(backend, [&]() { return backend.AddGuildPoints(alpha, BOB, 40, GuildPointSource::ROLLCALL, 101, 2); }) == false);
+	CHECK(GuildIntOf(backend, FMT("SELECT guild_point FROM guilds WHERE guild_id=%u", alpha)) == 1900);
+	CHECK(GuildIntOf(backend, FMT("SELECT level FROM guilds WHERE guild_id=%u", alpha)) == 2);
+	CHECK(GuildIntOf(backend, "SELECT contributed_point FROM guild_members WHERE account_uid=101") == 50);
+	CHECK(GuildIntOf(backend, "SELECT contributed_point FROM guild_members WHERE account_uid=103") == 30);
+	CHECK(GuildIntOf(backend, "SELECT last_rollcall_day FROM guild_members WHERE account_uid=101") == 100);
+	CHECK(GuildIntOf(backend, FMT("SELECT rollcall_count*10000+stage_point*100+arena_point FROM guild_daily WHERE guild_id=%u AND day=100", alpha)) == 2 * 10000 + 30 * 100 + 20);
+
+	CHECK(InJob(backend, [&]() { return backend.ResetGuildRollCall(alpha, ALICE, 100); }));
+	CHECK(!InJob(backend, [&]() { return backend.ResetGuildRollCall(alpha, ALICE, 100); }));
+	CHECK(GuildIntOf(backend, "SELECT last_rollcall_day FROM guild_members WHERE account_uid=101") == 0);
+	CHECK(GuildIntOf(backend, FMT("SELECT rollcall_count FROM guild_daily WHERE guild_id=%u AND day=100", alpha)) == 1);
+	CHECK(InJob(backend, [&]() { return backend.AddGuildPoints(alpha, ALICE, 50, GuildPointSource::ROLLCALL, 101, 2); }));
+	CHECK(InJob(backend, [&]() { return backend.AddGuildPoints(alpha, AccountUID::INVALID, 1, GuildPointSource::STAGE, 101, 2); }));
+
+	CHECK(InJob(backend, [&]() { return backend.ChangeGuildFund(alpha, 20000, AssetChangeReason::BUILDER_COMMAND, ALICE, 8100); }));
+	CHECK(!InJob(backend, [&]() { return backend.ChangeGuildFund(alpha, -20011, AssetChangeReason::BUILDER_COMMAND, ALICE, 8100); }));
+	CHECK(!InJob(backend, [&]() { return backend.ChangeGuildFund(alpha, 0, AssetChangeReason::BUILDER_COMMAND, ALICE, 8100); }));
+	CHECK(!InJob(backend, [&]() { return backend.ChangeGuildFund(alpha, GUILD_FUND_MAX, AssetChangeReason::BUILDER_COMMAND, ALICE, 8100); }));
+	CHECK(InJob(backend, [&]() { return backend.ChangeGuildFund(alpha, 30000, AssetChangeReason::BUILDER_COMMAND, AccountUID::INVALID, 8100); }));
+	CHECK(LastFundLedger(backend, alpha, &fund) && fund.delta == 30000 && fund.balance == 50010 && fund.reason == 2 && fund.account == -1);
+
+	CHECK(InJob(backend, [&]() { return backend.BuyGuildSkill(alpha, ALICE, SkillOf(GuildSkillType::GUILD_MEMBER_MAX_UP, 1), 300, 8200); }));
+	CHECK(LastFundLedger(backend, alpha, &fund) && fund.delta == -300 && fund.balance == 49710 && fund.reason == 38 && fund.account == 101);
+	CHECK(!InJob(backend, [&]() { return backend.BuyGuildSkill(alpha, ALICE, SkillOf(GuildSkillType::GUILD_MEMBER_MAX_UP, 1), 300, 8200); }));
+	CHECK(InJob(backend, [&]() { return backend.BuyGuildSkill(alpha, ALICE, SkillOf(GuildSkillType::GUILD_MEMBER_MAX_UP, 2), 900, 8200); }));
+	CHECK(!InJob(backend, [&]() { return backend.BuyGuildSkill(alpha, ALICE, SkillOf(GuildSkillType::GUILD_MEMBER_MAX_UP, 3, 9000), 1800, 8200); }));
+	CHECK(!InJob(backend, [&]() { return backend.BuyGuildSkill(alpha, ALICE, SkillOf(GuildSkillType::LIMITED_GAIN_GOLD_UP, 1), 3000, 8200); }));
+	CHECK(!InJob(backend, [&]() { return backend.BuyGuildSkill(alpha, ALICE, SkillOf(GuildSkillType::PASSIVE_END, 1), 3000, 8200); }));
+	CHECK(!InJob(backend, [&]() { return backend.BuyGuildSkill(alpha, ALICE, SkillOf(GuildSkillType::GAIN_GOLD_UP, 1), 60000, 8200); }));
+	CHECK(InJob(backend, [&]() { return backend.BuyGuildSkill(alpha, ALICE, SkillOf(GuildSkillType::LIMITED_GAIN_GOLD_UP, 1, 90000), 3000, 8200); }));
+	CHECK(InJob(backend, [&]() { return backend.BuyGuildSkill(alpha, ALICE, SkillOf(GuildSkillType::LIMITED_GAIN_XP_UP, 2, 95000), 5400, 8300); }));
+	CHECK(GuildIntOf(backend, FMT("SELECT COUNT(*) FROM guild_skills WHERE guild_id=%u", alpha)) == 2);
+	CHECK(GuildIntOf(backend, FMT("SELECT COUNT(*) FROM guild_skills WHERE guild_id=%u AND skill_type=22", alpha)) == 0);
+	CHECK(!InJob(backend, [&]() { return backend.ExtendGuildSkill(alpha, ALICE, SkillOf(GuildSkillType::LIMITED_GAIN_XP_UP, 2, 181400, 2), 5400, 8400); }));
+	CHECK(!InJob(backend, [&]() { return backend.ExtendGuildSkill(alpha, ALICE, SkillOf(GuildSkillType::LIMITED_GAIN_XP_UP, 1, 181400, 1), 5400, 8400); }));
+	CHECK(!InJob(backend, [&]() { return backend.ExtendGuildSkill(alpha, ALICE, SkillOf(GuildSkillType::LIMITED_GAIN_XP_UP, 2, 95000, 1), 5400, 8400); }));
+	CHECK(InJob(backend, [&]() { return backend.ExtendGuildSkill(alpha, ALICE, SkillOf(GuildSkillType::LIMITED_GAIN_XP_UP, 2, 181400, 1), 5400, 8400); }));
+	CHECK(LastFundLedger(backend, alpha, &fund) && fund.delta == -5400 && fund.reason == 39);
+	CHECK(!InJob(backend, [&]() { return backend.ExtendGuildSkill(alpha, ALICE, SkillOf(GuildSkillType::GUILD_MEMBER_MAX_UP, 2, 181400, 1), 900, 8400); }));
+
+	CHECK(InJob(backend, [&]() { return backend.ChangeGuildTag(alpha, WideString(L"NEW"), 30000, ALICE, 8500); }));
+	CHECK(LastFundLedger(backend, alpha, &fund) && fund.delta == -30000 && fund.reason == 0 && fund.account == 101);
+	CHECK(!InJob(backend, [&]() { return backend.ChangeGuildTag(alpha, WideString(L"OLD"), 30000, CAROL, 8500); }));
+	CHECK(!InJob(backend, [&]() { return backend.ChangeGuildTag(alpha, WideString(L"TOOLONG"), 0, ALICE, 8500); }));
+	CHECK(!InJob(backend, [&]() { return backend.ChangeGuildTag(alpha, WideString(L"OLD"), 30000, ALICE, 8500); }));
+	CHECK(GuildIntOf(backend, FMT("SELECT fund FROM guilds WHERE guild_id=%u", alpha)) == 50010 - 300 - 900 - 3000 - 5400 - 5400 - 30000);
+
+	eastl::vector<GuildRow> guilds;
+	CHECK(LoadGuildsIn(backend, &guilds) && guilds.size() == 2);
+	if(guilds.size() == 2) {
+		const GuildRow& a = guilds[0];
+		CHECK(a.tag == WideString(L"NEW") && a.fund == 5010 && a.guildPoint == 1951 && a.level == 2);
+		CHECK(a.skills.size() == 2);
+		const GuildSkill* members = a.FindSkill(GuildSkillType::GUILD_MEMBER_MAX_UP);
+		const GuildSkill* xp = a.FindSkill(GuildSkillType::LIMITED_GAIN_XP_UP);
+		CHECK(members && members->level == 2 && members->expireAt == 0 && members->extensionCount == 0);
+		CHECK(xp && xp->level == 2 && xp->expireAt == 181400 && xp->extensionCount == 1);
+		CHECK(a.dailyDay == 101 && a.dailyRollCallCount == 1 && a.dailyStagePoint == 1 && a.dailyArenaPoint == 0);
+		const GuildMember* alice = a.FindMember(ALICE);
+		const GuildMember* carol = a.FindMember(CAROL);
+		CHECK(alice && alice->lastRollCallDay == 101 && alice->contributedPoint == 100 && alice->contributedFund == 10);
+		CHECK(carol && carol->lastRollCallDay == 100 && carol->contributedPoint == 30);
+		CHECK(guilds[1].skills.empty() && guilds[1].dailyDay == 0 && guilds[1].fund == 0);
+	}
+
+	CHECK(InJob(backend, [&]() { return backend.ExpireGuildSkills(181399); }));
+	CHECK(GuildIntOf(backend, FMT("SELECT COUNT(*) FROM guild_skills WHERE guild_id=%u", alpha)) == 2);
+	CHECK(InJob(backend, [&]() { return backend.ExpireGuildSkills(181400); }));
+	CHECK(GuildIntOf(backend, FMT("SELECT COUNT(*) FROM guild_skills WHERE guild_id=%u", alpha)) == 1);
+	CHECK(InJob(backend, [&]() { return backend.BuyGuildSkill(alpha, ALICE, SkillOf(GuildSkillType::LIMITED_REWARD_SLOT_ADD, 1, 99000), 6000, 8600); }) == false);
+	CHECK(InJob(backend, [&]() { return backend.ChangeGuildFund(alpha, 10000, AssetChangeReason::BUILDER_COMMAND, ALICE, 8600); }));
+	CHECK(InJob(backend, [&]() { return backend.BuyGuildSkill(alpha, ALICE, SkillOf(GuildSkillType::LIMITED_REWARD_SLOT_ADD, 1, 99000), 5400, 8600); }));
+	CHECK(InJob(backend, [&]() { return backend.RemoveGuildLimitedSkills(alpha); }));
+	CHECK(GuildIntOf(backend, FMT("SELECT COUNT(*) FROM guild_skills WHERE guild_id=%u", alpha)) == 1);
+
+	CHECK(backend.db.Exec(FMT("INSERT INTO guild_skills(guild_id, skill_type, level, expire_at) VALUES(%u, 22, 1, NULL)", alpha)));
+	CHECK(!LoadGuildsIn(backend, &guilds));
+	CHECK(backend.db.Exec(FMT("UPDATE guild_skills SET expire_at=5 WHERE guild_id=%u AND skill_type=22", alpha)));
+	CHECK(LoadGuildsIn(backend, &guilds));
+	CHECK(backend.db.Exec(FMT("UPDATE guild_skills SET expire_at=5 WHERE guild_id=%u AND skill_type=1", alpha)));
+	CHECK(!LoadGuildsIn(backend, &guilds));
+	CHECK(backend.db.Exec(FMT("UPDATE guild_skills SET expire_at=NULL WHERE guild_id=%u AND skill_type=1", alpha)));
+	CHECK(backend.db.Exec(FMT("INSERT INTO guild_skills(guild_id, skill_type, level) VALUES(%u, 9, 1)", alpha)));
+	CHECK(!LoadGuildsIn(backend, &guilds));
+	CHECK(backend.db.Exec(FMT("DELETE FROM guild_skills WHERE guild_id=%u AND skill_type=9", alpha)));
+	CHECK(backend.db.Exec(FMT("UPDATE guilds SET level=100 WHERE guild_id=%u", alpha)));
+	CHECK(!LoadGuildsIn(backend, &guilds));
+	CHECK(backend.db.Exec(FMT("UPDATE guilds SET level=2 WHERE guild_id=%u", alpha)));
+	CHECK(LoadGuildsIn(backend, &guilds));
+
+	CHECK(InJob(backend, [&]() { return backend.DissolveGuild(beta, 9000); }));
+	CHECK(DonateIn(backend, beta, BOB, 100, 1) == ErrorType::GUILD_NOT_FOUND_GUILD);
+	CHECK(!InJob(backend, [&]() { return backend.AddGuildPoints(beta, AccountUID::INVALID, 10, GuildPointSource::GM, 101, 1); }));
+	CHECK(!InJob(backend, [&]() { return backend.ChangeGuildFund(beta, 10, AssetChangeReason::BUILDER_COMMAND, BOB, 9000); }));
+	backend.Close();
+}
+
+static void TestGuildGrowthAcrossRestart()
+{
+	const char* path = "test_game_store_guild_growth.db";
+	RemoveDatabase(path);
+	FakeDirectory directory;
+	FillDirectory(&directory);
+	u32 guildId = 0;
+
+	{
+		SqliteGameStore backend;
+		CHECK(backend.Open(path));
+		PlayerProfile ignored;
+		for(u32 uid = 101; uid <= 104; uid++) {
+			CHECK(LoadIn(backend, (AccountUID)uid, RetailSeed(), &ignored));
+		}
+		GiveGold(backend, ALICE, 18000 + 2000);
+		CHECK(CreateGuildIn(backend, ALICE, Creation(L"Alpha", L"ALP"), &guildId) == ErrorType::SUCCESS);
+		CHECK(JoinIn(backend, guildId, BOB, 7200) == ErrorType::SUCCESS);
+		backend.Close();
+	}
+
+	{
+		SqliteGameStore backend;
+		GameStore store;
+		CHECK(store.Start(&backend, path, SocialOptions(&directory)));
+		eastl::vector<GuildRow> loaded;
+		store.TakeLoadedGuilds(&loaded);
+		CHECK(loaded.size() == 1 && loaded[0].fund == 0 && loaded[0].skills.empty() && loaded[0].dailyDay == 0);
+		store.QueueWrite("Donate", [guildId](GameStoreBackend& b) { ErrorType r; return b.DonateToGuild(guildId, ALICE, 2000, 20, 9000, &r) && r == ErrorType::SUCCESS; });
+		store.QueueWrite("RollCall", [guildId](GameStoreBackend& b) { return b.AddGuildPoints(guildId, BOB, 50, GuildPointSource::ROLLCALL, 200, 1); });
+		store.QueueWrite("GmPoints", [guildId](GameStoreBackend& b) { return b.AddGuildPoints(guildId, AccountUID::INVALID, 5400, GuildPointSource::GM, 200, 3); });
+		store.QueueWrite("GmFund", [guildId](GameStoreBackend& b) { return b.ChangeGuildFund(guildId, 1000, AssetChangeReason::BUILDER_COMMAND, ALICE, 9100); });
+		store.QueueWrite("Buy", [guildId](GameStoreBackend& b) { return b.BuyGuildSkill(guildId, ALICE, SkillOf(GuildSkillType::GUILD_MEMBER_MAX_UP, 1), 300, 9200); });
+		store.QueueWrite("BuyLimited", [guildId](GameStoreBackend& b) { return b.BuyGuildSkill(guildId, ALICE, SkillOf(GuildSkillType::LIMITED_GAIN_XP_UP, 1, 99999), 700 - 1, 9200); });
+		store.Shutdown();
+		CHECK(store.FailedJobCount() == 0);
+	}
+
+	{
+		SqliteGameStore backend;
+		GameStore store;
+		CHECK(store.Start(&backend, path, SocialOptions(&directory)));
+		eastl::vector<GuildRow> loaded;
+		store.TakeLoadedGuilds(&loaded);
+		CHECK(loaded.size() == 1);
+		if(loaded.size() == 1) {
+			GuildRow& g = loaded[0];
+			CHECK(g.fund == 20 + 1000 - 300 - 699 && g.guildPoint == 5450 && g.level == 3);
+			CHECK(g.skills.size() == 2 && g.dailyDay == 200 && g.dailyRollCallCount == 1);
+			const GuildMember* bob = g.FindMember(BOB);
+			CHECK(bob && bob->lastRollCallDay == 200 && bob->contributedPoint == 50 && bob->nickname == WideString(L"Bob"));
+			g_GuildRules.RefreshSkillEffects(&g);
+			CHECK(g_GuildRules.MemberMax(g) == g_GuildRules.baseMemberMax + 5);
+			GuildRegistry registry;
+			registry.Load(&loaded);
+			eastl::vector<u32> expired;
+			registry.ExpiredSkillGuilds(99999, &expired);
+			CHECK(expired.size() == 1);
+		}
 		store.Shutdown();
 	}
 
@@ -4257,6 +4716,10 @@ int main(int argc, char** argv)
 	TestGuildTalkRules();
 	TestGuildEmblemOwnership();
 	TestGuildTalkAcrossRestart();
+	TestGuildGrowthRulesFromGamedata();
+	TestGuildGrowthRules();
+	TestGuildGrowthInStore();
+	TestGuildGrowthAcrossRestart();
 
 	if(failures > 0) {
 		LOG("test_game_store: %d check(s) failed", failures);

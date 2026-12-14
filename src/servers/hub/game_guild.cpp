@@ -26,16 +26,20 @@ void RefreshGuildMemberSnapshot(GuildMember* member, const Account& account)
 GuildProfileWire HubGame::MakeGuildProfileWire(const GuildRow& guild)
 {
 	const GuildRules& rules = GetGuildRules();
-	const GameXmlContent& content = GetGameXmlContent();
 	const GuildMember* owner = guild.FindMember(guild.ownerUID);
 	ASSERT(owner);
 
+	const i64 day = rules.ServerDay((i64)time(nullptr));
+	const bool today = guild.dailyDay == day;
 	GuildProfileWire wire;
 	wire.level = (u8)guild.level;
 	wire.memberMax = (u8)rules.MemberMax(guild);
 	wire.ownerNickname = owner->nickname;
-	wire.maxDailyStageGuildPoint = content.guildActivityCapWeekday;
-	wire.maxDailyArenaGuildPoint = content.guildActivityCapWeekday;
+	wire.curDailyStageGuildPoint = today ? guild.dailyStagePoint : 0;
+	wire.maxDailyStageGuildPoint = rules.DailyStageMax(guild, day);
+	wire.curDailyArenaGuildPoint = today ? guild.dailyArenaPoint : 0;
+	wire.maxDailyArenaGuildPoint = rules.DailyArenaMax(guild, day);
+	wire.todayRollCallCount = today ? (u8)eastl::min(guild.dailyRollCallCount, 0xFF) : 0;
 	return wire;
 }
 
@@ -101,6 +105,7 @@ GuildLoginWire HubGame::GuildOnConnect(Account& account)
 	wire.inGuild = true;
 	wire.tag = guild->tag;
 	wire.dissolutionDate = FriendWireTime(guild->dissolveAt);
+	wire.firstTodayRollCall = GuildRollCallDue(*guild, account.UID, (i64)time(nullptr));
 	GuildStatusRows(*guild, PresenceFn(this), &wire.statuses);
 	LOG("HubGame :: account %u is in guild %u '%ls' [%ls]", (u32)account.UID, guild->guildId, guild->name.data(), guild->tag.data());
 	return wire;
@@ -117,6 +122,7 @@ void HubGame::GuildAfterConnect(Account& account)
 		if(!FindOnlineAccount(it->accountUID, &memberHd)) continue;
 		replication.SendGuildChannelEnter(memberHd, guild->name, account.nickname, status);
 	}
+	GuildRollCall(account);
 }
 
 void HubGame::GuildOnDisconnect(Account& account)
@@ -470,8 +476,15 @@ void HubGame::RunGuildGmCommand(ClientHandle clientHd, const GmCommand& cmd)
 	const bool dissolveNow = cmd.args.size() == 1 && cmd.args[0] == 1;
 	const bool grantEmblem = cmd.args.size() == 2 && cmd.args[0] == 2 && cmd.args[1] > 0 && cmd.args[1] <= 0x7FFFFFFF;
 	const bool historySamples = cmd.args.size() == 1 && cmd.args[0] == 3;
-	if(!cmd.args.empty() && !dissolveNow && !grantEmblem && !historySamples) {
-		SendDbgMsg(clientHd, L"Usage: #guild (show your guild), #guild 1 (dissolve your disbanding guild now), #guild 2 <emblem> (grant an event emblem), #guild 3 (add one history entry of each kind)");
+	const bool growthAmount = cmd.args.size() == 2 && (cmd.args[0] == 4 || cmd.args[0] == 5) && cmd.args[1] > 0 && cmd.args[1] <= GUILD_POINT_MAX;
+	const bool growthNow = cmd.args.size() == 1 && (cmd.args[0] == 6 || cmd.args[0] == 7);
+	if(!cmd.args.empty() && !dissolveNow && !grantEmblem && !historySamples && !growthAmount && !growthNow) {
+		SendDbgMsg(clientHd, L"Usage: #guild (show your guild), #guild 1 (dissolve your disbanding guild now), #guild 2 <emblem> (grant an event emblem), #guild 3 (add one history entry of each kind), "
+			L"#guild 4 <points> (add guild points), #guild 5 <fund> (add guild fund), #guild 6 (expire the limited skills now), #guild 7 (forget your roll call of today)");
+		return;
+	}
+	if(growthAmount || growthNow) {
+		RunGuildGrowthGmCommand(clientHd, cmd.args[0], growthAmount ? cmd.args[1] : 0);
 		return;
 	}
 	if(grantEmblem) {
@@ -501,6 +514,7 @@ void HubGame::RunGuildGmCommand(ClientHandle clientHd, const GmCommand& cmd)
 	const GuildMember* owner = guild->FindMember(guild->ownerUID);
 	ASSERT(owner);
 	const i64 left = guild->dissolveAt == 0 ? -1 : guild->dissolveAt - now;
-	SendDbgMsg(clientHd, LFMT(L"Guild %u '%ls' [%ls] master %ls, %d member(s), emblem %d, dissolves in %lld s (-1 = not disbanding)",
-		guild->guildId, guild->name.data(), guild->tag.data(), owner->nickname.data(), (i32)guild->members.size(), guild->emblemIndex, (long long)left));
+	SendDbgMsg(clientHd, LFMT(L"Guild %u '%ls' [%ls] master %ls, %d/%d member(s), emblem %d, level %d, %lld points, %lld fund, %d skill(s), dissolves in %lld s (-1 = not disbanding)",
+		guild->guildId, guild->name.data(), guild->tag.data(), owner->nickname.data(), (i32)guild->members.size(), GetGuildRules().MemberMax(*guild), guild->emblemIndex,
+		guild->level, (long long)guild->guildPoint, (long long)guild->fund, (i32)guild->skills.size(), (long long)left));
 }

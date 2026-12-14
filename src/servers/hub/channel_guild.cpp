@@ -158,4 +158,37 @@ void HubPacketHandler::HandlePacket_CQ_SetGuildInterest(ClientHandle clientHd, c
 	game->OnPlayerGuildSetInterest(clientHd, interest);
 }
 
+void HubPacketHandler::HandlePacket_CQ_DonateToGuild(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	GUILD_PACKET_PROLOGUE(CQ_DonateToGuild);
+	const u32 gold = buff.Read<u32>();
+	game->OnPlayerGuildDonate(clientHd, (i64)gold);
+}
+
+void HubPacketHandler::HandlePacket_CQ_BuyGuildSkill(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	GUILD_PACKET_PROLOGUE(CQ_BuyGuildSkill);
+	const u8 type = buff.Read<u8>();
+	const u8 currentLevel = buff.Read<u8>();
+	const u8 level = buff.Read<u8>();
+	game->OnPlayerGuildBuySkill(clientHd, type, currentLevel, level);
+}
+
+void HubPacketHandler::HandlePacket_CQ_ExtendGuildLimitedSkill(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	GUILD_PACKET_PROLOGUE(CQ_ExtendGuildLimitedSkill);
+	const u8 type = buff.Read<u8>();
+	const u16 extensionCount = buff.Read<u16>();
+	const u8 level = buff.Read<u8>();
+	game->OnPlayerGuildExtendSkill(clientHd, type, extensionCount, level);
+}
+
+void HubPacketHandler::HandlePacket_CQ_EditGuildTag(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	GUILD_PACKET_PROLOGUE(CQ_EditGuildTag);
+	i32 len;
+	const wchar* tag = ReadText(buff, &len);
+	game->OnPlayerGuildEditTag(clientHd, tag, len);
+}
+
 #undef GUILD_PACKET_PROLOGUE

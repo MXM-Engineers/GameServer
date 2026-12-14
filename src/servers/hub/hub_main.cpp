@@ -57,9 +57,11 @@ int main(int argc, char** argv)
 	guildLimits.joinRequestsPerPlayerMax = Config().GuildJoinRequestsPerPlayerMax;
 	guildLimits.applicationExpirySec = Config().GuildApplicationExpirySec;
 	guildLimits.historyMax = Config().GuildHistoryMax;
+	guildLimits.dayResetHour = Config().GuildDayResetHourUtc;
+	guildLimits.skillExtensionMax = Config().GuildSkillExtensionMax;
 	Path clientDataDir;
 	clientDataDir.append_convert(Config().ClientDataPath);
-	r = GuildRulesLoad(L"gamedata", clientDataDir.data(), guildLimits);
+	r = GuildRulesLoad(L"gamedata", clientDataDir.data(), guildLimits) && GuildRulesValidate(GetGuildRules(), GetGameXmlContent().itemCatalogue);
 	if(!r) {
 		LOG("ERROR: failed to load the guild rules");
 		return 1;

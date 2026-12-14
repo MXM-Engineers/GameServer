@@ -70,6 +70,15 @@ struct SqliteGameStore: GameStoreBackend
 	bool SetGuildIntro(u32 guildId, const WideString& intro) override;
 	bool SetGuildInterest(u32 guildId, u8 interest) override;
 	bool AddGuildEmblem(u32 guildId, i32 emblemIndex, GuildAssetChangeReason reason, i64 at, ErrorType* out) override;
+	bool DonateToGuild(u32 guildId, AccountUID donor, i64 gold, i64 fund, i64 at, ErrorType* out) override;
+	bool ChangeGuildFund(u32 guildId, i64 delta, AssetChangeReason reason, AccountUID accountUID, i64 at) override;
+	bool AddGuildPoints(u32 guildId, AccountUID member, i64 points, GuildPointSource source, i64 day, i32 level) override;
+	bool ResetGuildRollCall(u32 guildId, AccountUID member, i64 day) override;
+	bool BuyGuildSkill(u32 guildId, AccountUID buyer, const GuildSkill& skill, i64 cost, i64 at) override;
+	bool ExtendGuildSkill(u32 guildId, AccountUID buyer, const GuildSkill& skill, i64 cost, i64 at) override;
+	bool ExpireGuildSkills(i64 now) override;
+	bool RemoveGuildLimitedSkills(u32 guildId) override;
+	bool ChangeGuildTag(u32 guildId, const WideString& tag, i64 cost, AccountUID master, i64 at) override;
 
 private:
 	bool SeedMasters(AccountUID accountUID, i64 now, const ProfileSeed& seed);
@@ -94,6 +103,9 @@ private:
 	bool ActiveGuildExists(u32 guildId, bool* out);
 	bool LoadGuildApplications(GuildRow* guild);
 	bool LoadGuildEmblems(GuildRow* guild);
+	bool LoadGuildSkills(GuildRow* guild);
+	bool LoadGuildDaily(GuildRow* guild);
+	bool EnsureGuildDaily(u32 guildId, i64 day);
 	bool SetGuildText(u32 guildId, const char* sql, const WideString& text, i32 maxLen);
 	bool GuildOfAccount(AccountUID accountUID, u32* outGuildId);
 	bool RemoveApplicationsOf(AccountUID accountUID);

@@ -1,6 +1,7 @@
 #include "game.h"
 #include "coordinator.h"
 #include "mail.h"
+#include "level.h"
 #include <mxm/game_content.h>
 #include <EASTL/shared_ptr.h>
 #include <EASTL/sort.h>
@@ -146,12 +147,8 @@ void HubGame::OnPlayerMailWrite(ClientHandle clientHd, const wchar* nickname, i3
 
 bool HubGame::SendSystemMail(const WideString& recipientNickname, const ProfileMail& draft, AccountUID replyTo)
 {
-	if(draft.exp > 0) {
-		WARN("HubGame :: system mail to '%ls' refused: it carries %lld exp and there is no experience store yet", recipientNickname.data(), (long long)draft.exp);
-		return false;
-	}
-	if(draft.guildFund > 0) {
-		WARN("HubGame :: system mail to '%ls' refused: guild fund attachments are not supported", recipientNickname.data());
+	if(draft.exp < 0 || draft.exp > EXP_GRANT_MAX || draft.guildFund < 0 || draft.guildFund > GUILD_FUND_MAX) {
+		WARN("HubGame :: system mail to '%ls' refused: bad exp %lld or guild fund %d", recipientNickname.data(), (long long)draft.exp, draft.guildFund);
 		return false;
 	}
 	if(draft.money < 0 || draft.money > CURRENCY_MAX || draft.ccoin < 0 || draft.ccoin > CURRENCY_MAX || !CheckSystemMailItems(GetGameXmlContent().itemCatalogue, draft.items)) {
@@ -169,8 +166,8 @@ bool HubGame::SendSystemMail(const WideString& recipientNickname, const ProfileM
 		return StoreMailSend(b, d, AccountUID::INVALID, recipientNickname, mail, 0, expireSec, (i64)time(nullptr), r.get());
 	}, [this, recipientNickname, replyTo, r](bool ok, u64 seq) {
 		if(!ok) r->result = ErrorType::MAIL_WRITE_INVALID_NICKNAME;
-		LOG("HubGame :: system mail (to='%ls' uid=%u mail=%llu money=%lld ccoin=%lld items=%d result=%u)", recipientNickname.data(), (u32)r->targetUID,
-			(unsigned long long)r->mail.mailId, (long long)r->mail.money, (long long)r->mail.ccoin, (i32)r->mail.items.size(), (u32)r->result);
+		LOG("HubGame :: system mail (to='%ls' uid=%u mail=%llu money=%lld ccoin=%lld exp=%lld fund=%d items=%d result=%u)", recipientNickname.data(), (u32)r->targetUID,
+			(unsigned long long)r->mail.mailId, (long long)r->mail.money, (long long)r->mail.ccoin, (long long)r->mail.exp, r->mail.guildFund, (i32)r->mail.items.size(), (u32)r->result);
 
 		ClientHandle replyHd;
 		if(replyTo != AccountUID::INVALID && FindOnlineAccount(replyTo, &replyHd)) {
@@ -199,8 +196,14 @@ void HubGame::OnPlayerMailGetAttachment(ClientHandle clientHd, const u64* mailId
 
 	for(i32 i = 0; i < count; i++) {
 		const u64 mailId = mailIds[i];
+		MailTakeGuild takerGuild;
+		const GuildRow* guild = guilds.GuildOf(account->UID);
+		if(guild && account->profileStored) {
+			takerGuild.guildId = guild->guildId;
+			takerGuild.fund = guild->fund;
+		}
 		MailTakePlan plan;
-		const ErrorType result = PlanMailTake(GetGameXmlContent().itemCatalogue, profile, mailId, GetGameStore().ItemUIDs(), &plan);
+		const ErrorType result = PlanMailTake(GetGameXmlContent().itemCatalogue, profile, mailId, takerGuild, GetGameStore().ItemUIDs(), &plan);
 		const ProfileMail* mail = profile.FindMail(mailId);
 		const i64 expireAt = mail ? mail->expireAt : 0;
 		if(result != ErrorType::SUCCESS) {
@@ -209,29 +212,44 @@ void HubGame::OnPlayerMailGetAttachment(ClientHandle clientHd, const u64* mailId
 			continue;
 		}
 
-		if(mail && mail->exp > 0) {
-			WARN("[client%x] HubGame :: mail %llu carries %lld exp; left on the mail (no experience store yet)", (u32)clientHd, (unsigned long long)mailId, (long long)mail->exp);
-		}
-
 		ApplyMailTake(&profile, plan);
-		LOG("[client%x] HubGame :: mail take (account=%u mail=%llu money=%lld ccoin=%lld rows=%d grown=%d taken=%d remain=%d gold=%lld)", (u32)clientHd, (u32)account->UID,
-			(unsigned long long)mailId, (long long)plan.money, (long long)plan.ccoin, (i32)plan.items.size(), (i32)plan.grown.size(), (i32)plan.taken.size(), (i32)plan.remain.size(), (long long)profile.gold);
+		const i64 goldAfterMail = profile.gold;
+		ExpGrantPlan expPlan;
+		bool expGranted = false;
+		if(plan.exp > 0) {
+			const ExpTable& table = GetExpTable();
+			if(!table.IsValidState(profile.accountLevel, profile.accountExp) || !PlanExpGrant(table, GetGameXmlContent().itemCatalogue, profile, plan.exp, GetGameStore().ItemUIDs(), &expPlan)) {
+				WARN("[client%x] HubGame :: mail %llu exp %lld dropped: stored level %d with %lld exp does not fit ExpInfo.xml", (u32)clientHd, (unsigned long long)mailId, (long long)plan.exp, profile.accountLevel, (long long)profile.accountExp);
+			}
+			else if(expPlan.granted < plan.exp) {
+				WARN("[client%x] HubGame :: mail %llu exp: %lld of %lld granted, the rest is past the top level", (u32)clientHd, (unsigned long long)mailId, (long long)expPlan.granted, (long long)plan.exp);
+			}
+			if(expPlan.granted > 0) {
+				ApplyExpGrant(&profile, expPlan);
+				expGranted = true;
+			}
+		}
+		LOG("[client%x] HubGame :: mail take (account=%u mail=%llu money=%lld ccoin=%lld exp=%lld fund=%lld guild=%u rows=%d grown=%d taken=%d remain=%d gold=%lld)", (u32)clientHd, (u32)account->UID,
+			(unsigned long long)mailId, (long long)plan.money, (long long)plan.ccoin, (long long)plan.exp, (long long)plan.guildFund, plan.guildId, (i32)plan.items.size(), (i32)plan.grown.size(),
+			(i32)plan.taken.size(), (i32)plan.remain.size(), (long long)profile.gold);
 
 		if(account->profileStored) {
 			const AccountUID accountUID = account->UID;
 			const i64 at = (i64)time(nullptr);
-			GetGameStore().QueueWrite("MailTake", [accountUID, plan, at](GameStoreBackend& b) {
-				return WriteMailTake(b, accountUID, plan, at);
+			GetGameStore().QueueWrite("MailTake", [accountUID, plan, expPlan, expGranted, at](GameStoreBackend& b) {
+				return WriteMailTake(b, accountUID, plan, at) && (!expGranted || WriteExpGrant(b, accountUID, expPlan, at));
 			});
 		}
+		if(plan.guildFund > 0) GrantMailGuildFund(clientHd, *account, plan.guildId, plan.guildFund, mailId);
 
-		if(plan.money > 0) replication.SendMoney(clientHd, profile.gold, AssetChangeReason::MAIL_ATTACHMENT);
+		if(plan.money > 0) replication.SendMoney(clientHd, goldAfterMail, AssetChangeReason::MAIL_ATTACHMENT);
 		if(plan.ccoin > 0) replication.SendCCoin(clientHd, profile.ccoin, AssetChangeReason::MAIL_ATTACHMENT);
 		if(!plan.items.empty() || !plan.grown.empty()) {
 			eastl::vector<ProfileItem> notices;
 			ItemGrantNotices(profile, plan.items, plan.grown, &notices);
 			replication.SendItemUpdate(clientHd, notices.data(), (i32)notices.size(), 0);
 		}
+		if(expGranted) NotifyAccountLevelPlan(clientHd, expPlan, "mail");
 		replication.SendMailGetAttachmentResult(clientHd, ErrorType::SUCCESS, mailId, expireAt, plan.taken, plan.remain);
 	}
 }

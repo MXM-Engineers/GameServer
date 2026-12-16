@@ -191,4 +191,62 @@ void HubPacketHandler::HandlePacket_CQ_EditGuildTag(ClientHandle clientHd, const
 	game->OnPlayerGuildEditTag(clientHd, tag, len);
 }
 
+void HubPacketHandler::HandlePacket_CQ_GetGuildRankingSeasonList(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	GUILD_PACKET_PROLOGUE(CQ_GetGuildRankingSeasonList);
+	const u8 rankingType = buff.Read<u8>();
+	game->OnPlayerGuildGetRankSeasons(clientHd, rankingType);
+}
+
+void HubPacketHandler::HandlePacket_CQ_GetGuildRankList(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	GUILD_PACKET_PROLOGUE(CQ_GetGuildRankList);
+	const u8 rankingType = buff.Read<u8>();
+	const u16 seasonNo = buff.Read<u16>();
+	const u32 pageNo = buff.Read<u32>();
+	const u8 rowsPerPage = buff.Read<u8>();
+	game->OnPlayerGuildGetRankList(clientHd, rankingType, seasonNo, pageNo, rowsPerPage);
+}
+
+void HubPacketHandler::HandlePacket_CQ_GetGuildRank(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	GUILD_PACKET_PROLOGUE(CQ_GetGuildRank);
+	const u8 rankingType = buff.Read<u8>();
+	const u16 seasonNo = buff.Read<u16>();
+	i32 len;
+	const wchar* guildName = ReadText(buff, &len);
+	game->OnPlayerGuildGetRank(clientHd, rankingType, seasonNo, guildName, len);
+}
+
+void HubPacketHandler::HandlePacket_CQ_GetGuildRankRewardInfo(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	GUILD_PACKET_PROLOGUE(CQ_GetGuildRankRewardInfo);
+	const u8 rankingType = buff.Read<u8>();
+	game->OnPlayerGuildGetRankRewards(clientHd, rankingType);
+}
+
+void HubPacketHandler::HandlePacket_CQ_GetRecommendedGuildList(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	GUILD_PACKET_PROLOGUE(CQ_GetRecommendedGuildList);
+	const u8 requestedCount = buff.Read<u8>();
+	game->OnPlayerGuildGetRecommended(clientHd, requestedCount);
+}
+
+void HubPacketHandler::HandlePacket_CQ_SearchGuild(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	GUILD_PACKET_PROLOGUE(CQ_SearchGuild);
+	GuildSearchRequest req;
+	req.word = ReadText(buff, &req.wordLen);
+	req.useLevel = buff.Read<u8>();
+	req.useMember = buff.Read<u8>();
+	req.useInterest = buff.Read<u8>();
+	req.minLevel = buff.Read<u8>();
+	req.maxLevel = buff.Read<u8>();
+	req.memberFilter = buff.Read<u8>();
+	req.interest = buff.ReadRaw(GUILD_INTEREST_BITS);
+	req.pageNo = buff.Read<u32>();
+	req.rowsPerPage = buff.Read<u8>();
+	game->OnPlayerGuildSearch(clientHd, req);
+}
+
 #undef GUILD_PACKET_PROLOGUE

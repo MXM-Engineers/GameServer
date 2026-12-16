@@ -689,7 +689,7 @@ bool ProfileMail::HasUntakenItems() const
 
 bool ProfileMail::HasAttachment() const
 {
-	return money > 0 || ccoin > 0 || HasUntakenItems();
+	return money > 0 || ccoin > 0 || exp > 0 || guildFund > 0 || HasUntakenItems();
 }
 
 ProfileMail* PlayerProfile::FindMail(u64 mailId)
@@ -780,8 +780,11 @@ bool GameStore::LoadGuildsAtStart()
 {
 	loadedGuilds.clear();
 	guildsTaken = false;
+	loadedRankSeasons.clear();
+	rankSeasonsTaken = false;
 	bool ok = backend->Begin();
 	if(ok) ok = backend->LoadGuilds(&loadedGuilds);
+	if(ok) ok = backend->LoadGuildRankSeasons(&loadedRankSeasons);
 	if(ok) ok = backend->Commit();
 	if(!ok) {
 		backend->Rollback();
@@ -834,6 +837,15 @@ bool GameStore::LoadGuildsAtStart()
 	}
 	LOG("GameStore :: %d guild(s) loaded", (i32)loadedGuilds.size());
 	return true;
+}
+
+void GameStore::TakeLoadedGuildRankSeasons(eastl::vector<GuildRankSeason>* out)
+{
+	ASSERT(running);
+	ASSERT_MSG(!rankSeasonsTaken, "the guild ranking seasons loaded at start can only be taken once");
+	rankSeasonsTaken = true;
+	out->swap(loadedRankSeasons);
+	loadedRankSeasons.clear();
 }
 
 void GameStore::TakeLoadedGuilds(eastl::vector<GuildRow>* out)

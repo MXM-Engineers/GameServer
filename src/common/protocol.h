@@ -348,8 +348,10 @@ enum class ErrorType: u32
 	GUILD_MYGUILD_MISMATCHED = 537,
 	GUILD_NOT_SUPPORTED = 538,
 	GUILD_PARAMETER_ERROR = 539,
+	GUILD_RANK_DB_ERROR = 545,
 	GUILD_WRONG_DISSOLUTION = 549,
 	GUILD_DB_ERROR = 551,
+	GUILD_REWARDMAIL_GUILDID_CHECK_ERROR = 552,
 	JUKEBOX_NOT_IN_TOWN = 607,
 	JUKEBOX_ALREADY_ENQUEUED = 608,
 	JUKEBOX_QUEUE_FULL = 609,
@@ -2293,65 +2295,61 @@ POP_PACKED
 ASSERT_SIZE(CQ_ExtendGuildLimitedSkill, 4);
 
 PUSH_PACKED
-struct CQ_GetGuildRankingList
+struct CQ_GetGuildRankList
 {
 	enum { NET_ID = 60168 };
-	u8 category; // 1 bytes (bool)
-	u16 value16; // 2 bytes
-	u32 mode; // 4 bytes
-	u8 value8; // 1 bytes (bool)
+	u8 rankingType;
+	u16 seasonNo;
+	u32 pageNo;
+	u8 rowsPerPage;
 };
 POP_PACKED
-ASSERT_SIZE(CQ_GetGuildRankingList, 8);
+ASSERT_SIZE(CQ_GetGuildRankList, 8);
 
 PUSH_PACKED
-struct CQ_GetGuildRanking
+struct CQ_GetGuildRank
 {
 	enum { NET_ID = 60169 };
 	u8 rankingType;
 	u16 seasonNo;
-	u16 unkQueryOrGuildNameLen;
-	wchar unkQueryOrGuildName[1]; // length is unkQueryOrGuildNameLen
-
-
+	u16 guildName_len;
+	wchar guildName[1];
 };
 POP_PACKED
 
 PUSH_PACKED
-struct CQ_ChatChannelInviteFeedback
+struct CQ_GetGuildRankRewardInfo
 {
 	enum { NET_ID = 60170 };
-	u8 category; // 1 bytes (bool)
+	u8 rankingType;
 };
 POP_PACKED
-ASSERT_SIZE(CQ_ChatChannelInviteFeedback, 1);
+ASSERT_SIZE(CQ_GetGuildRankRewardInfo, 1);
 
 PUSH_PACKED
 struct CQ_GetRecommendedGuildList
 {
 	enum { NET_ID = 60171 };
 	u8 requestedCount;
-
 };
 POP_PACKED
 ASSERT_SIZE(CQ_GetRecommendedGuildList, 1);
 
-
 PUSH_PACKED
-struct CQ_UNKNOWN_60172
+struct CQ_SearchGuild
 {
 	enum { NET_ID = 60172 };
-	u16 queryName_len;
-	wchar queryName[1];
-	u8 flagLevelRange;
-	u8 flagActive;
-	u8 flagHasOptions;
-	u8 valueA;
-	u8 valueB;
-	u8 unknownBytes7;
-	u8 requestParam[7];
-	u32 constOpt8;
-	u8 constOpt8_3;
+	u16 guildName_len;
+	wchar guildName[1];
+	u8 useLevelFilter;
+	u8 useMemberFilter;
+	u8 useInterestFilter;
+	u8 minGuildLvl;
+	u8 maxGuildLvl;
+	u8 memberFilter;
+	u8 interest[7];
+	u32 pageNo;
+	u8 rowsPerPage;
 };
 POP_PACKED
 
@@ -10142,15 +10140,15 @@ struct SA_GetGuildrank
 	PUSH_PACKED
 	struct GuildRankInfo
 	{
-		u32 rankNo; // 4 bytes
-		u32 prevRankNo; // 4 bytes
+		i32 rankNo;
+		i32 prevRankNo;
 		u16 guildTag_len; // 2 bytes
 		wchar_t guildTag[1]; // 2 bytes
 		u16 guildName_len; // 2 bytes
 		wchar_t guildName[1]; // 2 bytes
 		u16 guildOwnerNickname_len; // 2 bytes
 		wchar_t guildOwnerNickname[1]; // 2 bytes
-		u32 rankingValue; // 4 bytes
+		i32 rankingValue;
 	};
 	POP_PACKED
 	GuildRankInfo rankInfo;
@@ -10165,23 +10163,23 @@ struct SA_GetGuildranklist
 	u32 result; // 4 bytes
 	u8 rankingType; // 1 bytes
 	u16 seasonNo; // 2 bytes
-	u32 pageNo; // 4 bytes
+	i32 pageNo;
 	u8 rowsPerPage; // 1 bytes
-	u32 maxPage; // 4 bytes
+	i32 maxPage;
 	i64 latestUpdateTime; // 8 bytes
 	// variable part (ST_GUILD_RANKINFO):
 	PUSH_PACKED
 	struct GuildRankInfo
 	{
-		u32 rankNo; // 4 bytes
-		u32 prevRankNo; // 4 bytes
+		i32 rankNo;
+		i32 prevRankNo;
 		u16 guildTag_len; // 2 bytes
 		wchar_t guildTag[1]; // 2 bytes
 		u16 guildName_len; // 2 bytes
 		wchar_t guildName[1]; // 2 bytes
 		u16 guildOwnerNickname_len; // 2 bytes
 		wchar_t guildOwnerNickname[1]; // 2 bytes
-		u32 rankingValue; // 4 bytes
+		i32 rankingValue;
 	};
 	POP_PACKED
 	u16 guildRankList_count; // 2 bytes
@@ -10266,9 +10264,9 @@ struct SA_SearchGuild
 {
 	enum { NET_ID = 62327 };
 	u32 result; // 4 bytes
-	u32 pageNo; // 4 bytes
+	i32 pageNo;
 	u8 rowsPerPage; // 1 bytes
-	u32 maxPage; // 4 bytes
+	i32 maxPage;
 	// variable part (ST_GUILD_SEARCHINFO):
 	PUSH_PACKED
 	struct GuildSearchInfo
@@ -10282,7 +10280,6 @@ struct SA_SearchGuild
 		u8 joinType; // 1 bytes
 		u8 memberNum; // 1 bytes
 		u8 memberMax; // 1 bytes
-		// interest (ST_GUILD_INTEREST; wire = 4 bytes):
 		PUSH_PACKED
 		struct Interest
 		{
@@ -10290,17 +10287,20 @@ struct SA_SearchGuild
 			u8 likeDefence; // 1 bytes (bool)
 			u8 likePvpNormal; // 1 bytes (bool)
 			u8 likePvpOccupy; // 1 bytes (bool)
+			u8 likePvpGot;
+			u8 likePvpRank;
+			u8 likeOlympic;
 		};
 		POP_PACKED
-		Interest interest; // 4 bytes
+		Interest interest;
 	};
 	POP_PACKED
 	u16 guilds_count; // 2 bytes
-	GuildSearchInfo guilds[1]; // variable (16 + 2*len_name + 2*len_tag per element)
+	GuildSearchInfo guilds[1];
 	// logger 0x987fe2
 };
 POP_PACKED
-ASSERT_SIZE(SA_SearchGuild, 35);
+ASSERT_SIZE(SA_SearchGuild, 38);
 PUSH_PACKED
 struct SA_GetPlayingGuildpvplist
 {

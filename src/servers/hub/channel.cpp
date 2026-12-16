@@ -68,6 +68,11 @@ void HubPacketHandler::OnNewPacket(ClientHandle clientHd, const NetHeader& heade
 		HANDLE_CASE(CQ_BuyGuildSkill);
 		HANDLE_CASE(CQ_ExtendGuildLimitedSkill);
 		HANDLE_CASE(CQ_EditGuildTag);
+		HANDLE_CASE(CQ_GetGuildRankList);
+		HANDLE_CASE(CQ_GetGuildRank);
+		HANDLE_CASE(CQ_GetGuildRankRewardInfo);
+		HANDLE_CASE(CQ_GetRecommendedGuildList);
+		HANDLE_CASE(CQ_SearchGuild);
 
 		HANDLE_CASE(CN_ReadyToLoadCharacter);
 		HANDLE_CASE(CN_ReadyToLoadGameMap);
@@ -300,28 +305,6 @@ void HubPacketHandler::HandlePacket_CQ_GetGuildPublicProfileFromUser(ClientHandl
 	const u16 len = buff.Read<u16>();
 	const wchar* text = (const wchar*)buff.ReadRaw(len * sizeof(wchar));
 	game->OnPlayerGuildGetPublicProfileFromUser(clientHd, text, len);
-}
-
-void HubPacketHandler::HandlePacket_CQ_GetGuildRankingSeasonList(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
-{
-	if(!ValidatePacket<Cl::CQ_GetGuildRankingSeasonList>(packetData, packetSize)) {
-		WARN("[client%x] WARNING: invalid CQ_GetGuildRankingSeasonList (size=%d)", clientHd, packetSize);
-		return;
-	}
-	const Cl::CQ_GetGuildRankingSeasonList& rank = SafeCast<Cl::CQ_GetGuildRankingSeasonList>(packetData, packetSize);
-	NT_LOG("[client%x] Client :: %s", clientHd, PacketSerialize<Cl::CQ_GetGuildRankingSeasonList>(packetData, packetSize));
-
-	// SA_GetGuildRankingSeasonList
-	{
-		PacketWriter<Sv::SA_GetGuildRankingSeasonList> packet;
-
-		packet.Write<i32>(0); // result
-		packet.Write<u8>(rank.rankingType); // result
-
-		packet.Write<u16>(0); // rankingSeasonList_count
-
-		SendPacket(clientHd, packet);
-	}
 }
 
 void HubPacketHandler::HandlePacket_CN_ReadyToLoadCharacter(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)

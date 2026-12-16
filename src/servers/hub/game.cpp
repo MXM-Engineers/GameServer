@@ -45,6 +45,7 @@ void HubGame::Init(Server* server_, const ClientLocalMapping* plidMap_)
 		GetGuildRules().RefreshSkillEffects(&*g);
 	}
 	LOG("HubGame :: guild registry holds %d guild(s)", (i32)guilds.guilds.size());
+	InitGuildRankSeasons((i64)time(nullptr));
 
 	LoadMap();
 }
@@ -65,6 +66,7 @@ void HubGame::Update(Time localTime_)
 		SweepGuildDissolutions(now);
 		SweepGuildApplications(now);
 		SweepGuildSkills(now);
+		SweepGuildRankSeasons(now);
 		nextGuildSweepAt = now + guildSweepIntervalSec;
 	}
 	world.Update(localTime);

@@ -16,7 +16,8 @@ bool GuildLimitsValid(const GuildLimits& limits)
 		limits.invitationsPerGuildMax >= 1 && limits.invitationsPerPlayerMax >= 1 && limits.invitationsPerPlayerMax <= 100 &&
 		limits.joinRequestsPerGuildMax >= 1 && limits.joinRequestsPerGuildMax <= 100 && limits.joinRequestsPerPlayerMax >= 1 && limits.applicationExpirySec >= 1 &&
 		limits.historyMax >= 1 && limits.historyMax <= GUILD_HISTORY_KEEP_MAX &&
-		limits.dayResetHour >= 0 && limits.dayResetHour <= 23 && limits.skillExtensionMax >= 0 && limits.skillExtensionMax <= 0xFFFF;
+		limits.dayResetHour >= 0 && limits.dayResetHour <= 23 && limits.skillExtensionMax >= 0 && limits.skillExtensionMax <= 0xFFFF &&
+		limits.pointSeasonSec >= GUILD_SEASON_MIN_SEC && limits.pointSeasonSec <= GUILD_SEASON_MAX_SEC;
 }
 
 bool GuildRulesLoad(const wchar* dataDir, const wchar* clientDataDir, const GuildLimits& limits)
@@ -26,7 +27,7 @@ bool GuildRulesLoad(const wchar* dataDir, const wchar* clientDataDir, const Guil
 		return false;
 	}
 	if(!GuildLimitsValid(limits)) {
-		LOG("ERROR(GuildRules): GuildBaseMemberMax must be 1..100, GuildDissolutionDelaySec not negative, the guild invitation and join request caps 1..100 (per guild invitations and per player requests at least 1), GuildApplicationExpirySec at least 1, GuildHistoryMax 1..%d, GuildDayResetHourUtc 0..23 and GuildSkillExtensionMax 0..65535", (i32)GUILD_HISTORY_KEEP_MAX);
+		LOG("ERROR(GuildRules): GuildBaseMemberMax must be 1..100, GuildDissolutionDelaySec not negative, the guild invitation and join request caps 1..100 (per guild invitations and per player requests at least 1), GuildApplicationExpirySec at least 1, GuildHistoryMax 1..%d, GuildDayResetHourUtc 0..23, GuildSkillExtensionMax 0..65535 and GuildPointSeasonSec %d..%d", (i32)GUILD_HISTORY_KEEP_MAX, (i32)GUILD_SEASON_MIN_SEC, (i32)GUILD_SEASON_MAX_SEC);
 		return false;
 	}
 	if(!g_GuildRules.Load(dataDir, clientDataDir)) return false;
@@ -38,6 +39,8 @@ bool GuildRulesLoad(const wchar* dataDir, const wchar* clientDataDir, const Guil
 	LOG("GuildRules :: %d guild levels, %d skills, roll call %lld points, donation %lld gold per fund in units of %lld, tag change %lld fund, medal item %u, server day starts at %02d:00 UTC, %d extensions per limited skill",
 		(i32)g_GuildRules.levels.size(), (i32)g_GuildRules.skills.size(), (long long)g_GuildRules.rollCallPoint, (long long)g_GuildRules.donationGoldPerFund, (long long)g_GuildRules.donationUnit,
 		(long long)g_GuildRules.tagChangeCost, (u32)g_GuildRules.medalItem, limits.dayResetHour, limits.skillExtensionMax);
+	LOG("GuildRules :: guild point seasons of %lld s, ranking refreshed every %lld s, %d guild point and %d guild battle reward bands",
+		(long long)limits.pointSeasonSec, (long long)g_GuildRules.rankingRefreshSec, (i32)g_GuildRules.pointRankRewards.size(), (i32)g_GuildRules.rpRankRewards.size());
 	return true;
 }
 
@@ -54,6 +57,7 @@ void GuildRules::ApplyLimits(const GuildLimits& limits)
 	historyMax = limits.historyMax;
 	dayResetHour = limits.dayResetHour;
 	skillExtensionMax = limits.skillExtensionMax;
+	pointSeasonSec = limits.pointSeasonSec;
 }
 
 i32 GuildRules::MemberMax(const GuildRow& guild) const
@@ -348,6 +352,12 @@ bool GuildRules::Load(const wchar* dataDir, const wchar* clientDataDir)
 	}
 
 	if(!LoadGrowth(info)) return false;
+
+	if(info->QueryInt64Attribute("_GuildRankingRefreshTermSec", &rankingRefreshSec) != XML_SUCCESS || rankingRefreshSec < 1 || rankingRefreshSec > GUILD_DAY_SEC) {
+		LOG("ERROR(GuildRules): ST_GUILDINFO needs _GuildRankingRefreshTermSec in 1..%d", (i32)GUILD_DAY_SEC);
+		return false;
+	}
+	if(!LoadRankRewards(clientDataDir)) return false;
 
 	Path filterPath = clientDataDir;
 	PathAppend(filterPath, L"/Design/STRING/mbaFilterName.txt");

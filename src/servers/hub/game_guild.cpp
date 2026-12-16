@@ -478,9 +478,15 @@ void HubGame::RunGuildGmCommand(ClientHandle clientHd, const GmCommand& cmd)
 	const bool historySamples = cmd.args.size() == 1 && cmd.args[0] == 3;
 	const bool growthAmount = cmd.args.size() == 2 && (cmd.args[0] == 4 || cmd.args[0] == 5) && cmd.args[1] > 0 && cmd.args[1] <= GUILD_POINT_MAX;
 	const bool growthNow = cmd.args.size() == 1 && (cmd.args[0] == 6 || cmd.args[0] == 7);
-	if(!cmd.args.empty() && !dissolveNow && !grantEmblem && !historySamples && !growthAmount && !growthNow) {
+	const bool closeSeason = (cmd.args.size() == 1 || cmd.args.size() == 2) && cmd.args[0] == 8;
+	if(!cmd.args.empty() && !dissolveNow && !grantEmblem && !historySamples && !growthAmount && !growthNow && !closeSeason) {
 		SendDbgMsg(clientHd, L"Usage: #guild (show your guild), #guild 1 (dissolve your disbanding guild now), #guild 2 <emblem> (grant an event emblem), #guild 3 (add one history entry of each kind), "
-			L"#guild 4 <points> (add guild points), #guild 5 <fund> (add guild fund), #guild 6 (expire the limited skills now), #guild 7 (forget your roll call of today)");
+			L"#guild 4 <points> (add guild points), #guild 5 <fund> (add guild fund), #guild 6 (expire the limited skills now), #guild 7 (forget your roll call of today), "
+			L"#guild 8 [ranking type] (close the current ranking season now, type 1 guild points)");
+		return;
+	}
+	if(closeSeason) {
+		RunGuildRankGmCommand(clientHd, cmd.args.size() == 2 ? cmd.args[1] : (i64)GuildRankingType::GUILDPOINT);
 		return;
 	}
 	if(growthAmount || growthNow) {
@@ -514,7 +520,7 @@ void HubGame::RunGuildGmCommand(ClientHandle clientHd, const GmCommand& cmd)
 	const GuildMember* owner = guild->FindMember(guild->ownerUID);
 	ASSERT(owner);
 	const i64 left = guild->dissolveAt == 0 ? -1 : guild->dissolveAt - now;
-	SendDbgMsg(clientHd, LFMT(L"Guild %u '%ls' [%ls] master %ls, %d/%d member(s), emblem %d, level %d, %lld points, %lld fund, %d skill(s), dissolves in %lld s (-1 = not disbanding)",
+	SendDbgMsg(clientHd, LFMT(L"Guild %u '%ls' [%ls] master %ls, %d/%d member(s), emblem %d, level %d, %lld points (%lld this season), %lld fund, %d skill(s), dissolves in %lld s (-1 = not disbanding)",
 		guild->guildId, guild->name.data(), guild->tag.data(), owner->nickname.data(), (i32)guild->members.size(), GetGuildRules().MemberMax(*guild), guild->emblemIndex,
-		guild->level, (long long)guild->guildPoint, (long long)guild->fund, (i32)guild->skills.size(), (long long)left));
+		guild->level, (long long)guild->guildPoint, (long long)guild->seasonPoint, (long long)guild->fund, (i32)guild->skills.size(), (long long)left));
 }

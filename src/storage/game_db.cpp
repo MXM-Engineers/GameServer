@@ -272,7 +272,14 @@ static const char* const g_GameMigrations[] = {
 	"	prev_rank_no INTEGER NOT NULL,"
 	"	value BIGINT NOT NULL,"
 	"	PRIMARY KEY(ranking_type, season_no, guild_id)"
-	");"
+	");",
+
+	"ALTER TABLE guilds ADD COLUMN season_point BIGINT NOT NULL DEFAULT 0 CHECK(season_point >= 0);"
+	"ALTER TABLE guild_rank_seasons ADD COLUMN closed INTEGER NOT NULL DEFAULT 0 CHECK(closed IN (0, 1));"
+	"ALTER TABLE guild_rank_entries ADD COLUMN guild_tag TEXT NOT NULL DEFAULT '';"
+	"ALTER TABLE guild_rank_entries ADD COLUMN guild_name TEXT NOT NULL DEFAULT '';"
+	"ALTER TABLE guild_rank_entries ADD COLUMN owner_nickname TEXT NOT NULL DEFAULT '';"
+	"CREATE UNIQUE INDEX guild_rank_entries_rank ON guild_rank_entries(ranking_type, season_no, rank_no);"
 };
 
 bool SqliteGameStore::Open(const char* path)

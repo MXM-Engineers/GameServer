@@ -30,7 +30,9 @@ enum {
 	GUILD_EMBLEM_LEVEL_TOP = 99,
 	GUILD_MEMBERS_MAX = 100,
 	GUILD_DAY_SEC = 86400,
-	GUILD_HOUR_SEC = 3600
+	GUILD_HOUR_SEC = 3600,
+	GUILD_SEASON_MIN_SEC = 60,
+	GUILD_SEASON_MAX_SEC = 366 * 86400
 };
 
 struct GuildLimits
@@ -45,6 +47,7 @@ struct GuildLimits
 	i32 historyMax = 100;
 	i32 dayResetHour = 0;
 	i32 skillExtensionMax = 30;
+	i64 pointSeasonSec = 604800;
 };
 
 struct GuildNameFilter
@@ -95,6 +98,33 @@ struct GuildSkillRule
 	eastl::vector<GuildSkillLevelRule> levels;
 };
 
+enum class GuildRewardType: i32
+{
+	INVALID = -1,
+	GOLD = 0,
+	EXP = 1,
+	LEVELUPCOIN = 2,
+	ITEM = 3,
+	CCOIN = 4,
+	GUILDFUND = 5,
+	DESCRIPTION = 6,
+	SKINPIECE = 7
+};
+
+struct GuildRankRewardItem
+{
+	GuildRewardType type = GuildRewardType::INVALID;
+	u32 itemIndex = 0;
+	i64 amount = 0;
+};
+
+struct GuildRankRewardBand
+{
+	i32 firstRank = 0;
+	i32 lastRank = 0;
+	eastl::vector<GuildRankRewardItem> items;
+};
+
 struct GuildConstraint
 {
 	u8 maxMember = 0;
@@ -128,6 +158,10 @@ struct GuildRules
 	i32 stageCapWeekend = 0;
 	i32 arenaCapWeekday = 0;
 	i32 arenaCapWeekend = 0;
+	i64 rankingRefreshSec = 0;
+	i64 pointSeasonSec = 604800;
+	eastl::vector<GuildRankRewardBand> pointRankRewards;
+	eastl::vector<GuildRankRewardBand> rpRankRewards;
 	eastl::vector<GuildLevelRule> levels;
 	eastl::vector<GuildSkillRule> skills;
 	eastl::vector<i32> validEmblems;
@@ -136,6 +170,10 @@ struct GuildRules
 
 	bool Load(const wchar* dataDir, const wchar* clientDataDir);
 	bool LoadGrowth(const tinyxml2::XMLElement* info);
+	bool LoadRankRewards(const wchar* clientDataDir);
+	const eastl::vector<GuildRankRewardBand>& RankRewards(GuildRankingType type) const;
+	const GuildRankRewardBand* RankRewardFor(GuildRankingType type, i32 rankNo) const;
+	i64 SeasonSec(GuildRankingType type) const;
 	void ApplyLimits(const GuildLimits& limits);
 	bool IsValidEmblem(i32 emblemIndex) const;
 	i32 DefaultEmblem() const;

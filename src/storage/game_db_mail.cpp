@@ -26,7 +26,7 @@ bool SqliteGameStore::ExpireMail(AccountUID accountUID, i64 now)
 	i64 forfeited = 0;
 	{
 		Statement count(db, "SELECT COUNT(*) FROM mails m WHERE m.owner_uid=?1 AND m.mailbox=0 AND m.expire_at IS NOT NULL AND m.expire_at<=?2 "
-			"AND (m.money>0 OR m.ccoin>0 OR EXISTS(SELECT 1 FROM mail_items i WHERE i.mail_id=m.mail_id AND i.taken=0))");
+			"AND (m.money>0 OR m.ccoin>0 OR m.exp>0 OR m.guild_fund>0 OR EXISTS(SELECT 1 FROM mail_items i WHERE i.mail_id=m.mail_id AND i.taken=0))");
 		count.BindInt(1, (u32)accountUID);
 		count.BindInt(2, now);
 		if(count.Step() != StepResult::ROW) return false;
@@ -103,7 +103,8 @@ bool SqliteGameStore::InsertMail(AccountUID owner, i32 inboxCapacity, i64 now, P
 {
 	ASSERT(owner != AccountUID::INVALID);
 	*out = ErrorType::MAIL_WRITE_INVALID_NICKNAME;
-	if(mail->money < 0 || mail->exp < 0 || mail->ccoin < 0 || mail->money > CURRENCY_MAX || mail->ccoin > CURRENCY_MAX) return false;
+	if(mail->money < 0 || mail->exp < 0 || mail->ccoin < 0 || mail->money > CURRENCY_MAX || mail->ccoin > CURRENCY_MAX || mail->guildFund < 0 || mail->guildFund > GUILD_FUND_MAX) return false;
+	if((mail->exp > 0 || mail->guildFund > 0) && mail->kind != MailKind::SYSTEM) return false;
 	if((i32)mail->items.size() > MAIL_MAX_ITEMS) return false;
 	foreach_const(it, mail->items) {
 		if(it->docIndex == ItemDocIndex::INVALID || it->count <= 0 || it->taken) return false;
@@ -197,25 +198,27 @@ bool SqliteGameStore::MoveMail(AccountUID owner, u64 mailId, MailBox to, i64 at)
 	return update.Step() == StepResult::DONE && db.Changes() == 1;
 }
 
-bool SqliteGameStore::TakeMailAttachments(AccountUID owner, u64 mailId, const i32* itemSlots, i32 itemSlotCount, i64 money, i64 ccoin)
+bool SqliteGameStore::TakeMailAttachments(AccountUID owner, u64 mailId, const i32* itemSlots, i32 itemSlotCount, i64 money, i64 ccoin, i64 exp, i64 guildFund)
 {
 	ASSERT(owner != AccountUID::INVALID);
-	if(money < 0 || ccoin < 0 || itemSlotCount < 0) return false;
+	if(money < 0 || ccoin < 0 || exp < 0 || guildFund < 0 || itemSlotCount < 0) return false;
 
 	{
-		Statement select(db, "SELECT money, ccoin FROM mails WHERE mail_id=?1 AND owner_uid=?2 AND mailbox IN (0, 1)");
+		Statement select(db, "SELECT money, ccoin, exp, guild_fund FROM mails WHERE mail_id=?1 AND owner_uid=?2 AND mailbox IN (0, 1)");
 		select.BindInt(1, (i64)mailId);
 		select.BindInt(2, (u32)owner);
 		if(select.Step() != StepResult::ROW) return false;
-		if(select.ColumnInt(0) < money || select.ColumnInt(1) < ccoin) return false;
+		if(select.ColumnInt(0) < money || select.ColumnInt(1) < ccoin || select.ColumnInt(2) < exp || select.ColumnInt(3) < guildFund) return false;
 	}
 
-	if(money > 0 || ccoin > 0) {
-		Statement update(db, "UPDATE mails SET money=money-?3, ccoin=ccoin-?4 WHERE mail_id=?1 AND owner_uid=?2");
+	if(money > 0 || ccoin > 0 || exp > 0 || guildFund > 0) {
+		Statement update(db, "UPDATE mails SET money=money-?3, ccoin=ccoin-?4, exp=exp-?5, guild_fund=guild_fund-?6 WHERE mail_id=?1 AND owner_uid=?2");
 		update.BindInt(1, (i64)mailId);
 		update.BindInt(2, (u32)owner);
 		update.BindInt(3, money);
 		update.BindInt(4, ccoin);
+		update.BindInt(5, exp);
+		update.BindInt(6, guildFund);
 		if(update.Step() != StepResult::DONE || db.Changes() != 1) return false;
 	}
 

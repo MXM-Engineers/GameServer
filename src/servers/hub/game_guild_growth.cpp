@@ -22,8 +22,9 @@ void HubGame::SendGuildPointAndFundToMembers(const GuildRow& guild)
 {
 	const i64 at = FriendWireTime(GuildNow());
 	const i64 points = guild.guildPoint;
+	const i64 seasonal = guild.seasonPoint;
 	const i64 fund = guild.fund;
-	SendToGuild(guild, AccountUID::INVALID, [this, at, points, fund](ClientHandle hd) { replication.SendGuildPointAndFund(hd, at, points, points, fund); });
+	SendToGuild(guild, AccountUID::INVALID, [this, at, points, seasonal, fund](ClientHandle hd) { replication.SendGuildPointAndFund(hd, at, points, seasonal, fund); });
 }
 
 void HubGame::SendGuildConstraintToMembers(const GuildRow& guild)
@@ -73,6 +74,7 @@ i64 HubGame::AddGuildPoints(u32 guildId, AccountUID memberUID, i64 points, Guild
 
 	const i32 prevLevel = guild->level;
 	guild->guildPoint += add;
+	guild->seasonPoint += add;
 	guild->level = eastl::max(prevLevel, rules.LevelForPoints(guild->guildPoint));
 	if(source == GuildPointSource::STAGE) guild->dailyStagePoint += (i32)add;
 	if(source == GuildPointSource::ARENA) guild->dailyArenaPoint += (i32)add;

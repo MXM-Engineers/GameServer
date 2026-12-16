@@ -596,3 +596,15 @@ inline bool ValidatePacket<Cl::CQ_EditGuildTag>(const void* packetData, i32 pack
 {
 	return ValidateSingleWideString(packetData, packetSize);
 }
+
+template<>
+inline bool ValidatePacket<Cl::CQ_GetGuildRank>(const void* packetData, i32 packetSize)
+{
+	return ValidateWideStringThenBytes(packetData, packetSize, sizeof(u8) + sizeof(u16), 0);
+}
+
+template<>
+inline bool ValidatePacket<Cl::CQ_SearchGuild>(const void* packetData, i32 packetSize)
+{
+	return ValidateWideStringThenBytes(packetData, packetSize, 0, sizeof(u8) * 13 + sizeof(u32) + sizeof(u8));
+}

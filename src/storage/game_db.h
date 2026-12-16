@@ -43,7 +43,7 @@ struct SqliteGameStore: GameStoreBackend
 	bool InsertMail(AccountUID owner, i32 inboxCapacity, i64 now, ProfileMail* mail, ErrorType* out) override;
 	bool MarkMailRead(AccountUID owner, u64 mailId) override;
 	bool MoveMail(AccountUID owner, u64 mailId, MailBox to, i64 at) override;
-	bool TakeMailAttachments(AccountUID owner, u64 mailId, const i32* itemSlots, i32 itemSlotCount, i64 money, i64 ccoin) override;
+	bool TakeMailAttachments(AccountUID owner, u64 mailId, const i32* itemSlots, i32 itemSlotCount, i64 money, i64 ccoin, i64 exp, i64 guildFund) override;
 	bool AddMailReport(AccountUID reporter, u64 mailId, i64 at) override;
 
 	bool LoadGuilds(eastl::vector<GuildRow>* out) override;
@@ -79,6 +79,9 @@ struct SqliteGameStore: GameStoreBackend
 	bool ExpireGuildSkills(i64 now) override;
 	bool RemoveGuildLimitedSkills(u32 guildId) override;
 	bool ChangeGuildTag(u32 guildId, const WideString& tag, i64 cost, AccountUID master, i64 at) override;
+	bool LoadGuildRankSeasons(eastl::vector<GuildRankSeason>* out) override;
+	bool OpenGuildRankSeason(const GuildRankSeason& season) override;
+	bool CloseGuildRankSeason(const GuildRankSeason& closed, const GuildRankSeason& next) override;
 
 private:
 	bool SeedMasters(AccountUID accountUID, i64 now, const ProfileSeed& seed);
@@ -109,4 +112,5 @@ private:
 	bool SetGuildText(u32 guildId, const char* sql, const WideString& text, i32 maxLen);
 	bool GuildOfAccount(AccountUID accountUID, u32* outGuildId);
 	bool RemoveApplicationsOf(AccountUID accountUID);
+	bool InsertGuildRankSeason(const GuildRankSeason& season);
 };

@@ -6,6 +6,7 @@
 #include <servers/hub/mail.h>
 #include <servers/hub/level.h>
 #include <servers/hub/guild.h>
+#include <servers/hub/guild_rank.h>
 #include <EASTL/vector.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -2248,7 +2249,7 @@ static void TestMailTakeAttachments()
 		store.QueueWrite("Count", [&](GameStoreBackend&) { ledgerBefore = CountLedger(backend, BOB); return true; });
 
 		MailTakePlan plan;
-		CHECK(PlanMailTake(g_Catalogue, bob, sent.mail.mailId, store.ItemUIDs(), &plan) == ErrorType::SUCCESS);
+		CHECK(PlanMailTake(g_Catalogue, bob, sent.mail.mailId, MailTakeGuild(), store.ItemUIDs(), &plan) == ErrorType::SUCCESS);
 		CHECK(plan.money == 500 && plan.ccoin == 7 && plan.items.size() == 3 && plan.taken.size() == 2 && plan.remain.empty());
 		CHECK(plan.slots.size() == 2);
 		if(plan.items.size() == 3) {
@@ -2266,8 +2267,8 @@ static void TestMailTakeAttachments()
 		store.QueueWrite("Count", [&](GameStoreBackend&) { ledgerAfter = CountLedger(backend, BOB); return LastLedger(backend, BOB, &last); });
 
 		MailTakePlan again;
-		CHECK(PlanMailTake(g_Catalogue, bob, sent.mail.mailId, store.ItemUIDs(), &again) == ErrorType::MAIL_GET_ATTACHMENT_NO_ATTACHMENT);
-		CHECK(PlanMailTake(g_Catalogue, bob, 4242, store.ItemUIDs(), &again) == ErrorType::MAIL_GET_ATTACHMENT_NO_ATTACHMENT);
+		CHECK(PlanMailTake(g_Catalogue, bob, sent.mail.mailId, MailTakeGuild(), store.ItemUIDs(), &again) == ErrorType::MAIL_GET_ATTACHMENT_NO_ATTACHMENT);
+		CHECK(PlanMailTake(g_Catalogue, bob, 4242, MailTakeGuild(), store.ItemUIDs(), &again) == ErrorType::MAIL_GET_ATTACHMENT_NO_ATTACHMENT);
 
 		store.Shutdown();
 		CHECK(store.FailedJobCount() == 0);
@@ -2324,11 +2325,11 @@ static void TestMailTakePartialAndRefused()
 
 	const u32 seqBefore = uids.LastSeq();
 	MailTakePlan refused;
-	CHECK(PlanMailTake(g_Catalogue, carol, gearOnly.mail.mailId, uids, &refused) == ErrorType::MAIL_GET_ATTACHMENT_NOT_ENOUGH_INVENTORY);
+	CHECK(PlanMailTake(g_Catalogue, carol, gearOnly.mail.mailId, MailTakeGuild(), uids, &refused) == ErrorType::MAIL_GET_ATTACHMENT_NOT_ENOUGH_INVENTORY);
 	CHECK(refused.taken.empty() && refused.remain.size() == 1 && uids.LastSeq() == seqBefore);
 
 	MailTakePlan partial;
-	CHECK(PlanMailTake(g_Catalogue, carol, mixed.mail.mailId, uids, &partial) == ErrorType::SUCCESS);
+	CHECK(PlanMailTake(g_Catalogue, carol, mixed.mail.mailId, MailTakeGuild(), uids, &partial) == ErrorType::SUCCESS);
 	CHECK(partial.taken.size() == 1 && partial.taken[0].docIndex == (ItemDocIndex)JUKEBOX_COIN && partial.taken[0].count == 3);
 	CHECK(partial.remain.size() == 1 && partial.remain[0].docIndex == (ItemDocIndex)NORMAL_ATT_GEAR);
 	CHECK(partial.slots.size() == 1 && partial.slots[0] == 1);
@@ -2377,7 +2378,7 @@ static void TestMailTakeTopsUpStacks()
 	CHECK(carol.FindItem(low.uid) && carol.FindItem(low.uid)->count == 90);
 
 	MailTakePlan plan;
-	CHECK(PlanMailTake(g_Catalogue, carol, sent.mail.mailId, uids, &plan) == ErrorType::SUCCESS);
+	CHECK(PlanMailTake(g_Catalogue, carol, sent.mail.mailId, MailTakeGuild(), uids, &plan) == ErrorType::SUCCESS);
 	CHECK(plan.taken.size() == 2 && plan.remain.empty() && plan.slots.size() == 2);
 	CHECK(plan.grown.size() == 1 && plan.grown[0].uid == low.uid && plan.grown[0].count == 9);
 	CHECK(plan.items.size() == 1 && plan.items[0].count == 6 && plan.items[0].slot == InventorySlot(tab, 1));
@@ -2412,7 +2413,7 @@ static void TestMailTakeRollsBack()
 	dave.AddMail(sent.mail);
 
 	MailTakePlan plan;
-	CHECK(PlanMailTake(g_Catalogue, dave, sent.mail.mailId, store.ItemUIDs(), &plan) == ErrorType::SUCCESS);
+	CHECK(PlanMailTake(g_Catalogue, dave, sent.mail.mailId, MailTakeGuild(), store.ItemUIDs(), &plan) == ErrorType::SUCCESS);
 	CHECK(plan.items.size() == 1);
 	if(plan.items.size() != 1) {
 		store.Shutdown();
@@ -2465,7 +2466,7 @@ static void TestAccountLevelMigration()
 	{
 		SqliteGameStore backend;
 		CHECK(backend.Open(path));
-		CHECK(SchemaVersionOf(backend.db) == 9);
+		CHECK(SchemaVersionOf(backend.db) == 10);
 		PlayerProfile profile;
 		CHECK(LoadIn(backend, uid, RetailSeed(), &profile));
 		CHECK(profile.accountLevel == 1 && profile.accountExp == 0);
@@ -2479,7 +2480,7 @@ static void TestAccountLevelMigration()
 	{
 		SqliteGameStore backend;
 		CHECK(backend.Open(path));
-		CHECK(SchemaVersionOf(backend.db) == 9);
+		CHECK(SchemaVersionOf(backend.db) == 10);
 		PlayerProfile profile;
 		CHECK(LoadIn(backend, uid, RetailSeed(), &profile));
 		CHECK(profile.accountLevel == 1 && profile.accountExp == 0);
@@ -2820,7 +2821,7 @@ static void TestGuildMigration()
 	{
 		SqliteGameStore backend;
 		CHECK(backend.Open(path));
-		CHECK(SchemaVersionOf(backend.db) == 9);
+		CHECK(SchemaVersionOf(backend.db) == 10);
 		CHECK(CountRows(backend.db, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name LIKE 'guild%'") == ARRAY_COUNT(GUILD_TABLES));
 		PlayerProfile profile;
 		CHECK(LoadIn(backend, AccountUID(80), RetailSeed(), &profile));
@@ -2832,7 +2833,7 @@ static void TestGuildMigration()
 	{
 		SqliteGameStore backend;
 		CHECK(backend.Open(path));
-		CHECK(SchemaVersionOf(backend.db) == 9);
+		CHECK(SchemaVersionOf(backend.db) == 10);
 		CHECK(CountRows(backend.db, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name LIKE 'guild%'") == ARRAY_COUNT(GUILD_TABLES));
 		PlayerProfile profile;
 		CHECK(LoadIn(backend, AccountUID(80), RetailSeed(), &profile));
@@ -2846,6 +2847,14 @@ static void TestGuildMigration()
 		CHECK(!backend.db.Exec("INSERT INTO guild_classes(guild_id, class_id, class_type, icon_index, name, rights) VALUES(1, 1, 1, 0, 'x', 0)"));
 		CHECK(backend.db.Exec("INSERT INTO guilds(guild_id, name, name_key, tag, emblem_index, owner_uid, created_at) VALUES(1, 'Ab', 'ab', 'AB', 100000, 80, 1)"));
 		CHECK(!backend.db.Exec("INSERT INTO guilds(guild_id, name, name_key, tag, emblem_index, owner_uid, created_at) VALUES(2, 'AB', 'ab', 'AB', 100000, 81, 1)"));
+		CHECK(CountRows(backend.db, "SELECT season_point FROM guilds WHERE guild_id=1") == 0);
+		CHECK(!backend.db.Exec("UPDATE guilds SET season_point=-1 WHERE guild_id=1"));
+		CHECK(!backend.db.Exec("INSERT INTO guild_rank_seasons(ranking_type, season_no, begin_at, end_at, closed) VALUES(1, 1, 1, 2, 2)"));
+		CHECK(backend.db.Exec("INSERT INTO guild_rank_seasons(ranking_type, season_no, begin_at, end_at) VALUES(1, 1, 1, 2)"));
+		CHECK(CountRows(backend.db, "SELECT closed FROM guild_rank_seasons") == 0);
+		CHECK(backend.db.Exec("INSERT INTO guild_rank_entries(ranking_type, season_no, guild_id, rank_no, prev_rank_no, value) VALUES(1, 1, 1, 1, 0, 5)"));
+		CHECK(!backend.db.Exec("INSERT INTO guild_rank_entries(ranking_type, season_no, guild_id, rank_no, prev_rank_no, value) VALUES(1, 1, 2, 1, 0, 5)"));
+		CHECK(CountRows(backend.db, "SELECT COUNT(*) FROM guild_rank_entries WHERE guild_tag='' AND guild_name='' AND owner_nickname=''") == 1);
 		backend.Close();
 	}
 
@@ -4611,6 +4620,457 @@ static void TestGuildGrowthAcrossRestart()
 	RemoveDatabase(path);
 }
 
+static void TestGuildRankRulesFromGamedata()
+{
+	CHECK(g_GuildRules.rankingRefreshSec == 7);
+	CHECK(g_GuildRules.pointSeasonSec == 604800);
+	CHECK(g_GuildRules.SeasonSec(GuildRankingType::GUILDPOINT) == 604800);
+	CHECK(g_GuildRules.pointRankRewards.size() == 11);
+	CHECK(g_GuildRules.rpRankRewards.size() == 5);
+	const GuildRankRewardBand* first = g_GuildRules.RankRewardFor(GuildRankingType::GUILDPOINT, 1);
+	CHECK(first && first->firstRank == 1 && first->lastRank == 1 && first->items.size() == 3);
+	if(first && first->items.size() == 3) {
+		CHECK(first->items[0].type == GuildRewardType::GUILDFUND && first->items[0].amount == 5000);
+		CHECK(first->items[1].type == GuildRewardType::GOLD && first->items[1].amount == 50000);
+		CHECK(first->items[2].type == GuildRewardType::EXP && first->items[2].amount == 5000);
+	}
+	const GuildRankRewardBand* seventh = g_GuildRules.RankRewardFor(GuildRankingType::GUILDPOINT, 7);
+	CHECK(seventh && seventh->firstRank == 6 && seventh->lastRank == 10 && seventh->items[0].amount == 500);
+	CHECK(g_GuildRules.RankRewardFor(GuildRankingType::GUILDPOINT, 99999) != nullptr);
+	CHECK(g_GuildRules.RankRewardFor(GuildRankingType::GUILDPOINT, 100000) == nullptr);
+	CHECK(g_GuildRules.RankRewardFor(GuildRankingType::GUILDPOINT, 0) == nullptr);
+	const GuildRankRewardBand* rp = g_GuildRules.RankRewardFor(GuildRankingType::GUILDRP, 11);
+	CHECK(rp && rp->items.size() == 1 && rp->items[0].type == GuildRewardType::CCOIN && rp->items[0].amount == 132);
+	CHECK(g_GuildRules.RankRewardFor(GuildRankingType::GUILDRP, 501) == nullptr);
+	CHECK(GuildRankingTypeValid(1) && GuildRankingTypeValid(2) && !GuildRankingTypeValid(0) && !GuildRankingTypeValid(3));
+
+	GuildLimits limits;
+	CHECK(GuildLimitsValid(limits));
+	limits.pointSeasonSec = 59;
+	CHECK(!GuildLimitsValid(limits));
+	limits.pointSeasonSec = (i64)GUILD_SEASON_MAX_SEC + 1;
+	CHECK(!GuildLimitsValid(limits));
+}
+
+static GuildRegistry RankRegistry()
+{
+	GuildRegistry registry;
+	GuildRow alpha = MakeGuild(1, L"Alpha Guild", ALICE);
+	alpha.tag = L"ALP";
+	alpha.members[0].nickname = L"Alice";
+	alpha.members.push_back(Member(CAROL, L"Carol", GUILD_REGULAR_CLASS_ID));
+	alpha.level = 3;
+	alpha.joinType = GuildJoinType::APPROVAL;
+	alpha.interest = 0x03;
+	alpha.seasonPoint = 500;
+	alpha.guildPoint = 6000;
+	GuildRow beta = MakeGuild(2, L"Beta Squad", BOB);
+	beta.tag = L"BET";
+	beta.members[0].nickname = L"Bob";
+	beta.level = 1;
+	beta.joinType = GuildJoinType::PUBLIC;
+	beta.interest = 0x04;
+	beta.seasonPoint = 900;
+	beta.guildPoint = 900;
+	GuildRow gamma = MakeGuild(3, L"Gamma alphas", DAVE);
+	gamma.tag = L"GAM";
+	gamma.members[0].nickname = L"Dave";
+	gamma.level = 2;
+	gamma.joinType = GuildJoinType::PRIVATE;
+	gamma.interest = 0x01;
+	gamma.seasonPoint = 500;
+	gamma.guildPoint = 2000;
+	gamma.rp = 7;
+	GuildRow delta = MakeGuild(4, L"Delta", AccountUID(105));
+	delta.tag = L"DEL";
+	delta.members[0].nickname = L"Eve";
+	delta.dissolveAt = 9999;
+	eastl::vector<GuildRow> rows;
+	rows.push_back(alpha);
+	rows.push_back(beta);
+	rows.push_back(gamma);
+	rows.push_back(delta);
+	registry.Load(&rows);
+	return registry;
+}
+
+static void TestGuildRankingRules()
+{
+	GuildRegistry registry = RankRegistry();
+
+	eastl::vector<GuildRankEntry> ranking;
+	GuildBuildRanking(registry, GuildRankingType::GUILDPOINT, nullptr, &ranking);
+	CHECK(ranking.size() == 3);
+	if(ranking.size() == 3) {
+		CHECK(ranking[0].guildId == 2 && ranking[0].rankNo == 1 && ranking[0].value == 900 && ranking[0].prevRankNo == 0);
+		CHECK(ranking[1].guildId == 1 && ranking[1].rankNo == 2 && ranking[1].value == 500);
+		CHECK(ranking[2].guildId == 3 && ranking[2].rankNo == 3);
+		CHECK(ranking[0].tag == WideString(L"BET") && ranking[0].name == WideString(L"Beta Squad") && ranking[0].ownerNickname == WideString(L"Bob"));
+	}
+	GuildRankSeason previous;
+	previous.type = GuildRankingType::GUILDPOINT;
+	previous.seasonNo = 1;
+	previous.closed = true;
+	GuildRankEntry old;
+	old.guildId = 1;
+	old.rankNo = 1;
+	previous.entries.push_back(old);
+	old.guildId = 3;
+	old.rankNo = 2;
+	previous.entries.push_back(old);
+	GuildBuildRanking(registry, GuildRankingType::GUILDPOINT, &previous, &ranking);
+	CHECK(ranking.size() == 3 && ranking[0].prevRankNo == 0 && ranking[1].prevRankNo == 1 && ranking[2].prevRankNo == 2);
+	CHECK(GuildRankEntryOf(ranking, 3) && GuildRankEntryOf(ranking, 3)->rankNo == 3 && !GuildRankEntryOf(ranking, 9));
+	GuildBuildRanking(registry, GuildRankingType::GUILDRP, nullptr, &ranking);
+	CHECK(ranking.size() == 1 && ranking[0].guildId == 3 && ranking[0].value == 7);
+
+	GuildPage page = GuildPageOf(0, 1, 6);
+	CHECK(page.pageNo == 1 && page.maxPage == 1 && page.first == 0 && page.count == 0);
+	page = GuildPageOf(13, 3, 6);
+	CHECK(page.pageNo == 3 && page.maxPage == 3 && page.first == 12 && page.count == 1);
+	page = GuildPageOf(13, 9, 6);
+	CHECK(page.pageNo == 3 && page.count == 1);
+	page = GuildPageOf(12, 2, 6);
+	CHECK(page.pageNo == 2 && page.maxPage == 2 && page.first == 6 && page.count == 6);
+	page = GuildPageOf(5, 0, 8);
+	CHECK(page.pageNo == 1 && page.count == 5);
+
+	const u8 none[7] = { 0, 0, 0, 0, 0, 0, 0 };
+	const u8 pve[7] = { 1, 0, 0, 0, 0, 0, 0 };
+	const u8 pvp[7] = { 0, 0, 1, 0, 0, 0, 0 };
+	const u8 bad[7] = { 2, 0, 0, 0, 0, 0, 0 };
+	GuildSearchQuery query;
+	CHECK(GuildSearchQueryFrom(L"a", 1, 0, 0, 1, 10, none, &query) == ErrorType::GUILD_PARAMETER_ERROR);
+	CHECK(GuildSearchQueryFrom(L" a ", 3, 0, 0, 1, 10, none, &query) == ErrorType::GUILD_PARAMETER_ERROR);
+	CHECK(GuildSearchQueryFrom(L"al", 2, 0, 0, 1, 10, bad, &query) == ErrorType::GUILD_PARAMETER_ERROR);
+	CHECK(GuildSearchQueryFrom(L"al", 2, 1, 0, 5, 2, none, &query) == ErrorType::GUILD_PARAMETER_ERROR);
+	CHECK(GuildSearchQueryFrom(L"al", 2, 2, 0, 1, 2, none, &query) == ErrorType::GUILD_PARAMETER_ERROR);
+	CHECK(GuildSearchQueryFrom(L"a\x01", 2, 0, 0, 1, 2, none, &query) == ErrorType::GUILD_PARAMETER_ERROR);
+	CHECK(GuildSearchQueryFrom(L" AL ", 4, 0, 1, 0, 0, none, &query) == ErrorType::SUCCESS && query.word == WideString(L"al") && !query.useInterest && !query.useLevel);
+
+	eastl::vector<const GuildRow*> found;
+	GuildSearch(registry, query, &found);
+	CHECK(found.size() == 2 && found[0]->guildId == 1 && found[1]->guildId == 3);
+	CHECK(GuildSearchQueryFrom(L"bet", 3, 0, 0, 0, 0, none, &query) == ErrorType::SUCCESS);
+	GuildSearch(registry, query, &found);
+	CHECK(found.size() == 1 && found[0]->guildId == 2);
+	CHECK(GuildSearchQueryFrom(L"de", 2, 0, 0, 0, 0, none, &query) == ErrorType::SUCCESS);
+	GuildSearch(registry, query, &found);
+	CHECK(found.empty());
+	CHECK(GuildSearchQueryFrom(L"al", 2, 1, 0, 2, 2, none, &query) == ErrorType::SUCCESS);
+	GuildSearch(registry, query, &found);
+	CHECK(found.size() == 1 && found[0]->guildId == 3);
+	CHECK(GuildSearchQueryFrom(L"al", 2, 0, 1, 0, 0, pvp, &query) == ErrorType::SUCCESS && query.useInterest && query.interest == 0x04);
+	GuildSearch(registry, query, &found);
+	CHECK(found.empty());
+	CHECK(GuildSearchQueryFrom(L"al", 2, 0, 1, 0, 0, pve, &query) == ErrorType::SUCCESS);
+	GuildSearch(registry, query, &found);
+	CHECK(found.size() == 2);
+
+	GuildRecommend(g_GuildRules, registry, CAROL, 8, &found);
+	CHECK(found.size() == 1 && found[0]->guildId == 2);
+	GuildRecommend(g_GuildRules, registry, AccountUID(110), 8, &found);
+	CHECK(found.size() == 2 && found[0]->guildId == 2 && found[1]->guildId == 1);
+	GuildRecommend(g_GuildRules, registry, AccountUID(110), 1, &found);
+	CHECK(found.size() == 1 && found[0]->guildId == 2);
+	GuildRecommend(g_GuildRules, registry, AccountUID(110), 0, &found);
+	CHECK(found.empty());
+	GuildRow* beta = registry.Find(2);
+	for(u32 uid = 200; (i32)beta->members.size() < g_GuildRules.MemberMax(*beta); uid++) {
+		beta->members.push_back(Member(AccountUID(uid), L"Filler", GUILD_REGULAR_CLASS_ID));
+	}
+	GuildRecommend(g_GuildRules, registry, AccountUID(110), 8, &found);
+	CHECK(found.size() == 1 && found[0]->guildId == 1);
+}
+
+static void TestGuildRankBookAndRewards()
+{
+	GuildRegistry registry = RankRegistry();
+	GuildRankBook book;
+	CHECK(!book.Current(GuildRankingType::GUILDPOINT) && !book.LastClosed(GuildRankingType::GUILDPOINT));
+	book.seasons.push_back(GuildFirstSeason(GuildRankingType::GUILDPOINT, 1000, 600));
+	const GuildRankSeason* current = book.Current(GuildRankingType::GUILDPOINT);
+	CHECK(current && current->seasonNo == 1 && current->beginAt == 1000 && current->endAt == 1600 && !current->closed);
+	CHECK(!book.Current(GuildRankingType::GUILDRP));
+
+	eastl::vector<GuildRankEntry> ranking;
+	GuildBuildRanking(registry, GuildRankingType::GUILDPOINT, book.LastClosed(GuildRankingType::GUILDPOINT), &ranking);
+	GuildRankSeason closed, next;
+	book.Close(GuildRankingType::GUILDPOINT, 1300, 600, ranking, &closed, &next);
+	CHECK(closed.closed && closed.seasonNo == 1 && closed.endAt == 1300 && closed.entries.size() == 3);
+	CHECK(next.seasonNo == 2 && next.beginAt == 1300 && next.endAt == 1900 && !next.closed);
+	CHECK(book.Current(GuildRankingType::GUILDPOINT)->seasonNo == 2);
+	CHECK(book.LastClosed(GuildRankingType::GUILDPOINT)->seasonNo == 1);
+	CHECK(book.Find(GuildRankingType::GUILDPOINT, 1) && book.Find(GuildRankingType::GUILDPOINT, 1)->entries.size() == 3);
+	CHECK(!book.Find(GuildRankingType::GUILDPOINT, 3) && !book.Find(GuildRankingType::GUILDRP, 1));
+	eastl::vector<const GuildRankSeason*> recent;
+	book.Recent(GuildRankingType::GUILDPOINT, 20, &recent);
+	CHECK(recent.size() == 2 && recent[0]->seasonNo == 2 && recent[1]->seasonNo == 1);
+	book.Recent(GuildRankingType::GUILDPOINT, 1, &recent);
+	CHECK(recent.size() == 1 && recent[0]->seasonNo == 2);
+
+	eastl::vector<GuildRankRewardMail> mails;
+	GuildRankRewardMails(g_GuildRules, closed, registry, &mails);
+	CHECK(mails.size() == 4);
+	if(mails.size() == 4) {
+		CHECK(mails[0].nickname == WideString(L"Bob") && mails[0].mail.guildFund == 5000 && mails[0].mail.money == 50000 && mails[0].mail.exp == 5000 && mails[0].mail.ccoin == 0);
+		CHECK(mails[1].nickname == WideString(L"Alice") && mails[1].mail.guildFund == 3000 && mails[1].mail.money == 30000 && mails[1].mail.exp == 4000);
+		CHECK(mails[2].nickname == WideString(L"Carol") && mails[2].mail.guildFund == 0 && mails[2].mail.money == 30000 && mails[2].mail.exp == 4000);
+		CHECK(mails[3].nickname == WideString(L"Dave") && mails[3].mail.guildFund == 2000 && mails[3].mail.money == 10000 && mails[3].mail.exp == 3000);
+		CHECK(mails[0].mail.gm && mails[0].mail.subject == WideString(L"Guild ranking reward has arrived!"));
+		CHECK(mails[0].mail.content.find(L"rank 1") != WideString::npos && mails[0].mail.content.find(L"Guild Master") != WideString::npos);
+		CHECK(mails[2].mail.content.find(L"Guild Master") == WideString::npos);
+	}
+	registry.Remove(3);
+	GuildRankRewardMails(g_GuildRules, closed, registry, &mails);
+	CHECK(mails.size() == 3);
+
+	GuildRankSeason rpSeason;
+	rpSeason.type = GuildRankingType::GUILDRP;
+	rpSeason.seasonNo = 1;
+	rpSeason.closed = true;
+	GuildRankEntry e;
+	e.guildId = 1;
+	e.rankNo = 4;
+	e.value = 5;
+	rpSeason.entries.push_back(e);
+	e.guildId = 2;
+	e.rankNo = 501;
+	rpSeason.entries.push_back(e);
+	GuildRankRewardMails(g_GuildRules, rpSeason, registry, &mails);
+	CHECK(mails.size() == 2 && mails[0].mail.ccoin == 660 && mails[1].mail.ccoin == 660 && mails[0].mail.guildFund == 0 && mails[0].mail.money == 0);
+}
+
+static GuildRankSeason SeasonOf(GuildRankingType type, i32 seasonNo, i64 beginAt, i64 endAt)
+{
+	GuildRankSeason s;
+	s.type = type;
+	s.seasonNo = seasonNo;
+	s.beginAt = beginAt;
+	s.endAt = endAt;
+	return s;
+}
+
+static void TestGuildRankSeasonsInStore()
+{
+	SqliteGameStore backend;
+	OpenSocial(&backend);
+	GiveGold(backend, ALICE, 18000);
+	GiveGold(backend, BOB, 18000);
+	u32 alpha = 0;
+	u32 beta = 0;
+	CHECK(CreateGuildIn(backend, ALICE, Creation(L"Alpha", L"ALP"), &alpha) == ErrorType::SUCCESS);
+	CHECK(CreateGuildIn(backend, BOB, Creation(L"Beta", L"BET"), &beta) == ErrorType::SUCCESS);
+
+	eastl::vector<GuildRankSeason> seasons;
+	CHECK(InJob(backend, [&]() { return backend.LoadGuildRankSeasons(&seasons); }) && seasons.empty());
+	CHECK(!InJob(backend, [&]() { return backend.OpenGuildRankSeason(SeasonOf(GuildRankingType::GUILDPOINT, 2, 1000, 2000)); }));
+	CHECK(!InJob(backend, [&]() { return backend.OpenGuildRankSeason(SeasonOf(GuildRankingType::INVALID, 1, 1000, 2000)); }));
+	CHECK(!InJob(backend, [&]() { return backend.OpenGuildRankSeason(SeasonOf(GuildRankingType::GUILDPOINT, 1, 1000, 999)); }));
+	CHECK(InJob(backend, [&]() { return backend.OpenGuildRankSeason(SeasonOf(GuildRankingType::GUILDPOINT, 1, 1000, 2000)); }));
+	CHECK(!InJob(backend, [&]() { return backend.OpenGuildRankSeason(SeasonOf(GuildRankingType::GUILDPOINT, 2, 2000, 3000)); }));
+	CHECK(InJob(backend, [&]() { return backend.OpenGuildRankSeason(SeasonOf(GuildRankingType::GUILDRP, 1, 1000, 2000)); }));
+
+	CHECK(InJob(backend, [&]() { return backend.AddGuildPoints(alpha, ALICE, 50, GuildPointSource::ROLLCALL, 100, 1); }));
+	CHECK(InJob(backend, [&]() { return backend.AddGuildPoints(alpha, AccountUID::INVALID, 300, GuildPointSource::GM, 100, 1); }));
+	CHECK(InJob(backend, [&]() { return backend.AddGuildPoints(beta, AccountUID::INVALID, 900, GuildPointSource::GM, 100, 1); }));
+	CHECK(GuildIntOf(backend, FMT("SELECT season_point FROM guilds WHERE guild_id=%u", alpha)) == 350);
+	CHECK(backend.db.Exec(FMT("UPDATE guilds SET rp=4 WHERE guild_id=%u", beta)));
+	eastl::vector<GuildRow> guilds;
+	CHECK(LoadGuildsIn(backend, &guilds) && guilds.size() == 2 && guilds[0].seasonPoint == 350 && guilds[1].seasonPoint == 900);
+
+	guilds[0].members[0].nickname = L"Alice";
+	guilds[1].members[0].nickname = L"Bob";
+	GuildRegistry registry;
+	registry.Load(&guilds);
+	GuildRankBook book;
+	CHECK(InJob(backend, [&]() { return backend.LoadGuildRankSeasons(&seasons); }) && seasons.size() == 2);
+	book.Load(&seasons);
+	eastl::vector<GuildRankEntry> ranking;
+	GuildBuildRanking(registry, GuildRankingType::GUILDPOINT, nullptr, &ranking);
+	CHECK(ranking.size() == 2 && ranking[0].guildId == beta && ranking[1].guildId == alpha);
+	GuildRankSeason closed, next;
+	book.Close(GuildRankingType::GUILDPOINT, 1500, 1000, ranking, &closed, &next);
+
+	GuildRankSeason wrong = closed;
+	wrong.entries[0].rankNo = 2;
+	CHECK(!InJob(backend, [&]() { return backend.CloseGuildRankSeason(wrong, next); }));
+	wrong = closed;
+	wrong.closed = false;
+	CHECK(!InJob(backend, [&]() { return backend.CloseGuildRankSeason(wrong, next); }));
+	GuildRankSeason badNext = next;
+	badNext.seasonNo = 3;
+	CHECK(!InJob(backend, [&]() { return backend.CloseGuildRankSeason(closed, badNext); }));
+	CHECK(GuildIntOf(backend, FMT("SELECT season_point FROM guilds WHERE guild_id=%u", alpha)) == 350);
+	CHECK(InJob(backend, [&]() { return backend.CloseGuildRankSeason(closed, next); }));
+	CHECK(!InJob(backend, [&]() { return backend.CloseGuildRankSeason(closed, next); }));
+	CHECK(GuildIntOf(backend, "SELECT COUNT(*) FROM guilds WHERE season_point<>0") == 0);
+	CHECK(GuildIntOf(backend, FMT("SELECT guild_point FROM guilds WHERE guild_id=%u", alpha)) == 350);
+	CHECK(GuildIntOf(backend, FMT("SELECT rp FROM guilds WHERE guild_id=%u", beta)) == 4);
+	CHECK(GuildIntOf(backend, "SELECT COUNT(*) FROM guild_rank_entries WHERE ranking_type=1 AND season_no=1") == 2);
+	CHECK(!backend.db.Exec(FMT("INSERT INTO guild_rank_entries(ranking_type, season_no, guild_id, rank_no, prev_rank_no, value) VALUES(1, 1, 99, 2, 0, 5)")));
+
+	CHECK(InJob(backend, [&]() { return backend.LoadGuildRankSeasons(&seasons); }));
+	CHECK(seasons.size() == 3);
+	if(seasons.size() == 3) {
+		CHECK(seasons[0].type == GuildRankingType::GUILDPOINT && seasons[0].seasonNo == 1 && seasons[0].closed && seasons[0].endAt == 1500 && seasons[0].entries.size() == 2);
+		CHECK(seasons[0].entries[0].guildId == beta && seasons[0].entries[0].value == 900 && seasons[0].entries[0].tag == WideString(L"BET") && seasons[0].entries[0].ownerNickname == WideString(L"Bob"));
+		CHECK(seasons[1].type == GuildRankingType::GUILDPOINT && seasons[1].seasonNo == 2 && !seasons[1].closed && seasons[1].beginAt == 1500 && seasons[1].endAt == 2500);
+		CHECK(seasons[2].type == GuildRankingType::GUILDRP && seasons[2].seasonNo == 1 && !seasons[2].closed);
+	}
+
+	CHECK(InJob(backend, [&]() { return backend.AddGuildPoints(alpha, AccountUID::INVALID, 10, GuildPointSource::GM, 100, 1); }));
+	CHECK(LoadGuildsIn(backend, &guilds) && guilds[0].seasonPoint == 10 && guilds[0].guildPoint == 360);
+	CHECK(backend.db.Exec(FMT("UPDATE guilds SET season_point=999 WHERE guild_id=%u", alpha)));
+	CHECK(!LoadGuildsIn(backend, &guilds));
+	CHECK(backend.db.Exec(FMT("UPDATE guilds SET season_point=10 WHERE guild_id=%u", alpha)));
+	CHECK(backend.db.Exec("UPDATE guild_rank_seasons SET closed=0 WHERE ranking_type=1 AND season_no=1"));
+	CHECK(!InJob(backend, [&]() { return backend.LoadGuildRankSeasons(&seasons); }));
+}
+
+static void TestMailGuildFundAndExp()
+{
+	SqliteGameStore backend;
+	OpenSocial(&backend);
+	FakeDirectory directory;
+	FillDirectory(&directory);
+	GiveGold(backend, ALICE, 18000);
+	u32 alpha = 0;
+	CHECK(CreateGuildIn(backend, ALICE, Creation(L"Alpha", L"ALP"), &alpha) == ErrorType::SUCCESS);
+
+	ProfileMail player = PlayerDraft(BOB, L"Bob", L"Hi", L"Fund");
+	player.guildFund = 10;
+	MailSendResult sent;
+	CHECK(SendMailIn(backend, directory, BOB, L"Alice", player, 0, 0, 6000, &sent) == ErrorType::MAIL_WRITE_INVALID_NICKNAME);
+	player.guildFund = 0;
+	player.exp = 5;
+	CHECK(SendMailIn(backend, directory, BOB, L"Alice", player, 0, 0, 6000, &sent) == ErrorType::MAIL_WRITE_INVALID_NICKNAME);
+
+	ProfileMail reward = SystemDraft(2000, 0, 0);
+	reward.guildFund = 300;
+	reward.exp = 400;
+	CHECK(SendMailIn(backend, directory, AccountUID::INVALID, L"Alice", reward, 0, 0, 6000, &sent) == ErrorType::SUCCESS);
+	const u64 aliceMail = sent.mail.mailId;
+	CHECK(SendMailIn(backend, directory, AccountUID::INVALID, L"Bob", reward, 0, 0, 6000, &sent) == ErrorType::SUCCESS);
+	const u64 bobMail = sent.mail.mailId;
+	reward.guildFund = GUILD_FUND_MAX + 1;
+	CHECK(SendMailIn(backend, directory, AccountUID::INVALID, L"Alice", reward, 0, 0, 6000, &sent) == ErrorType::MAIL_WRITE_INVALID_NICKNAME);
+	ProfileMail expOnly = SystemDraft(0, 0, 0);
+	expOnly.exp = 50;
+	CHECK(SendMailIn(backend, directory, AccountUID::INVALID, L"Alice", expOnly, 0, 0, 6000, &sent) == ErrorType::SUCCESS);
+	const u64 expMail = sent.mail.mailId;
+
+	PlayerProfile alice, bob;
+	CHECK(LoadIn(backend, ALICE, RetailSeed(), &alice));
+	CHECK(LoadIn(backend, BOB, RetailSeed(), &bob));
+	const ProfileMail* stored = alice.FindMail(aliceMail);
+	CHECK(stored && stored->guildFund == 300 && stored->exp == 400 && stored->money == 2000 && stored->HasAttachment());
+	CHECK(alice.FindMail(expMail) && alice.FindMail(expMail)->HasAttachment());
+
+	ItemUIDAllocator& uids = backend.itemUIDs;
+	MailTakePlan plan;
+	CHECK(PlanMailTake(g_Catalogue, bob, bobMail, MailTakeGuild(), uids, &plan) == ErrorType::GUILD_REWARDMAIL_GUILDID_CHECK_ERROR);
+	MailTakeGuild full;
+	full.guildId = alpha;
+	full.fund = GUILD_FUND_MAX - 299;
+	CHECK(PlanMailTake(g_Catalogue, alice, aliceMail, full, uids, &plan) == ErrorType::GUILD_PARAMETER_ERROR);
+	MailTakeGuild guild;
+	guild.guildId = alpha;
+	guild.fund = 0;
+	CHECK(PlanMailTake(g_Catalogue, alice, aliceMail, guild, uids, &plan) == ErrorType::SUCCESS);
+	CHECK(plan.guildFund == 300 && plan.guildId == alpha && plan.exp == 400 && plan.money == 2000);
+	const i64 goldBefore = alice.gold;
+	ApplyMailTake(&alice, plan);
+	CHECK(alice.gold == goldBefore + 2000 && !alice.FindMail(aliceMail)->HasAttachment());
+	CHECK(InJob(backend, [&]() { return WriteMailTake(backend, ALICE, plan, 6100); }));
+	CHECK(GuildIntOf(backend, FMT("SELECT fund FROM guilds WHERE guild_id=%u", alpha)) == 300);
+	FundLedgerRow fund;
+	CHECK(LastFundLedger(backend, alpha, &fund) && fund.delta == 300 && fund.balance == 300 && fund.reason == (i64)AssetChangeReason::MAIL_ATTACHMENT && fund.account == 101);
+	CHECK(GuildIntOf(backend, FMT("SELECT money+exp+ccoin+guild_fund FROM mails WHERE mail_id=%llu", (unsigned long long)aliceMail)) == 0);
+	CHECK(!InJob(backend, [&]() { return WriteMailTake(backend, ALICE, plan, 6100); }));
+	CHECK(GuildIntOf(backend, FMT("SELECT fund FROM guilds WHERE guild_id=%u", alpha)) == 300);
+
+	MailTakePlan expPlan;
+	CHECK(PlanMailTake(g_Catalogue, alice, expMail, MailTakeGuild(), uids, &expPlan) == ErrorType::SUCCESS);
+	CHECK(expPlan.exp == 50 && expPlan.guildFund == 0 && expPlan.money == 0);
+	ApplyMailTake(&alice, expPlan);
+	CHECK(InJob(backend, [&]() { return WriteMailTake(backend, ALICE, expPlan, 6200); }));
+	PlayerProfile reloaded;
+	CHECK(LoadIn(backend, ALICE, RetailSeed(), &reloaded));
+	CHECK(reloaded.FindMail(aliceMail) && !reloaded.FindMail(aliceMail)->HasAttachment());
+	CHECK(reloaded.FindMail(expMail) && !reloaded.FindMail(expMail)->HasAttachment());
+
+	CHECK(backend.db.Exec(FMT("UPDATE guilds SET dissolved_at=7000, name_key=NULL WHERE guild_id=%u", alpha)));
+	CHECK(PlanMailTake(g_Catalogue, bob, bobMail, guild, uids, &plan) == ErrorType::SUCCESS);
+	CHECK(!InJob(backend, [&]() { return WriteMailTake(backend, BOB, plan, 6300); }));
+}
+
+static void TestGuildRankAcrossRestart()
+{
+	const char* path = "test_game_store_guild_rank.db";
+	RemoveDatabase(path);
+	FakeDirectory directory;
+	FillDirectory(&directory);
+	u32 guildId = 0;
+
+	{
+		SqliteGameStore backend;
+		CHECK(backend.Open(path));
+		PlayerProfile ignored;
+		for(u32 uid = 101; uid <= 104; uid++) {
+			CHECK(LoadIn(backend, (AccountUID)uid, RetailSeed(), &ignored));
+		}
+		GiveGold(backend, ALICE, 18000);
+		CHECK(CreateGuildIn(backend, ALICE, Creation(L"Alpha", L"ALP"), &guildId) == ErrorType::SUCCESS);
+		backend.Close();
+	}
+
+	GuildRankSeason closed, next;
+	{
+		SqliteGameStore backend;
+		GameStore store;
+		CHECK(store.Start(&backend, path, SocialOptions(&directory)));
+		eastl::vector<GuildRow> loaded;
+		store.TakeLoadedGuilds(&loaded);
+		eastl::vector<GuildRankSeason> seasons;
+		store.TakeLoadedGuildRankSeasons(&seasons);
+		CHECK(seasons.empty());
+		const GuildRankSeason first = GuildFirstSeason(GuildRankingType::GUILDPOINT, 10000, 600);
+		store.QueueWrite("Open", [first](GameStoreBackend& b) { return b.OpenGuildRankSeason(first); });
+		store.QueueWrite("Points", [guildId](GameStoreBackend& b) { return b.AddGuildPoints(guildId, AccountUID::INVALID, 1234, GuildPointSource::GM, 300, 1); });
+		loaded[0].seasonPoint = 1234;
+		GuildRegistry registry;
+		registry.Load(&loaded);
+		GuildRankBook book;
+		book.seasons.push_back(first);
+		eastl::vector<GuildRankEntry> ranking;
+		GuildBuildRanking(registry, GuildRankingType::GUILDPOINT, nullptr, &ranking);
+		book.Close(GuildRankingType::GUILDPOINT, 10300, 600, ranking, &closed, &next);
+		store.QueueWrite("Close", [closed, next](GameStoreBackend& b) { return b.CloseGuildRankSeason(closed, next); });
+		store.Shutdown();
+		CHECK(store.FailedJobCount() == 0);
+	}
+
+	{
+		SqliteGameStore backend;
+		GameStore store;
+		CHECK(store.Start(&backend, path, SocialOptions(&directory)));
+		eastl::vector<GuildRow> loaded;
+		store.TakeLoadedGuilds(&loaded);
+		CHECK(loaded.size() == 1 && loaded[0].seasonPoint == 0 && loaded[0].guildPoint == 1234);
+		eastl::vector<GuildRankSeason> seasons;
+		store.TakeLoadedGuildRankSeasons(&seasons);
+		CHECK(seasons.size() == 2);
+		if(seasons.size() == 2) {
+			CHECK(seasons[0].closed && seasons[0].entries.size() == 1 && seasons[0].entries[0].value == 1234 && seasons[0].entries[0].rankNo == 1 && seasons[0].entries[0].name == WideString(L"Alpha"));
+			CHECK(!seasons[1].closed && seasons[1].seasonNo == 2 && seasons[1].beginAt == 10300 && seasons[1].endAt == 10900);
+		}
+		store.Shutdown();
+	}
+
+	RemoveDatabase(path);
+}
+
 int main(int argc, char** argv)
 {
 	PlatformInit();
@@ -4720,6 +5180,12 @@ int main(int argc, char** argv)
 	TestGuildGrowthRules();
 	TestGuildGrowthInStore();
 	TestGuildGrowthAcrossRestart();
+	TestGuildRankRulesFromGamedata();
+	TestGuildRankingRules();
+	TestGuildRankBookAndRewards();
+	TestGuildRankSeasonsInStore();
+	TestMailGuildFundAndExp();
+	TestGuildRankAcrossRestart();
 
 	if(failures > 0) {
 		LOG("test_game_store: %d check(s) failed", failures);

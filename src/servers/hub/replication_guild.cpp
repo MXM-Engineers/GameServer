@@ -1,5 +1,6 @@
 #include "replication.h"
 #include "game.h"
+#include "guild_rank.h"
 #include <common/protocol.h>
 #include <common/packet_serialize.h>
 
@@ -688,5 +689,123 @@ void HubReplication::SendGuildTagChanged(ClientHandle clientHd, const WideString
 	WriteText(packet, tag);
 	packet.Write<u32>(WireAmount(cost));
 	packet.Write<u32>(WireAmount(totalFund));
+	SendPacket(clientHd, packet);
+}
+
+static i32 WireRankValue(i64 value)
+{
+	ASSERT(value >= 0);
+	return (i32)eastl::min(value, (i64)0x7FFFFFFF);
+}
+
+template<typename Writer>
+static void WriteRankInfo(Writer& packet, const GuildRankEntry& e)
+{
+	packet.template Write<i32>(e.rankNo);
+	packet.template Write<i32>(e.prevRankNo);
+	WriteText(packet, e.tag);
+	WriteText(packet, e.name);
+	WriteText(packet, e.ownerNickname);
+	packet.template Write<i32>(WireRankValue(e.value));
+}
+
+template<typename Writer>
+static void WriteSearchInfo(Writer& packet, const GuildSearchWire& g)
+{
+	WriteText(packet, g.name);
+	WriteText(packet, g.tag);
+	packet.template Write<u32>((u32)g.emblemIndex);
+	packet.template Write<u8>(g.level);
+	packet.template Write<u8>(g.joinType);
+	packet.template Write<u8>(g.memberNum);
+	packet.template Write<u8>(g.memberMax);
+	WriteInterest(packet, g.interest);
+}
+
+void HubReplication::SendGuildRankSeasons(ClientHandle clientHd, ErrorType result, u8 rankingType, const eastl::vector<const GuildRankSeason*>& seasons)
+{
+	PacketWriter<Sv::SA_GetGuildRankingSeasonList,1024> packet;
+	packet.Write<u32>((u32)result);
+	packet.Write<u8>(rankingType);
+	packet.Write<u16>((u16)seasons.size());
+	foreach_const(it, seasons) {
+		packet.Write<u16>((u16)(*it)->seasonNo);
+		packet.Write<i64>(FriendWireTime((*it)->beginAt));
+		packet.Write<i64>(FriendWireTime((*it)->endAt));
+	}
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendGuildRankList(ClientHandle clientHd, ErrorType result, u8 rankingType, u16 seasonNo, i32 pageNo, u8 rowsPerPage, i32 maxPage, i64 latestUpdateTime, const GuildRankEntry* entries, i32 count)
+{
+	ASSERT(count >= 0 && count <= GUILD_RANK_ROWS_MAX);
+	PacketWriter<Sv::SA_GetGuildranklist,4096> packet;
+	packet.Write<u32>((u32)result);
+	packet.Write<u8>(rankingType);
+	packet.Write<u16>(seasonNo);
+	packet.Write<i32>(pageNo);
+	packet.Write<u8>(rowsPerPage);
+	packet.Write<i32>(maxPage);
+	packet.Write<i64>(latestUpdateTime);
+	packet.Write<u16>((u16)count);
+	for(i32 i = 0; i < count; i++) {
+		WriteRankInfo(packet, entries[i]);
+	}
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendGuildRank(ClientHandle clientHd, ErrorType result, u8 rankingType, u16 seasonNo, const GuildRankEntry& entry)
+{
+	PacketWriter<Sv::SA_GetGuildrank,1024> packet;
+	packet.Write<u32>((u32)result);
+	packet.Write<u8>(rankingType);
+	packet.Write<u16>(seasonNo);
+	WriteRankInfo(packet, entry);
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendGuildRankRewards(ClientHandle clientHd, ErrorType result, u8 rankingType, const eastl::vector<GuildRankRewardBand>& bands)
+{
+	PacketWriter<Sv::SA_GetGuildrankrewardinfo,2048> packet;
+	packet.Write<u32>((u32)result);
+	packet.Write<u8>(rankingType);
+	packet.Write<u16>((u16)bands.size());
+	foreach_const(band, bands) {
+		packet.Write<i32>(band->firstRank);
+		packet.Write<i32>(band->lastRank);
+		packet.Write<u16>((u16)band->items.size());
+		foreach_const(it, band->items) {
+			packet.Write<u32>((u32)it->type);
+			packet.Write<u32>(it->itemIndex);
+			packet.Write<u32>((u32)it->amount);
+		}
+	}
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendGuildRecommended(ClientHandle clientHd, ErrorType result, const eastl::vector<GuildSearchWire>& guilds)
+{
+	ASSERT((i32)guilds.size() <= GUILD_RECOMMEND_MAX);
+	PacketWriter<Sv::SA_GetRecommendedguildlist,4096> packet;
+	packet.Write<u32>((u32)result);
+	packet.Write<u16>((u16)guilds.size());
+	foreach_const(it, guilds) {
+		WriteSearchInfo(packet, *it);
+	}
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendGuildSearchResult(ClientHandle clientHd, ErrorType result, i32 pageNo, u8 rowsPerPage, i32 maxPage, const eastl::vector<GuildSearchWire>& guilds)
+{
+	ASSERT((i32)guilds.size() <= GUILD_RANK_ROWS_MAX);
+	PacketWriter<Sv::SA_SearchGuild,4096> packet;
+	packet.Write<u32>((u32)result);
+	packet.Write<i32>(pageNo);
+	packet.Write<u8>(rowsPerPage);
+	packet.Write<i32>(maxPage);
+	packet.Write<u16>((u16)guilds.size());
+	foreach_const(it, guilds) {
+		WriteSearchInfo(packet, *it);
+	}
 	SendPacket(clientHd, packet);
 }

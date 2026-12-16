@@ -12,6 +12,7 @@
 #include "world.h"
 #include "matchmaker_connector.h"
 #include "guild.h"
+#include "guild_rank.h"
 
 struct ExpGrantPlan;
 struct GmCommand;
@@ -105,6 +106,8 @@ struct HubGame
 	GuildRegistry guilds;
 	i64 guildSweepIntervalSec = 10;
 	i64 nextGuildSweepAt = 0;
+	GuildRankBook guildRanks;
+	eastl::array<GuildLiveRanking,2> guildLiveRankings;
 
 	Time localTime;
 	MatchmakerConnector* matchmaker;
@@ -191,6 +194,7 @@ struct HubGame
 	void SendOwnAccountLevel(ClientHandle clientHd, bool isLevelUp);
 	void BroadcastAccountLevel(const Account& account);
 	void ApplyAccountLevelPlan(ClientHandle clientHd, const ExpGrantPlan& plan, const char* source);
+	void NotifyAccountLevelPlan(ClientHandle clientHd, const ExpGrantPlan& plan, const char* source);
 	void GrantAccountExp(ClientHandle clientHd, i64 amount, const char* source);
 	void SetAccountLevel(ClientHandle clientHd, i64 level, i64 exp, const char* source);
 	bool ParseLevelDevCommand(ClientHandle clientHd, const wchar* msg, i32 len);
@@ -255,6 +259,20 @@ struct HubGame
 	void OnPlayerGuildEditTag(ClientHandle clientHd, const wchar* tag, i32 len);
 	void SweepGuildSkills(i64 now);
 	void RunGuildGrowthGmCommand(ClientHandle clientHd, i64 sub, i64 amount);
+	void InitGuildRankSeasons(i64 now);
+	bool GuildRankingServed(u8 rankingType) const;
+	const GuildLiveRanking& LiveGuildRanking(GuildRankingType type, i64 now);
+	GuildSearchWire MakeGuildSearchWire(const GuildRow& guild) const;
+	void OnPlayerGuildGetRankSeasons(ClientHandle clientHd, u8 rankingType);
+	void OnPlayerGuildGetRankList(ClientHandle clientHd, u8 rankingType, u16 seasonNo, u32 pageNo, u8 rowsPerPage);
+	void OnPlayerGuildGetRank(ClientHandle clientHd, u8 rankingType, u16 seasonNo, const wchar* guildName, i32 len);
+	void OnPlayerGuildGetRankRewards(ClientHandle clientHd, u8 rankingType);
+	void OnPlayerGuildGetRecommended(ClientHandle clientHd, u8 requestedCount);
+	void OnPlayerGuildSearch(ClientHandle clientHd, const GuildSearchRequest& req);
+	void SweepGuildRankSeasons(i64 now);
+	void CloseGuildRankSeason(GuildRankingType type, i64 now, const char* why);
+	void RunGuildRankGmCommand(ClientHandle clientHd, i64 rankingType);
+	void GrantMailGuildFund(ClientHandle clientHd, const Account& account, u32 guildId, i64 fund, u64 mailId);
 };
 
 SocialPeer PeerOf(const Account& account);

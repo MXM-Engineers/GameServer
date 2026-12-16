@@ -435,6 +435,7 @@ struct GuildRow
 	i32 pvpWin = 0;
 	i32 pvpDraw = 0;
 	i32 pvpLose = 0;
+	i64 seasonPoint = 0;
 	i64 createdAt = 0;
 	i64 dissolveAt = 0;
 	eastl::vector<GuildClass> classes;
@@ -469,6 +470,40 @@ struct GuildRow
 	const GuildJoinRequest* FindJoinRequest(AccountUID candidateUID) const;
 	const GuildJoinRequest* FindJoinRequestByNickname(const wchar* nickname, i32 len) const;
 	bool RemoveJoinRequest(AccountUID candidateUID);
+};
+
+enum class GuildRankingType: u8
+{
+	INVALID = 0,
+	GUILDPOINT = 1,
+	GUILDRP = 2
+};
+
+enum {
+	GUILD_RANK_SEASON_NO_MAX = 0xFFFF
+};
+
+bool GuildRankingTypeValid(u8 type);
+
+struct GuildRankEntry
+{
+	u32 guildId = 0;
+	i32 rankNo = 0;
+	i32 prevRankNo = 0;
+	WideString tag;
+	WideString name;
+	WideString ownerNickname;
+	i64 value = 0;
+};
+
+struct GuildRankSeason
+{
+	GuildRankingType type = GuildRankingType::INVALID;
+	i32 seasonNo = 0;
+	i64 beginAt = 0;
+	i64 endAt = 0;
+	bool closed = false;
+	eastl::vector<GuildRankEntry> entries;
 };
 
 struct GuildHistoryEntry
@@ -655,7 +690,7 @@ struct GameStoreBackend
 	virtual bool InsertMail(AccountUID owner, i32 inboxCapacity, i64 now, ProfileMail* mail, ErrorType* out) = 0;
 	virtual bool MarkMailRead(AccountUID owner, u64 mailId) = 0;
 	virtual bool MoveMail(AccountUID owner, u64 mailId, MailBox to, i64 at) = 0;
-	virtual bool TakeMailAttachments(AccountUID owner, u64 mailId, const i32* itemSlots, i32 itemSlotCount, i64 money, i64 ccoin) = 0;
+	virtual bool TakeMailAttachments(AccountUID owner, u64 mailId, const i32* itemSlots, i32 itemSlotCount, i64 money, i64 ccoin, i64 exp, i64 guildFund) = 0;
 	virtual bool AddMailReport(AccountUID reporter, u64 mailId, i64 at) = 0;
 
 	virtual bool LoadGuilds(eastl::vector<GuildRow>* out) = 0;
@@ -691,6 +726,9 @@ struct GameStoreBackend
 	virtual bool ExpireGuildSkills(i64 now) = 0;
 	virtual bool RemoveGuildLimitedSkills(u32 guildId) = 0;
 	virtual bool ChangeGuildTag(u32 guildId, const WideString& tag, i64 cost, AccountUID master, i64 at) = 0;
+	virtual bool LoadGuildRankSeasons(eastl::vector<GuildRankSeason>* out) = 0;
+	virtual bool OpenGuildRankSeason(const GuildRankSeason& season) = 0;
+	virtual bool CloseGuildRankSeason(const GuildRankSeason& closed, const GuildRankSeason& next) = 0;
 
 	ItemUIDAllocator itemUIDs;
 };
@@ -733,6 +771,7 @@ struct GameStore
 	ItemUID AllocateItemUID();
 	ItemUIDAllocator& ItemUIDs();
 	void TakeLoadedGuilds(eastl::vector<GuildRow>* out);
+	void TakeLoadedGuildRankSeasons(eastl::vector<GuildRankSeason>* out);
 
 private:
 	enum class JobKind: u8
@@ -779,6 +818,8 @@ private:
 	EA::Thread::ThreadId finishedConsumer = EA::Thread::kThreadIdInvalid;
 	eastl::vector<GuildRow> loadedGuilds;
 	bool guildsTaken = false;
+	eastl::vector<GuildRankSeason> loadedRankSeasons;
+	bool rankSeasonsTaken = false;
 
 	static intptr_t ThreadStorage(void* pData);
 	void Run();

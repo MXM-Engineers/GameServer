@@ -68,6 +68,18 @@ struct GuildProfileWire
 	u8 todayRollCallCount = 0;
 };
 
+struct GuildSearchWire
+{
+	WideString name;
+	WideString tag;
+	i32 emblemIndex = 0;
+	u8 level = 1;
+	u8 joinType = 0;
+	u8 memberNum = 0;
+	u8 memberMax = 0;
+	u8 interest = 0;
+};
+
 struct GuildInvitationWire
 {
 	WideString guildName;
@@ -359,6 +371,12 @@ struct HubReplication
 	void SendGuildSkillExtended(ClientHandle clientHd, const WideString& nickname, u8 type, u8 level, u16 extensionCount, u16 extensionHour, i64 expiryDate, i64 cost, i64 totalFund);
 	void SendGuildTagResult(ClientHandle clientHd, ErrorType result, const WideString& tag, i64 cost, i64 totalFund);
 	void SendGuildTagChanged(ClientHandle clientHd, const WideString& tag, i64 cost, i64 totalFund);
+	void SendGuildRankSeasons(ClientHandle clientHd, ErrorType result, u8 rankingType, const eastl::vector<const GuildRankSeason*>& seasons);
+	void SendGuildRankList(ClientHandle clientHd, ErrorType result, u8 rankingType, u16 seasonNo, i32 pageNo, u8 rowsPerPage, i32 maxPage, i64 latestUpdateTime, const GuildRankEntry* entries, i32 count);
+	void SendGuildRank(ClientHandle clientHd, ErrorType result, u8 rankingType, u16 seasonNo, const GuildRankEntry& entry);
+	void SendGuildRankRewards(ClientHandle clientHd, ErrorType result, u8 rankingType, const eastl::vector<GuildRankRewardBand>& bands);
+	void SendGuildRecommended(ClientHandle clientHd, ErrorType result, const eastl::vector<GuildSearchWire>& guilds);
+	void SendGuildSearchResult(ClientHandle clientHd, ErrorType result, i32 pageNo, u8 rowsPerPage, i32 maxPage, const eastl::vector<GuildSearchWire>& guilds);
 	void SendChatMessageFrom(ClientHandle toClientHd, i32 chatType, const WideString& senderName, u8 senderStaffType, const wchar* msg, i32 msgLen);
 	void SendFriendRequestResult(ClientHandle clientHd, ErrorType result, const wchar* nickname, i32 len);
 	void SendFriendRequested(ClientHandle clientHd, const RequestWire& request);

@@ -3204,7 +3204,6 @@ DEFAULT_SERIALIZE(Sv::SN_TownHudStatistics);
 DEFAULT_SERIALIZE(Sv::SA_GetGuildProfile);
 DEFAULT_SERIALIZE(Sv::SA_GetGuildMemberList);
 DEFAULT_SERIALIZE(Sv::SA_GetGuildHistoryList);
-DEFAULT_SERIALIZE(Sv::SA_GetGuildRankingSeasonList);
 DEFAULT_SERIALIZE(Sv::SA_TierRecord);
 template<>
 inline const char* PacketSerialize<Sv::SN_ClientSettings>(const void* packetData, const i32 packetSize)
@@ -5416,6 +5415,225 @@ inline const char* PacketSerialize<Sv::SN_GuildtagChanged>(const void* packetDat
 	return str.data();
 }
 
+
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_GetGuildRankList>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_GetGuildRankList(%d, %d) :: {", Cl::CQ_GetGuildRankList::NET_ID, packetSize);
+	SER("	rankingType=%u", buff.Read<u8>());
+	SER("	seasonNo=%u", buff.Read<u16>());
+	SER("	pageNo=%u", buff.Read<u32>());
+	SER("	rowsPerPage=%u", buff.Read<u8>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_GetGuildRank>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_GetGuildRank(%d, %d) :: {", Cl::CQ_GetGuildRank::NET_ID, packetSize);
+	SER("	rankingType=%u", buff.Read<u8>());
+	SER("	seasonNo=%u", buff.Read<u16>());
+	SER("	guildName='%ls'", buff.ReadWideStringObj().data());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_GetGuildRankRewardInfo>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_GetGuildRankRewardInfo(%d, %d) :: {", Cl::CQ_GetGuildRankRewardInfo::NET_ID, packetSize);
+	SER("	rankingType=%u", buff.Read<u8>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_GetRecommendedGuildList>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_GetRecommendedGuildList(%d, %d) :: {", Cl::CQ_GetRecommendedGuildList::NET_ID, packetSize);
+	SER("	requestedCount=%u", buff.Read<u8>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_SearchGuild>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_SearchGuild(%d, %d) :: {", Cl::CQ_SearchGuild::NET_ID, packetSize);
+	SER("	guildName='%ls'", buff.ReadWideStringObj().data());
+	SER("	useLevelFilter=%u", buff.Read<u8>());
+	SER("	useMemberFilter=%u", buff.Read<u8>());
+	SER("	useInterestFilter=%u", buff.Read<u8>());
+	SER("	minGuildLvl=%u", buff.Read<u8>());
+	SER("	maxGuildLvl=%u", buff.Read<u8>());
+	SER("	memberFilter=%u", buff.Read<u8>());
+	const u8* interest = buff.ReadRaw(7);
+	SER("	interest=[%u %u %u %u %u %u %u]", interest[0], interest[1], interest[2], interest[3], interest[4], interest[5], interest[6]);
+	SER("	pageNo=%u", buff.Read<u32>());
+	SER("	rowsPerPage=%u", buff.Read<u8>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_GetGuildRankingSeasonList>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_GetGuildRankingSeasonList(%d, %d) :: {", Sv::SA_GetGuildRankingSeasonList::NET_ID, packetSize);
+	SER("	result=%u", buff.Read<u32>());
+	SER("	rankingType=%u", buff.Read<u8>());
+	const u16 count = buff.Read<u16>();
+	SER("	rankingSeasonList(%u)=[", count);
+	for(i32 i = 0; i < count; i++) {
+		const u16 seasonNo = buff.Read<u16>();
+		const i64 beginDate = buff.Read<i64>();
+		const i64 endDate = buff.Read<i64>();
+		SER("		{seasonNo=%u beginDate=%lld endDate=%lld}", seasonNo, (long long)beginDate, (long long)endDate);
+	}
+	SER("	]");
+	SER("}");
+	return str.data();
+}
+
+inline void SerializeGuildRankInfo(eastl::fixed_string<char,8192,true>& str, ConstBuffer& buff, const char* indent)
+{
+	const i32 rankNo = buff.Read<i32>();
+	const i32 prevRankNo = buff.Read<i32>();
+	const auto tag = buff.ReadWideStringObj();
+	const auto name = buff.ReadWideStringObj();
+	const auto owner = buff.ReadWideStringObj();
+	const i32 value = buff.Read<i32>();
+	SER("%s{rankNo=%d prevRankNo=%d guildTag='%ls' guildName='%ls' guildOwnerNickname='%ls' rankingValue=%d}", indent, rankNo, prevRankNo, tag.data(), name.data(), owner.data(), value);
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_GetGuildrank>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_GetGuildrank(%d, %d) :: {", Sv::SA_GetGuildrank::NET_ID, packetSize);
+	SER("	result=%u", buff.Read<u32>());
+	SER("	rankingType=%u", buff.Read<u8>());
+	SER("	seasonNo=%u", buff.Read<u16>());
+	SerializeGuildRankInfo(str, buff, "	rankInfo=");
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_GetGuildranklist>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_GetGuildranklist(%d, %d) :: {", Sv::SA_GetGuildranklist::NET_ID, packetSize);
+	SER("	result=%u", buff.Read<u32>());
+	SER("	rankingType=%u", buff.Read<u8>());
+	SER("	seasonNo=%u", buff.Read<u16>());
+	SER("	pageNo=%d", buff.Read<i32>());
+	SER("	rowsPerPage=%u", buff.Read<u8>());
+	SER("	maxPage=%d", buff.Read<i32>());
+	SER("	latestUpdateTime=%lld", (long long)buff.Read<i64>());
+	const u16 count = buff.Read<u16>();
+	SER("	guildRankList(%u)=[", count);
+	for(i32 i = 0; i < count; i++) {
+		SerializeGuildRankInfo(str, buff, "		");
+	}
+	SER("	]");
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_GetGuildrankrewardinfo>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_GetGuildrankrewardinfo(%d, %d) :: {", Sv::SA_GetGuildrankrewardinfo::NET_ID, packetSize);
+	SER("	result=%u", buff.Read<u32>());
+	SER("	rankingType=%u", buff.Read<u8>());
+	const u16 count = buff.Read<u16>();
+	SER("	rewards(%u)=[", count);
+	for(i32 i = 0; i < count; i++) {
+		const i32 first = buff.Read<i32>();
+		const i32 last = buff.Read<i32>();
+		const u16 items = buff.Read<u16>();
+		SER("		{firstRankNo=%d lastRankNo=%d items(%u)=[", first, last, items);
+		for(i32 k = 0; k < items; k++) {
+			const u32 type = buff.Read<u32>();
+			const u32 index = buff.Read<u32>();
+			const u32 amount = buff.Read<u32>();
+			SER("			{m_ItemType=%u m_ItemIndex=%u m_ItemAmount=%u}", type, index, amount);
+		}
+		SER("		]}");
+	}
+	SER("	]");
+	SER("}");
+	return str.data();
+}
+
+inline void SerializeGuildSearchInfo(eastl::fixed_string<char,8192,true>& str, ConstBuffer& buff)
+{
+	const auto name = buff.ReadWideStringObj();
+	const auto tag = buff.ReadWideStringObj();
+	const u32 emblem = buff.Read<u32>();
+	const u8 lvl = buff.Read<u8>();
+	const u8 joinType = buff.Read<u8>();
+	const u8 memberNum = buff.Read<u8>();
+	const u8 memberMax = buff.Read<u8>();
+	const u8* interest = buff.ReadRaw(7);
+	SER("		{guildName='%ls' guildTag='%ls' emblemIndex=%u guildLvl=%u joinType=%u memberNum=%u memberMax=%u interest=[%u %u %u %u %u %u %u]}", name.data(), tag.data(), emblem, lvl, joinType,
+		memberNum, memberMax, interest[0], interest[1], interest[2], interest[3], interest[4], interest[5], interest[6]);
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_GetRecommendedguildlist>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_GetRecommendedguildlist(%d, %d) :: {", Sv::SA_GetRecommendedguildlist::NET_ID, packetSize);
+	SER("	result=%u", buff.Read<u32>());
+	const u16 count = buff.Read<u16>();
+	SER("	guilds(%u)=[", count);
+	for(i32 i = 0; i < count; i++) {
+		SerializeGuildSearchInfo(str, buff);
+	}
+	SER("	]");
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_SearchGuild>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_SearchGuild(%d, %d) :: {", Sv::SA_SearchGuild::NET_ID, packetSize);
+	SER("	result=%u", buff.Read<u32>());
+	SER("	pageNo=%d", buff.Read<i32>());
+	SER("	rowsPerPage=%u", buff.Read<u8>());
+	SER("	maxPage=%d", buff.Read<i32>());
+	const u16 count = buff.Read<u16>();
+	SER("	guilds(%u)=[", count);
+	for(i32 i = 0; i < count; i++) {
+		SerializeGuildSearchInfo(str, buff);
+	}
+	SER("	]");
+	SER("}");
+	return str.data();
+}
 
 #undef SER_BEGIN
 #undef SER

@@ -77,7 +77,7 @@ bool SqliteGameStore::LoadGuilds(eastl::vector<GuildRow>* out)
 	out->clear();
 	{
 		Statement select(db, "SELECT guild_id, name, tag, emblem_index, owner_uid, join_type, interest, intro, notice, guild_point, level, fund, "
-			"rp, pvp_win, pvp_draw, pvp_lose, created_at, dissolve_at FROM guilds WHERE dissolved_at IS NULL ORDER BY guild_id");
+			"rp, pvp_win, pvp_draw, pvp_lose, created_at, dissolve_at, season_point FROM guilds WHERE dissolved_at IS NULL ORDER BY guild_id");
 		StepResult r;
 		while((r = select.Step()) == StepResult::ROW) {
 			GuildRow g;
@@ -99,11 +99,12 @@ bool SqliteGameStore::LoadGuilds(eastl::vector<GuildRow>* out)
 			g.pvpLose = (i32)select.ColumnInt(15);
 			g.createdAt = select.ColumnInt(16);
 			g.dissolveAt = select.ColumnIsNull(17) ? 0 : select.ColumnInt(17);
+			g.seasonPoint = select.ColumnInt(18);
 			if(!GuildTextFits(g.name, GUILD_NAME_MIN_LEN, GUILD_NAME_MAX_LEN) || !GuildTextFits(g.tag, GUILD_TAG_MIN_LEN, GUILD_TAG_MAX_LEN)) {
 				LOG("ERROR(GameStore): guild %u has a name or tag of the wrong length", g.guildId);
 				return false;
 			}
-			if(g.fund < 0 || g.fund > GUILD_FUND_MAX || g.guildPoint < 0 || g.guildPoint > GUILD_POINT_MAX || g.level < 1 || g.level > GUILD_LEVEL_MAX) {
+			if(g.fund < 0 || g.fund > GUILD_FUND_MAX || g.guildPoint < 0 || g.guildPoint > GUILD_POINT_MAX || g.level < 1 || g.level > GUILD_LEVEL_MAX || g.seasonPoint < 0 || g.seasonPoint > g.guildPoint) {
 				LOG("ERROR(GameStore): guild %u has fund %lld, points %lld or level %d out of range", g.guildId, (long long)g.fund, (long long)g.guildPoint, g.level);
 				return false;
 			}
@@ -897,7 +898,7 @@ bool SqliteGameStore::AddGuildPoints(u32 guildId, AccountUID member, i64 points,
 	if(points == 0 && source != GuildPointSource::ROLLCALL) return false;
 
 	{
-		Statement update(db, "UPDATE guilds SET guild_point=guild_point+?2, level=?3 WHERE guild_id=?1 AND dissolved_at IS NULL AND level<=?3 AND guild_point+?2<=?4");
+		Statement update(db, "UPDATE guilds SET guild_point=guild_point+?2, season_point=season_point+?2, level=?3 WHERE guild_id=?1 AND dissolved_at IS NULL AND level<=?3 AND guild_point+?2<=?4");
 		update.BindInt(1, guildId);
 		update.BindInt(2, points);
 		update.BindInt(3, level);
@@ -1022,4 +1023,118 @@ bool SqliteGameStore::ChangeGuildTag(u32 guildId, const WideString& tag, i64 cos
 	}
 	if(cost == 0) return true;
 	return ChangeGuildFund(guildId, -cost, AssetChangeReason::UNKNOWN, master, at);
+}
+
+bool GuildRankingTypeValid(u8 type)
+{
+	return type == (u8)GuildRankingType::GUILDPOINT || type == (u8)GuildRankingType::GUILDRP;
+}
+
+static bool GuildRankSeasonValid(const GuildRankSeason& season)
+{
+	return GuildRankingTypeValid((u8)season.type) && season.seasonNo >= 1 && season.seasonNo <= GUILD_RANK_SEASON_NO_MAX && season.beginAt > 0 && season.endAt >= season.beginAt;
+}
+
+bool SqliteGameStore::LoadGuildRankSeasons(eastl::vector<GuildRankSeason>* out)
+{
+	out->clear();
+	{
+		Statement select(db, "SELECT ranking_type, season_no, begin_at, end_at, closed FROM guild_rank_seasons ORDER BY ranking_type, season_no");
+		StepResult r;
+		while((r = select.Step()) == StepResult::ROW) {
+			GuildRankSeason season;
+			season.type = (GuildRankingType)select.ColumnInt(0);
+			season.seasonNo = (i32)select.ColumnInt(1);
+			season.beginAt = select.ColumnInt(2);
+			season.endAt = select.ColumnInt(3);
+			season.closed = select.ColumnInt(4) != 0;
+			if(!GuildRankSeasonValid(season)) {
+				LOG("ERROR(GameStore): guild ranking season (type=%lld no=%lld) has bad values", (long long)select.ColumnInt(0), (long long)select.ColumnInt(1));
+				return false;
+			}
+			if(!out->empty() && out->back().type == season.type && (out->back().seasonNo + 1 != season.seasonNo || !out->back().closed)) {
+				LOG("ERROR(GameStore): guild ranking type %d: season %d follows season %d that is not closed or not the one before", (i32)season.type, season.seasonNo, out->back().seasonNo);
+				return false;
+			}
+			out->push_back(season);
+		}
+		if(r != StepResult::DONE) return false;
+	}
+
+	Statement select(db, "SELECT ranking_type, season_no, guild_id, rank_no, prev_rank_no, value, guild_tag, guild_name, owner_nickname FROM guild_rank_entries ORDER BY ranking_type, season_no, rank_no");
+	StepResult r;
+	while((r = select.Step()) == StepResult::ROW) {
+		const GuildRankingType type = (GuildRankingType)select.ColumnInt(0);
+		const i32 seasonNo = (i32)select.ColumnInt(1);
+		GuildRankSeason* season = nullptr;
+		for(auto it = out->begin(); it != out->end(); ++it) {
+			if(it->type == type && it->seasonNo == seasonNo) season = &*it;
+		}
+		GuildRankEntry entry;
+		entry.guildId = (u32)select.ColumnInt(2);
+		entry.rankNo = (i32)select.ColumnInt(3);
+		entry.prevRankNo = (i32)select.ColumnInt(4);
+		entry.value = select.ColumnInt(5);
+		ReadWide(select, 6, &entry.tag);
+		ReadWide(select, 7, &entry.name);
+		ReadWide(select, 8, &entry.ownerNickname);
+		if(!season || !season->closed || entry.rankNo != (i32)season->entries.size() + 1 || entry.prevRankNo < 0 || entry.value < 0) {
+			LOG("ERROR(GameStore): guild ranking entry (type=%d season=%d guild=%u rank=%d) has no closed season or is out of order", (i32)type, seasonNo, entry.guildId, entry.rankNo);
+			return false;
+		}
+		season->entries.push_back(entry);
+	}
+	return r == StepResult::DONE;
+}
+
+bool SqliteGameStore::InsertGuildRankSeason(const GuildRankSeason& season)
+{
+	if(!GuildRankSeasonValid(season) || season.closed || !season.entries.empty()) return false;
+	{
+		Statement select(db, "SELECT COALESCE(MAX(season_no), 0), COALESCE(MIN(closed), 1) FROM guild_rank_seasons WHERE ranking_type=?1");
+		select.BindInt(1, (i32)season.type);
+		if(select.Step() != StepResult::ROW) return false;
+		if(select.ColumnInt(0) + 1 != season.seasonNo || select.ColumnInt(1) != 1) return false;
+	}
+	Statement insert(db, "INSERT INTO guild_rank_seasons(ranking_type, season_no, begin_at, end_at, closed) VALUES(?1, ?2, ?3, ?4, 0)");
+	insert.BindInt(1, (i32)season.type);
+	insert.BindInt(2, season.seasonNo);
+	insert.BindInt(3, season.beginAt);
+	insert.BindInt(4, season.endAt);
+	return insert.Step() == StepResult::DONE;
+}
+
+bool SqliteGameStore::OpenGuildRankSeason(const GuildRankSeason& season)
+{
+	return InsertGuildRankSeason(season);
+}
+
+bool SqliteGameStore::CloseGuildRankSeason(const GuildRankSeason& closed, const GuildRankSeason& next)
+{
+	if(!GuildRankSeasonValid(closed) || !closed.closed || next.type != closed.type || next.seasonNo != closed.seasonNo + 1 || next.beginAt < closed.endAt) return false;
+	{
+		Statement update(db, "UPDATE guild_rank_seasons SET end_at=?3, closed=1 WHERE ranking_type=?1 AND season_no=?2 AND closed=0");
+		update.BindInt(1, (i32)closed.type);
+		update.BindInt(2, closed.seasonNo);
+		update.BindInt(3, closed.endAt);
+		if(update.Step() != StepResult::DONE || db.Changes() != 1) return false;
+	}
+	for(i32 i = 0; i < (i32)closed.entries.size(); i++) {
+		const GuildRankEntry& e = closed.entries[i];
+		if(e.rankNo != i + 1 || e.prevRankNo < 0 || e.value <= 0 || e.guildId == 0) return false;
+		Statement insert(db, "INSERT INTO guild_rank_entries(ranking_type, season_no, guild_id, rank_no, prev_rank_no, value, guild_tag, guild_name, owner_nickname) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)");
+		insert.BindInt(1, (i32)closed.type);
+		insert.BindInt(2, closed.seasonNo);
+		insert.BindInt(3, e.guildId);
+		insert.BindInt(4, e.rankNo);
+		insert.BindInt(5, e.prevRankNo);
+		insert.BindInt(6, e.value);
+		BindWideOrEmpty(insert, 7, e.tag);
+		BindWideOrEmpty(insert, 8, e.name);
+		BindWideOrEmpty(insert, 9, e.ownerNickname);
+		if(insert.Step() != StepResult::DONE) return false;
+	}
+	if(!InsertGuildRankSeason(next)) return false;
+	Statement reset(db, closed.type == GuildRankingType::GUILDPOINT ? "UPDATE guilds SET season_point=0 WHERE season_point<>0" : "UPDATE guilds SET rp=0 WHERE rp<>0");
+	return reset.Step() == StepResult::DONE;
 }

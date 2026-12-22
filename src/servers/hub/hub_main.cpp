@@ -60,6 +60,7 @@ int main(int argc, char** argv)
 	guildLimits.dayResetHour = Config().GuildDayResetHourUtc;
 	guildLimits.skillExtensionMax = Config().GuildSkillExtensionMax;
 	guildLimits.pointSeasonSec = Config().GuildPointSeasonSec;
+	guildLimits.rpSeasonSec = Config().GuildRpSeasonSec;
 	Path clientDataDir;
 	clientDataDir.append_convert(Config().ClientDataPath);
 	r = GuildRulesLoad(L"gamedata", clientDataDir.data(), guildLimits) && GuildRulesValidate(GetGuildRules(), GetGameXmlContent().itemCatalogue);

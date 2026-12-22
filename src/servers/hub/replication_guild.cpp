@@ -183,7 +183,7 @@ void HubReplication::SendGuildProfile(ClientHandle clientHd, ErrorType result, c
 	packet.Write<u16>((u16)g.pvpWin);
 	packet.Write<u16>((u16)g.pvpDraw);
 	packet.Write<u16>((u16)g.pvpLose);
-	packet.Write<i32>(-1);
+	packet.Write<i32>(guild ? extra.rpRankNo : -1);
 
 	packet.Write<u16>((u16)g.classes.size());
 	foreach_const(it, g.classes) {
@@ -807,5 +807,24 @@ void HubReplication::SendGuildSearchResult(ClientHandle clientHd, ErrorType resu
 	foreach_const(it, guilds) {
 		WriteSearchInfo(packet, *it);
 	}
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendGuildPlayingPvpList(ClientHandle clientHd, ErrorType result, u16 pageNo, u8 rowsPerPage, u16 maxPageNo)
+{
+	PacketWriter<Sv::SA_GetPlayingGuildpvplist,256> packet;
+	packet.Write<u32>((u32)result);
+	packet.Write<u16>(pageNo);
+	packet.Write<u8>(rowsPerPage);
+	packet.Write<u16>(maxPageNo);
+	packet.Write<u16>(0);
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendGuildWatchPvpResult(ClientHandle clientHd, ErrorType result, u32 instanceId)
+{
+	Sv::SA_WatchGuildpvp packet;
+	packet.result = (u32)result;
+	packet.guildPvpInstanceId = instanceId;
 	SendPacket(clientHd, packet);
 }

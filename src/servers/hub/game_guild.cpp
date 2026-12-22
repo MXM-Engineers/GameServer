@@ -40,6 +40,7 @@ GuildProfileWire HubGame::MakeGuildProfileWire(const GuildRow& guild)
 	wire.curDailyArenaGuildPoint = today ? guild.dailyArenaPoint : 0;
 	wire.maxDailyArenaGuildPoint = rules.DailyArenaMax(guild, day);
 	wire.todayRollCallCount = today ? (u8)eastl::min(guild.dailyRollCallCount, 0xFF) : 0;
+	wire.rpRankNo = GuildRpRankNo(guild);
 	return wire;
 }
 
@@ -479,10 +480,15 @@ void HubGame::RunGuildGmCommand(ClientHandle clientHd, const GmCommand& cmd)
 	const bool growthAmount = cmd.args.size() == 2 && (cmd.args[0] == 4 || cmd.args[0] == 5) && cmd.args[1] > 0 && cmd.args[1] <= GUILD_POINT_MAX;
 	const bool growthNow = cmd.args.size() == 1 && (cmd.args[0] == 6 || cmd.args[0] == 7);
 	const bool closeSeason = (cmd.args.size() == 1 || cmd.args.size() == 2) && cmd.args[0] == 8;
-	if(!cmd.args.empty() && !dissolveNow && !grantEmblem && !historySamples && !growthAmount && !growthNow && !closeSeason) {
+	const bool pvpResult = cmd.args.size() == 2 && cmd.args[0] == 9;
+	if(!cmd.args.empty() && !dissolveNow && !grantEmblem && !historySamples && !growthAmount && !growthNow && !closeSeason && !pvpResult) {
 		SendDbgMsg(clientHd, L"Usage: #guild (show your guild), #guild 1 (dissolve your disbanding guild now), #guild 2 <emblem> (grant an event emblem), #guild 3 (add one history entry of each kind), "
 			L"#guild 4 <points> (add guild points), #guild 5 <fund> (add guild fund), #guild 6 (expire the limited skills now), #guild 7 (forget your roll call of today), "
-			L"#guild 8 [ranking type] (close the current ranking season now, type 1 guild points)");
+			L"#guild 8 [ranking type] (close the current ranking season now, type 1 guild points, 2 guild battle), #guild 9 <1-4> (record a test guild battle win, draw, loss or no game)");
+		return;
+	}
+	if(pvpResult) {
+		RunGuildPvpGmCommand(clientHd, cmd.args[1]);
 		return;
 	}
 	if(closeSeason) {

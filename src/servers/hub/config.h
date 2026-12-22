@@ -47,6 +47,7 @@ struct CConfigHub
 	i32 GuildDayResetHourUtc = 0;
 	i32 GuildSkillExtensionMax = 30;
 	i32 GuildPointSeasonSec = 604800;
+	i32 GuildRpSeasonSec = 604800;
 	eastl::fixed_vector<i32,16> regionBanMaster = {};
 	eastl::fixed_vector<i32,16> regionNewMaster = {};
 	eastl::fixed_vector<i32,16> eventBanMaster = {};

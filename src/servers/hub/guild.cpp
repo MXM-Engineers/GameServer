@@ -17,7 +17,8 @@ bool GuildLimitsValid(const GuildLimits& limits)
 		limits.joinRequestsPerGuildMax >= 1 && limits.joinRequestsPerGuildMax <= 100 && limits.joinRequestsPerPlayerMax >= 1 && limits.applicationExpirySec >= 1 &&
 		limits.historyMax >= 1 && limits.historyMax <= GUILD_HISTORY_KEEP_MAX &&
 		limits.dayResetHour >= 0 && limits.dayResetHour <= 23 && limits.skillExtensionMax >= 0 && limits.skillExtensionMax <= 0xFFFF &&
-		limits.pointSeasonSec >= GUILD_SEASON_MIN_SEC && limits.pointSeasonSec <= GUILD_SEASON_MAX_SEC;
+		limits.pointSeasonSec >= GUILD_SEASON_MIN_SEC && limits.pointSeasonSec <= GUILD_SEASON_MAX_SEC &&
+		limits.rpSeasonSec >= GUILD_SEASON_MIN_SEC && limits.rpSeasonSec <= GUILD_SEASON_MAX_SEC;
 }
 
 bool GuildRulesLoad(const wchar* dataDir, const wchar* clientDataDir, const GuildLimits& limits)
@@ -27,7 +28,7 @@ bool GuildRulesLoad(const wchar* dataDir, const wchar* clientDataDir, const Guil
 		return false;
 	}
 	if(!GuildLimitsValid(limits)) {
-		LOG("ERROR(GuildRules): GuildBaseMemberMax must be 1..100, GuildDissolutionDelaySec not negative, the guild invitation and join request caps 1..100 (per guild invitations and per player requests at least 1), GuildApplicationExpirySec at least 1, GuildHistoryMax 1..%d, GuildDayResetHourUtc 0..23, GuildSkillExtensionMax 0..65535 and GuildPointSeasonSec %d..%d", (i32)GUILD_HISTORY_KEEP_MAX, (i32)GUILD_SEASON_MIN_SEC, (i32)GUILD_SEASON_MAX_SEC);
+		LOG("ERROR(GuildRules): GuildBaseMemberMax must be 1..100, GuildDissolutionDelaySec not negative, the guild invitation and join request caps 1..100 (per guild invitations and per player requests at least 1), GuildApplicationExpirySec at least 1, GuildHistoryMax 1..%d, GuildDayResetHourUtc 0..23, GuildSkillExtensionMax 0..65535, GuildPointSeasonSec and GuildRpSeasonSec %d..%d", (i32)GUILD_HISTORY_KEEP_MAX, (i32)GUILD_SEASON_MIN_SEC, (i32)GUILD_SEASON_MAX_SEC);
 		return false;
 	}
 	if(!g_GuildRules.Load(dataDir, clientDataDir)) return false;
@@ -39,8 +40,10 @@ bool GuildRulesLoad(const wchar* dataDir, const wchar* clientDataDir, const Guil
 	LOG("GuildRules :: %d guild levels, %d skills, roll call %lld points, donation %lld gold per fund in units of %lld, tag change %lld fund, medal item %u, server day starts at %02d:00 UTC, %d extensions per limited skill",
 		(i32)g_GuildRules.levels.size(), (i32)g_GuildRules.skills.size(), (long long)g_GuildRules.rollCallPoint, (long long)g_GuildRules.donationGoldPerFund, (long long)g_GuildRules.donationUnit,
 		(long long)g_GuildRules.tagChangeCost, (u32)g_GuildRules.medalItem, limits.dayResetHour, limits.skillExtensionMax);
-	LOG("GuildRules :: guild point seasons of %lld s, ranking refreshed every %lld s, %d guild point and %d guild battle reward bands",
-		(long long)limits.pointSeasonSec, (long long)g_GuildRules.rankingRefreshSec, (i32)g_GuildRules.pointRankRewards.size(), (i32)g_GuildRules.rpRankRewards.size());
+	LOG("GuildRules :: guild point seasons of %lld s, guild battle seasons of %lld s, ranking refreshed every %lld s, %d guild point and %d guild battle reward bands",
+		(long long)limits.pointSeasonSec, (long long)limits.rpSeasonSec, (long long)g_GuildRules.rankingRefreshSec, (i32)g_GuildRules.pointRankRewards.size(), (i32)g_GuildRules.rpRankRewards.size());
+	LOG("GuildRules :: guild battle RP win %d, draw %d, lose %d, no game %d (Guild.xml; the help text says 5/2/-1)", g_GuildRules.PvpRpGain(GuildPvpResultType::WIN),
+		g_GuildRules.PvpRpGain(GuildPvpResultType::DRAW), g_GuildRules.PvpRpGain(GuildPvpResultType::LOSE), g_GuildRules.PvpRpGain(GuildPvpResultType::NOGAME));
 	return true;
 }
 
@@ -58,6 +61,7 @@ void GuildRules::ApplyLimits(const GuildLimits& limits)
 	dayResetHour = limits.dayResetHour;
 	skillExtensionMax = limits.skillExtensionMax;
 	pointSeasonSec = limits.pointSeasonSec;
+	rpSeasonSec = limits.rpSeasonSec;
 }
 
 i32 GuildRules::MemberMax(const GuildRow& guild) const
@@ -358,6 +362,7 @@ bool GuildRules::Load(const wchar* dataDir, const wchar* clientDataDir)
 		return false;
 	}
 	if(!LoadRankRewards(clientDataDir)) return false;
+	if(!LoadPvp(info)) return false;
 
 	Path filterPath = clientDataDir;
 	PathAppend(filterPath, L"/Design/STRING/mbaFilterName.txt");

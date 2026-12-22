@@ -1284,6 +1284,11 @@ void HubGame::OnCreateParty(ClientHandle clientHd, EntrySystemID entry, StageTyp
 		WARN("[client%x] WARNING: unknown entrySysID (%d)", clientHd, (i32)entry);
 		return;
 	}
+	if(IsGuildPvpEntry(entry)) {
+		WARN("[client%x] HubGame :: guild battle party (entry %d) refused with 176: there is no guild battle time on this server", (u32)clientHd, (i32)entry);
+		replication.SendPartyCreateRefused(clientHd, ErrorType::PARTY_CREATE_CANNOT_CREATE, stageType);
+		return;
+	}
 
 	if((i32)entry == Config().FixedDataTutorialEntry && playerAccountData[userID]->profile.tutorialState == TUTORIAL_STATE_PVE_PENDING) {
 		SkipTutorialToTown(clientHd);

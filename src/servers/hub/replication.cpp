@@ -2214,6 +2214,16 @@ void HubReplication::SendPartyCreateSucess(ClientHandle clientHd, UserID ownerUs
 	SendPacket(clientHd, packet);
 }
 
+void HubReplication::SendPartyCreateRefused(ClientHandle clientHd, ErrorType result, StageType stageType)
+{
+	ASSERT(result != ErrorType::SUCCESS);
+	PacketWriter<Sv::SA_PartyCreate> packet;
+	packet.Write<i32>((i32)result);
+	packet.Write(UserID(0));
+	packet.Write(stageType);
+	SendPacket(clientHd, packet);
+}
+
 void HubReplication::SendPartyEnqueue(ClientHandle clientHd, StageIndex stageIndex)
 {
 	Sv::SA_EnqueueGame packet;

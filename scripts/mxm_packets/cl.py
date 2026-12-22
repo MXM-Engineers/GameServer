@@ -806,13 +806,13 @@ class ClientSerializer:
         print('    rowsPerPage=%d' % p.read_u8())
         print('}')
     def serialize_60173(netid, p: common.PacketReader):
-        print('Cl_60173 {')
-        print('    field1=%d' % p.read_u16())
-        print('    field2=%d' % p.read_u8())
+        print('CQ_GetPlayingGuildPvpList {')
+        print('    pageNo=%d' % p.read_u16())
+        print('    rowsPerPage=%d' % p.read_u8())
         print('}')
     def serialize_60174(netid, p: common.PacketReader):
-        print('Cl_60174 {')
-        print('    field1=%d' % p.read_u32())
+        print('CQ_WatchGuildPvp {')
+        print('    guildPvpInstanceId=%d' % p.read_u32())
         print('}')
     def serialize_60175(netid, p: common.PacketReader):
         print('Cl_60175 {')

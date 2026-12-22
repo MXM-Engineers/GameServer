@@ -235,6 +235,7 @@ enum class ErrorType: u32
 	ITEM_SELL_INVALID_ITEM = 144,
 	ITEM_SELL_CANNOT_SELL = 145,
 	ITEM_SELL_FAIL_TO_DELETE = 146,
+	PARTY_CREATE_CANNOT_CREATE = 176,
 	WAREHOUSE_EXPAND_ALREADY_FULL = 320,
 	WAREHOUSE_EXPAND_NOT_ENOUGH_C_COIN = 322,
 	WAREHOUSE_EXPAND_UNKNOWN = 324,
@@ -2354,23 +2355,23 @@ struct CQ_SearchGuild
 POP_PACKED
 
 PUSH_PACKED
-struct CQ_UNKNOWN_60173
+struct CQ_GetPlayingGuildPvpList
 {
 	enum { NET_ID = 60173 };
-	u16 field0; // 2 bytes
-	u8 field0_3; // 1 bytes (bool)
+	u16 pageNo;
+	u8 rowsPerPage;
 };
 POP_PACKED
-ASSERT_SIZE(CQ_UNKNOWN_60173, 3);
+ASSERT_SIZE(CQ_GetPlayingGuildPvpList, 3);
 
 PUSH_PACKED
-struct CQ_UNKNOWN_60174
+struct CQ_WatchGuildPvp
 {
 	enum { NET_ID = 60174 };
-	u32 uiValue; // 4 bytes
+	u32 guildPvpInstanceId;
 };
 POP_PACKED
-ASSERT_SIZE(CQ_UNKNOWN_60174, 4);
+ASSERT_SIZE(CQ_WatchGuildPvp, 4);
 
 PUSH_PACKED
 struct CQ_UNKNOWN_60175

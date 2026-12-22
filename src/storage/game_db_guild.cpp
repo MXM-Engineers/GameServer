@@ -1138,3 +1138,28 @@ bool SqliteGameStore::CloseGuildRankSeason(const GuildRankSeason& closed, const 
 	Statement reset(db, closed.type == GuildRankingType::GUILDPOINT ? "UPDATE guilds SET season_point=0 WHERE season_point<>0" : "UPDATE guilds SET rp=0 WHERE rp<>0");
 	return reset.Step() == StepResult::DONE;
 }
+
+bool SqliteGameStore::RecordGuildPvpResult(u32 guildId, const GuildPvpOutcome& outcome, i32 historyKeep)
+{
+	if(outcome.result < GuildPvpResultType::WIN || outcome.result > GuildPvpResultType::NOGAME) return false;
+	if(outcome.history.eventType != GuildHistoryEvent::GUILDPVPPLAY || outcome.history.lParam1 != (i32)outcome.result) return false;
+	const bool counted = outcome.result != GuildPvpResultType::NOGAME;
+	if(!counted && (outcome.rpDelta != 0 || !outcome.members.empty())) return false;
+	{
+		Statement update(db, "UPDATE guilds SET rp=rp+?2, pvp_win=pvp_win+?3, pvp_draw=pvp_draw+?4, pvp_lose=pvp_lose+?5 WHERE guild_id=?1 AND dissolved_at IS NULL AND rp+?2>=0");
+		update.BindInt(1, guildId);
+		update.BindInt(2, outcome.rpDelta);
+		update.BindInt(3, outcome.result == GuildPvpResultType::WIN ? 1 : 0);
+		update.BindInt(4, outcome.result == GuildPvpResultType::DRAW ? 1 : 0);
+		update.BindInt(5, outcome.result == GuildPvpResultType::LOSE ? 1 : 0);
+		if(update.Step() != StepResult::DONE || db.Changes() != 1) return false;
+	}
+	foreach_const(it, outcome.members) {
+		Statement update(db, "UPDATE guild_members SET pvp_play=pvp_play+1, pvp_win=pvp_win+?3 WHERE account_uid=?1 AND guild_id=?2");
+		update.BindInt(1, (u32)*it);
+		update.BindInt(2, guildId);
+		update.BindInt(3, outcome.result == GuildPvpResultType::WIN ? 1 : 0);
+		if(update.Step() != StepResult::DONE || db.Changes() != 1) return false;
+	}
+	return AddGuildHistory(guildId, outcome.history, historyKeep);
+}

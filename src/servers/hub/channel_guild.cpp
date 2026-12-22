@@ -249,4 +249,19 @@ void HubPacketHandler::HandlePacket_CQ_SearchGuild(ClientHandle clientHd, const 
 	game->OnPlayerGuildSearch(clientHd, req);
 }
 
+void HubPacketHandler::HandlePacket_CQ_GetPlayingGuildPvpList(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	GUILD_PACKET_PROLOGUE(CQ_GetPlayingGuildPvpList);
+	const u16 pageNo = buff.Read<u16>();
+	const u8 rowsPerPage = buff.Read<u8>();
+	game->OnPlayerGuildGetPlayingPvpList(clientHd, pageNo, rowsPerPage);
+}
+
+void HubPacketHandler::HandlePacket_CQ_WatchGuildPvp(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	GUILD_PACKET_PROLOGUE(CQ_WatchGuildPvp);
+	const u32 instanceId = buff.Read<u32>();
+	game->OnPlayerGuildWatchPvp(clientHd, instanceId);
+}
+
 #undef GUILD_PACKET_PROLOGUE

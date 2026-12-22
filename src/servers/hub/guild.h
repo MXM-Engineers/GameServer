@@ -4,6 +4,7 @@
 #include <storage/game_store.h>
 #include <EASTL/vector.h>
 #include <EASTL/functional.h>
+#include <EASTL/array.h>
 
 struct ItemCatalogue;
 namespace tinyxml2 { class XMLElement; }
@@ -48,6 +49,7 @@ struct GuildLimits
 	i32 dayResetHour = 0;
 	i32 skillExtensionMax = 30;
 	i64 pointSeasonSec = 604800;
+	i64 rpSeasonSec = 604800;
 };
 
 struct GuildNameFilter
@@ -160,6 +162,8 @@ struct GuildRules
 	i32 arenaCapWeekend = 0;
 	i64 rankingRefreshSec = 0;
 	i64 pointSeasonSec = 604800;
+	i64 rpSeasonSec = 604800;
+	eastl::array<i32,5> pvpRpGain = {{ 0, 0, 0, 0, 0 }};
 	eastl::vector<GuildRankRewardBand> pointRankRewards;
 	eastl::vector<GuildRankRewardBand> rpRankRewards;
 	eastl::vector<GuildLevelRule> levels;
@@ -171,6 +175,8 @@ struct GuildRules
 	bool Load(const wchar* dataDir, const wchar* clientDataDir);
 	bool LoadGrowth(const tinyxml2::XMLElement* info);
 	bool LoadRankRewards(const wchar* clientDataDir);
+	bool LoadPvp(const tinyxml2::XMLElement* info);
+	i32 PvpRpGain(GuildPvpResultType result) const;
 	const eastl::vector<GuildRankRewardBand>& RankRewards(GuildRankingType type) const;
 	const GuildRankRewardBand* RankRewardFor(GuildRankingType type, i32 rankNo) const;
 	i64 SeasonSec(GuildRankingType type) const;

@@ -273,6 +273,12 @@ struct HubGame
 	void CloseGuildRankSeason(GuildRankingType type, i64 now, const char* why);
 	void RunGuildRankGmCommand(ClientHandle clientHd, i64 rankingType);
 	void GrantMailGuildFund(ClientHandle clientHd, const Account& account, u32 guildId, i64 fund, u64 mailId);
+	i32 GuildRpRankNo(const GuildRow& guild);
+	void OnPlayerGuildGetPlayingPvpList(ClientHandle clientHd, u16 pageNo, u8 rowsPerPage);
+	void OnPlayerGuildWatchPvp(ClientHandle clientHd, u32 instanceId);
+	bool IsGuildPvpEntry(EntrySystemID entry) const;
+	bool RecordGuildPvpResult(u32 guildId, GuildPvpResultType result, const WideString& opponentName, const eastl::vector<AccountUID>& players);
+	void RunGuildPvpGmCommand(ClientHandle clientHd, i64 result);
 };
 
 SocialPeer PeerOf(const Account& account);

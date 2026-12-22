@@ -5071,6 +5071,127 @@ static void TestGuildRankAcrossRestart()
 	RemoveDatabase(path);
 }
 
+static void TestGuildPvpRulesFromGamedata()
+{
+	CHECK(g_GuildRules.PvpRpGain(GuildPvpResultType::WIN) == 5);
+	CHECK(g_GuildRules.PvpRpGain(GuildPvpResultType::DRAW) == 1);
+	CHECK(g_GuildRules.PvpRpGain(GuildPvpResultType::LOSE) == 0);
+	CHECK(g_GuildRules.PvpRpGain(GuildPvpResultType::NOGAME) == 0);
+	CHECK(g_GuildRules.rpSeasonSec == 604800 && g_GuildRules.SeasonSec(GuildRankingType::GUILDRP) == 604800);
+
+	GuildLimits limits;
+	limits.rpSeasonSec = 3600;
+	limits.pointSeasonSec = 7200;
+	CHECK(GuildLimitsValid(limits));
+	GuildRules rules = g_GuildRules;
+	rules.ApplyLimits(limits);
+	CHECK(rules.SeasonSec(GuildRankingType::GUILDRP) == 3600 && rules.SeasonSec(GuildRankingType::GUILDPOINT) == 7200);
+	limits.rpSeasonSec = 10;
+	CHECK(!GuildLimitsValid(limits));
+
+	const GuildRankRewardBand* first = g_GuildRules.RankRewardFor(GuildRankingType::GUILDRP, 1);
+	CHECK(first && first->items.size() == 1 && first->items[0].type == GuildRewardType::CCOIN && first->items[0].amount == 6596);
+	CHECK(g_GuildRules.RankRewardFor(GuildRankingType::GUILDRP, 2)->items[0].amount == 3958);
+	CHECK(g_GuildRules.RankRewardFor(GuildRankingType::GUILDRP, 3)->items[0].amount == 2639);
+	CHECK(g_GuildRules.RankRewardFor(GuildRankingType::GUILDRP, 10)->items[0].amount == 660);
+	CHECK(g_GuildRules.RankRewardFor(GuildRankingType::GUILDRP, 500)->items[0].amount == 132);
+}
+
+static GuildPvpOutcome PvpOutcome(GuildPvpResultType result, i32 rpDelta, const eastl::vector<AccountUID>& members)
+{
+	GuildPvpOutcome o;
+	o.result = result;
+	o.rpDelta = rpDelta;
+	o.members = members;
+	o.history = MakeGuildHistory(GuildHistoryEvent::GUILDPVPPLAY, 9500, WideString(), WideString(L"Rivals"), (i32)result, rpDelta);
+	return o;
+}
+
+static bool RecordPvpIn(SqliteGameStore& backend, u32 guildId, const GuildPvpOutcome& outcome)
+{
+	return InJob(backend, [&]() { return backend.RecordGuildPvpResult(guildId, outcome, 100); });
+}
+
+static void TestGuildPvpResultInStore()
+{
+	SqliteGameStore backend;
+	OpenSocial(&backend);
+	GiveGold(backend, ALICE, 18000);
+	GiveGold(backend, BOB, 18000);
+	u32 alpha = 0;
+	u32 beta = 0;
+	CHECK(CreateGuildIn(backend, ALICE, Creation(L"Alpha", L"ALP"), &alpha) == ErrorType::SUCCESS);
+	CHECK(CreateGuildIn(backend, BOB, Creation(L"Beta", L"BET"), &beta) == ErrorType::SUCCESS);
+	CHECK(JoinIn(backend, alpha, CAROL, 7200) == ErrorType::SUCCESS);
+
+	eastl::vector<AccountUID> both;
+	both.push_back(ALICE);
+	both.push_back(CAROL);
+	eastl::vector<AccountUID> none;
+	eastl::vector<AccountUID> stranger;
+	stranger.push_back(BOB);
+
+	CHECK(RecordPvpIn(backend, alpha, PvpOutcome(GuildPvpResultType::WIN, 5, both)));
+	CHECK(GuildIntOf(backend, FMT("SELECT rp*1000+pvp_win*100+pvp_draw*10+pvp_lose FROM guilds WHERE guild_id=%u", alpha)) == 5100);
+	CHECK(GuildIntOf(backend, "SELECT pvp_play*10+pvp_win FROM guild_members WHERE account_uid=101") == 11);
+	CHECK(GuildIntOf(backend, "SELECT pvp_play*10+pvp_win FROM guild_members WHERE account_uid=103") == 11);
+	CHECK(RecordPvpIn(backend, alpha, PvpOutcome(GuildPvpResultType::DRAW, 1, eastl::vector<AccountUID>(1, CAROL))));
+	CHECK(RecordPvpIn(backend, alpha, PvpOutcome(GuildPvpResultType::LOSE, 0, both)));
+	CHECK(RecordPvpIn(backend, alpha, PvpOutcome(GuildPvpResultType::NOGAME, 0, none)));
+	CHECK(GuildIntOf(backend, FMT("SELECT rp*1000+pvp_win*100+pvp_draw*10+pvp_lose FROM guilds WHERE guild_id=%u", alpha)) == 6111);
+	CHECK(GuildIntOf(backend, "SELECT pvp_play*10+pvp_win FROM guild_members WHERE account_uid=101") == 21);
+	CHECK(GuildIntOf(backend, "SELECT pvp_play*10+pvp_win FROM guild_members WHERE account_uid=103") == 31);
+
+	CHECK(!RecordPvpIn(backend, alpha, PvpOutcome(GuildPvpResultType::NOGAME, 0, both)));
+	CHECK(!RecordPvpIn(backend, alpha, PvpOutcome(GuildPvpResultType::NOGAME, 1, none)));
+	CHECK(!RecordPvpIn(backend, alpha, PvpOutcome(GuildPvpResultType::LOSE, -7, both)));
+	CHECK(!RecordPvpIn(backend, alpha, PvpOutcome(GuildPvpResultType::WIN, 5, stranger)));
+	CHECK(!RecordPvpIn(backend, alpha, PvpOutcome(GuildPvpResultType::INVALID, 0, none)));
+	GuildPvpOutcome mismatched = PvpOutcome(GuildPvpResultType::WIN, 5, both);
+	mismatched.history.lParam1 = 3;
+	CHECK(!RecordPvpIn(backend, alpha, mismatched));
+	mismatched = PvpOutcome(GuildPvpResultType::WIN, 5, both);
+	mismatched.history = MakeGuildHistory(GuildHistoryEvent::LEVELUP, 9500, WideString(), WideString(), 1, 2);
+	CHECK(!RecordPvpIn(backend, alpha, mismatched));
+	CHECK(!RecordPvpIn(backend, alpha + 9, PvpOutcome(GuildPvpResultType::WIN, 5, none)));
+	CHECK(GuildIntOf(backend, FMT("SELECT rp*1000+pvp_win*100+pvp_draw*10+pvp_lose FROM guilds WHERE guild_id=%u", alpha)) == 6111);
+
+	CHECK(GuildIntOf(backend, FMT("SELECT COUNT(*) FROM guild_history WHERE guild_id=%u AND history_type=50 AND event_type=51", alpha)) == 4);
+	CHECK(GuildIntOf(backend, FMT("SELECT l_param1*10+l_param2 FROM guild_history WHERE guild_id=%u AND event_type=51 ORDER BY history_id LIMIT 1", alpha)) == 15);
+	eastl::vector<GuildHistoryEntry> history;
+	CHECK(InJob(backend, [&]() { return backend.LoadGuildHistory(alpha, 10, &history); }));
+	CHECK(!history.empty() && history[0].eventType == GuildHistoryEvent::GUILDPVPPLAY && history[0].lParam1 == 4 && history[0].strParam2 == WideString(L"Rivals"));
+
+	eastl::vector<GuildRow> guilds;
+	CHECK(LoadGuildsIn(backend, &guilds) && guilds.size() == 2);
+	CHECK(guilds[0].rp == 6 && guilds[0].pvpWin == 1 && guilds[0].pvpDraw == 1 && guilds[0].pvpLose == 1);
+	const GuildMember* carol = guilds[0].FindMember(CAROL);
+	CHECK(carol && carol->pvpPlay == 3 && carol->pvpWin == 1);
+
+	CHECK(InJob(backend, [&]() { return backend.OpenGuildRankSeason(SeasonOf(GuildRankingType::GUILDRP, 1, 1000, 2000)); }));
+	guilds[0].members[0].nickname = L"Alice";
+	guilds[0].members[1].nickname = L"Carol";
+	guilds[1].members[0].nickname = L"Bob";
+	GuildRegistry registry;
+	registry.Load(&guilds);
+	eastl::vector<GuildRankEntry> ranking;
+	GuildBuildRanking(registry, GuildRankingType::GUILDRP, nullptr, &ranking);
+	CHECK(ranking.size() == 1 && ranking[0].guildId == alpha && ranking[0].value == 6 && ranking[0].rankNo == 1);
+	GuildRankBook book;
+	book.seasons.push_back(SeasonOf(GuildRankingType::GUILDRP, 1, 1000, 2000));
+	GuildRankSeason closed, next;
+	book.Close(GuildRankingType::GUILDRP, 1800, 600, ranking, &closed, &next);
+	CHECK(InJob(backend, [&]() { return backend.CloseGuildRankSeason(closed, next); }));
+	CHECK(GuildIntOf(backend, FMT("SELECT rp*1000+pvp_win*100+pvp_draw*10+pvp_lose FROM guilds WHERE guild_id=%u", alpha)) == 111);
+	CHECK(GuildIntOf(backend, "SELECT COUNT(*) FROM guild_rank_entries WHERE ranking_type=2 AND season_no=1 AND value=6") == 1);
+	eastl::vector<GuildRankRewardMail> mails;
+	GuildRankRewardMails(g_GuildRules, closed, registry, &mails);
+	CHECK(mails.size() == 2 && mails[0].mail.ccoin == 6596 && mails[1].mail.ccoin == 6596 && mails[0].mail.guildFund == 0 && mails[0].mail.money == 0 && mails[0].mail.exp == 0);
+	CHECK(mails.size() == 2 && mails[0].mail.content.find(L"guild battle") != WideString::npos);
+	eastl::vector<GuildRankSeason> seasons;
+	CHECK(InJob(backend, [&]() { return backend.LoadGuildRankSeasons(&seasons); }) && seasons.size() == 2 && seasons[0].closed && !seasons[1].closed && seasons[1].endAt == 2400);
+}
+
 int main(int argc, char** argv)
 {
 	PlatformInit();
@@ -5186,6 +5307,8 @@ int main(int argc, char** argv)
 	TestGuildRankSeasonsInStore();
 	TestMailGuildFundAndExp();
 	TestGuildRankAcrossRestart();
+	TestGuildPvpRulesFromGamedata();
+	TestGuildPvpResultInStore();
 
 	if(failures > 0) {
 		LOG("test_game_store: %d check(s) failed", failures);

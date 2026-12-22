@@ -1,5 +1,7 @@
 #include "game.h"
 #include "coordinator.h"
+#include <mxm/game_content.h>
+#include <EASTL/algorithm.h>
 #include <time.h>
 
 static const char* RankingName(GuildRankingType type)
@@ -34,7 +36,7 @@ void HubGame::InitGuildRankSeasons(i64 now)
 
 bool HubGame::GuildRankingServed(u8 rankingType) const
 {
-	return rankingType == (u8)GuildRankingType::GUILDPOINT;
+	return GuildRankingTypeValid(rankingType);
 }
 
 const GuildLiveRanking& HubGame::LiveGuildRanking(GuildRankingType type, i64 now)
@@ -265,4 +267,93 @@ void HubGame::GrantMailGuildFund(ClientHandle clientHd, const Account& account, 
 	guild->fund += fund;
 	LOG("[client%x] HubGame :: guild %u +%lld fund from mail %llu taken by account %u, total %lld", (u32)clientHd, guildId, (long long)fund, (unsigned long long)mailId, (u32)account.UID, (long long)guild->fund);
 	SendGuildPointAndFundToMembers(*guild);
+}
+
+i32 HubGame::GuildRpRankNo(const GuildRow& guild)
+{
+	const GuildRankEntry* entry = GuildRankEntryOf(LiveGuildRanking(GuildRankingType::GUILDRP, (i64)time(nullptr)).entries, guild.guildId);
+	return entry ? entry->rankNo : -1;
+}
+
+void HubGame::OnPlayerGuildGetPlayingPvpList(ClientHandle clientHd, u16 pageNo, u8 rowsPerPage)
+{
+	const ErrorType result = pageNo < 1 || rowsPerPage < 1 || rowsPerPage > GUILD_RANK_ROWS_MAX ? ErrorType::GUILD_PARAMETER_ERROR : ErrorType::SUCCESS;
+	const GuildPage page = GuildPageOf(0, pageNo, eastl::max((i32)rowsPerPage, 1));
+	LOG("[client%x] HubGame :: playing guild battles (page=%u rows=%u result=%u): none, there are no guild battle matches on this server", (u32)clientHd, pageNo, rowsPerPage, (u32)result);
+	replication.SendGuildPlayingPvpList(clientHd, result, result == ErrorType::SUCCESS ? (u16)page.pageNo : 0, rowsPerPage, result == ErrorType::SUCCESS ? (u16)page.maxPage : 0);
+}
+
+void HubGame::OnPlayerGuildWatchPvp(ClientHandle clientHd, u32 instanceId)
+{
+	LOG("[client%x] HubGame :: watch guild battle %u refused: spectating is not supported (538)", (u32)clientHd, instanceId);
+	replication.SendGuildWatchPvpResult(clientHd, ErrorType::GUILD_NOT_SUPPORTED, instanceId);
+}
+
+bool HubGame::IsGuildPvpEntry(EntrySystemID entry) const
+{
+	foreach_const(it, GetGameXmlContent().entrySystems) {
+		if(it->ID == (i32)entry) return it->entryType == "ENTRY_TYPE_GUILDPVP";
+	}
+	return false;
+}
+
+bool HubGame::RecordGuildPvpResult(u32 guildId, GuildPvpResultType result, const WideString& opponentName, const eastl::vector<AccountUID>& players)
+{
+	ASSERT(result >= GuildPvpResultType::WIN && result <= GuildPvpResultType::NOGAME);
+	GuildRow* guild = guilds.Find(guildId);
+	if(!guild) {
+		WARN("HubGame :: guild battle result for unknown guild %u dropped", guildId);
+		return false;
+	}
+	const bool counted = result != GuildPvpResultType::NOGAME;
+	GuildPvpOutcome outcome;
+	outcome.result = result;
+	outcome.rpDelta = eastl::max(GetGuildRules().PvpRpGain(result), -guild->rp);
+	if(counted) {
+		foreach_const(it, players) {
+			if(guild->FindMember(*it) && eastl::find(outcome.members.begin(), outcome.members.end(), *it) == outcome.members.end()) outcome.members.push_back(*it);
+		}
+	}
+	outcome.history = MakeGuildHistory(GuildHistoryEvent::GUILDPVPPLAY, (i64)time(nullptr), WideString(), opponentName, (i32)result, outcome.rpDelta);
+
+	guild->rp += outcome.rpDelta;
+	if(result == GuildPvpResultType::WIN) guild->pvpWin++;
+	if(result == GuildPvpResultType::DRAW) guild->pvpDraw++;
+	if(result == GuildPvpResultType::LOSE) guild->pvpLose++;
+	foreach_const(it, outcome.members) {
+		GuildMember* member = guild->FindMember(*it);
+		ASSERT(member);
+		member->pvpPlay++;
+		if(result == GuildPvpResultType::WIN) member->pvpWin++;
+	}
+	GetGameStore().QueueWrite("RecordGuildPvpResult", [guildId, outcome](GameStoreBackend& b) {
+		return b.RecordGuildPvpResult(guildId, outcome, GetGuildRules().historyMax);
+	});
+	LOG("HubGame :: guild %u guild battle result %u against '%ls': %+d RP (now %d, record %d/%d/%d), %d member(s) counted", guildId, (u32)result, opponentName.data(), outcome.rpDelta, guild->rp,
+		guild->pvpWin, guild->pvpDraw, guild->pvpLose, (i32)outcome.members.size());
+	return true;
+}
+
+void HubGame::RunGuildPvpGmCommand(ClientHandle clientHd, i64 result)
+{
+	Account* account = GuildActor(clientHd);
+	const GuildRow* guild = guilds.GuildOf(account->UID);
+	if(!guild) {
+		SendDbgMsg(clientHd, L"You are not in a guild.");
+		return;
+	}
+	if(result < (i64)GuildPvpResultType::WIN || result > (i64)GuildPvpResultType::NOGAME) {
+		SendDbgMsg(clientHd, L"Usage: #guild 9 <1 win | 2 draw | 3 lose | 4 no game>");
+		return;
+	}
+	eastl::vector<AccountUID> players;
+	foreach_const(it, guild->members) {
+		if(FindOnlineAccount(it->accountUID, nullptr)) players.push_back(it->accountUID);
+	}
+	const u32 guildId = guild->guildId;
+	LOG("[client%x] HubGame :: GM records a test guild battle result %lld for guild %u", (u32)clientHd, (long long)result, guildId);
+	RecordGuildPvpResult(guildId, (GuildPvpResultType)result, WideString(L"Sparring Partner"), players);
+	const GuildRow* after = guilds.Find(guildId);
+	SendDbgMsg(clientHd, LFMT(L"Guild %u: test guild battle result %lld recorded, %d RP, record %d/%d/%d, %d online member(s) counted.", guildId, (long long)result, after->rp,
+		after->pvpWin, after->pvpDraw, after->pvpLose, (i32)players.size()));
 }

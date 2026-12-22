@@ -66,6 +66,7 @@ struct GuildProfileWire
 	i32 curDailyArenaGuildPoint = 0;
 	i32 maxDailyArenaGuildPoint = 0;
 	u8 todayRollCallCount = 0;
+	i32 rpRankNo = -1;
 };
 
 struct GuildSearchWire
@@ -377,6 +378,9 @@ struct HubReplication
 	void SendGuildRankRewards(ClientHandle clientHd, ErrorType result, u8 rankingType, const eastl::vector<GuildRankRewardBand>& bands);
 	void SendGuildRecommended(ClientHandle clientHd, ErrorType result, const eastl::vector<GuildSearchWire>& guilds);
 	void SendGuildSearchResult(ClientHandle clientHd, ErrorType result, i32 pageNo, u8 rowsPerPage, i32 maxPage, const eastl::vector<GuildSearchWire>& guilds);
+	void SendGuildPlayingPvpList(ClientHandle clientHd, ErrorType result, u16 pageNo, u8 rowsPerPage, u16 maxPageNo);
+	void SendGuildWatchPvpResult(ClientHandle clientHd, ErrorType result, u32 instanceId);
+	void SendPartyCreateRefused(ClientHandle clientHd, ErrorType result, StageType stageType);
 	void SendChatMessageFrom(ClientHandle toClientHd, i32 chatType, const WideString& senderName, u8 senderStaffType, const wchar* msg, i32 msgLen);
 	void SendFriendRequestResult(ClientHandle clientHd, ErrorType result, const wchar* nickname, i32 len);
 	void SendFriendRequested(ClientHandle clientHd, const RequestWire& request);

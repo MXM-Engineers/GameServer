@@ -82,6 +82,7 @@ struct SqliteGameStore: GameStoreBackend
 	bool LoadGuildRankSeasons(eastl::vector<GuildRankSeason>* out) override;
 	bool OpenGuildRankSeason(const GuildRankSeason& season) override;
 	bool CloseGuildRankSeason(const GuildRankSeason& closed, const GuildRankSeason& next) override;
+	bool RecordGuildPvpResult(u32 guildId, const GuildPvpOutcome& outcome, i32 historyKeep) override;
 
 private:
 	bool SeedMasters(AccountUID accountUID, i64 now, const ProfileSeed& seed);

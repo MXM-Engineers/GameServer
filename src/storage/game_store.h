@@ -517,6 +517,23 @@ struct GuildHistoryEntry
 	i32 lParam2 = 0;
 };
 
+enum class GuildPvpResultType: u8
+{
+	INVALID = 0,
+	WIN = 1,
+	DRAW = 2,
+	LOSE = 3,
+	NOGAME = 4
+};
+
+struct GuildPvpOutcome
+{
+	GuildPvpResultType result = GuildPvpResultType::INVALID;
+	i32 rpDelta = 0;
+	eastl::vector<AccountUID> members;
+	GuildHistoryEntry history;
+};
+
 struct GuildCreation
 {
 	WideString name;
@@ -729,6 +746,7 @@ struct GameStoreBackend
 	virtual bool LoadGuildRankSeasons(eastl::vector<GuildRankSeason>* out) = 0;
 	virtual bool OpenGuildRankSeason(const GuildRankSeason& season) = 0;
 	virtual bool CloseGuildRankSeason(const GuildRankSeason& closed, const GuildRankSeason& next) = 0;
+	virtual bool RecordGuildPvpResult(u32 guildId, const GuildPvpOutcome& outcome, i32 historyKeep) = 0;
 
 	ItemUIDAllocator itemUIDs;
 };

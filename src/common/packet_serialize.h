@@ -5635,5 +5635,74 @@ inline const char* PacketSerialize<Sv::SA_SearchGuild>(const void* packetData, c
 	return str.data();
 }
 
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_GetPlayingGuildPvpList>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_GetPlayingGuildPvpList(%d, %d) :: {", Cl::CQ_GetPlayingGuildPvpList::NET_ID, packetSize);
+	SER("	pageNo=%u", buff.Read<u16>());
+	SER("	rowsPerPage=%u", buff.Read<u8>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_WatchGuildPvp>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_WatchGuildPvp(%d, %d) :: {", Cl::CQ_WatchGuildPvp::NET_ID, packetSize);
+	SER("	guildPvpInstanceId=%u", buff.Read<u32>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_GetPlayingGuildpvplist>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_GetPlayingGuildpvplist(%d, %d) :: {", Sv::SA_GetPlayingGuildpvplist::NET_ID, packetSize);
+	SER("	result=%u", buff.Read<u32>());
+	SER("	pageNo=%u", buff.Read<u16>());
+	SER("	rowsPerPage=%u", buff.Read<u8>());
+	SER("	maxPageNo=%u", buff.Read<u16>());
+	const u16 count = buff.Read<u16>();
+	SER("	guildPvpList(%u)=[", count);
+	for(i32 i = 0; i < count; i++) {
+		const u32 instanceId = buff.Read<u32>();
+		const i64 createdDate = buff.Read<i64>();
+		SER("		{instanceId=%u createdDate=%lld", instanceId, (long long)createdDate);
+		for(i32 team = 0; team < 2; team++) {
+			const u32 guildId = buff.Read<u32>();
+			const auto name = buff.ReadWideStringObj();
+			const u32 emblem = buff.Read<u32>();
+			const u16 nicknames = buff.Read<u16>();
+			SER("			%s={guildId=%u guildName='%ls' guildEmblemIndex=%u nicknameList(%u)}", team == 0 ? "redTeam" : "blueTeam", guildId, name.data(), emblem, nicknames);
+			for(i32 k = 0; k < nicknames; k++) {
+				SER("				'%ls'", buff.ReadWideStringObj().data());
+			}
+		}
+		SER("		}");
+	}
+	SER("	]");
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_WatchGuildpvp>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_WatchGuildpvp(%d, %d) :: {", Sv::SA_WatchGuildpvp::NET_ID, packetSize);
+	SER("	result=%u", buff.Read<u32>());
+	SER("	guildPvpInstanceId=%u", buff.Read<u32>());
+	SER("}");
+	return str.data();
+}
+
 #undef SER_BEGIN
 #undef SER

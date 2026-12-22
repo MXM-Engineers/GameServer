@@ -73,6 +73,8 @@ void HubPacketHandler::OnNewPacket(ClientHandle clientHd, const NetHeader& heade
 		HANDLE_CASE(CQ_GetGuildRankRewardInfo);
 		HANDLE_CASE(CQ_GetRecommendedGuildList);
 		HANDLE_CASE(CQ_SearchGuild);
+		HANDLE_CASE(CQ_GetPlayingGuildPvpList);
+		HANDLE_CASE(CQ_WatchGuildPvp);
 
 		HANDLE_CASE(CN_ReadyToLoadCharacter);
 		HANDLE_CASE(CN_ReadyToLoadGameMap);

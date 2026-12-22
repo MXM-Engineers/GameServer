@@ -132,8 +132,52 @@ const GuildRankRewardBand* GuildRules::RankRewardFor(GuildRankingType type, i32 
 
 i64 GuildRules::SeasonSec(GuildRankingType type) const
 {
-	ASSERT(type == GuildRankingType::GUILDPOINT);
-	return pointSeasonSec;
+	ASSERT(GuildRankingTypeValid((u8)type));
+	return type == GuildRankingType::GUILDPOINT ? pointSeasonSec : rpSeasonSec;
+}
+
+bool GuildRules::LoadPvp(const XMLElement* info)
+{
+	static const struct { const char* key; GuildPvpResultType result; } table[] = {
+		{ "WIN", GuildPvpResultType::WIN },
+		{ "DRAW", GuildPvpResultType::DRAW },
+		{ "LOSE", GuildPvpResultType::LOSE },
+		{ "NOGAME", GuildPvpResultType::NOGAME }
+	};
+	pvpRpGain.fill(0);
+	eastl::array<bool,5> seen = {{ false, false, false, false, false }};
+	const XMLElement* pvp = info->FirstChildElement("_GuildPvp");
+	for(const XMLElement* reward = pvp ? pvp->FirstChildElement("_Reward") : nullptr; reward; reward = reward->NextSiblingElement("_Reward")) {
+		const char* key = reward->Attribute("DATAKEY");
+		i32 gain = 0;
+		i32 found = -1;
+		for(i32 i = 0; key && i < (i32)ARRAY_COUNT(table); i++) {
+			if(strcmp(table[i].key, key) == 0) found = (i32)table[i].result;
+		}
+		if(found < 0 || seen[found] || reward->QueryIntAttribute("_RpGain", &gain) != XML_SUCCESS || gain < -1000 || gain > 1000) {
+			LOG("ERROR(GuildRules): _GuildPvp _Reward '%s' is unknown, repeated or has a bad _RpGain", key ? key : "");
+			return false;
+		}
+		seen[found] = true;
+		pvpRpGain[found] = gain;
+	}
+	for(i32 i = 1; i < (i32)seen.size(); i++) {
+		if(!seen[i]) {
+			LOG("ERROR(GuildRules): _GuildPvp needs a _Reward for WIN, DRAW, LOSE and NOGAME");
+			return false;
+		}
+	}
+	if(pvpRpGain[(i32)GuildPvpResultType::NOGAME] != 0) {
+		LOG("ERROR(GuildRules): _GuildPvp NOGAME must give 0 RP");
+		return false;
+	}
+	return true;
+}
+
+i32 GuildRules::PvpRpGain(GuildPvpResultType result) const
+{
+	ASSERT(result >= GuildPvpResultType::WIN && result <= GuildPvpResultType::NOGAME);
+	return pvpRpGain[(i32)result];
 }
 
 void GuildRankBook::Load(eastl::vector<GuildRankSeason>* rows)

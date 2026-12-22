@@ -87,6 +87,8 @@ void HubPacketHandler::OnNewPacket(ClientHandle clientHd, const NetHeader& heade
 		HANDLE_CASE(CQ_SetLeaderCharacter);
 		HANDLE_CASE(CQ_CharacterUnlock);
 		HANDLE_CASE(CQ_NpCharacterUnlock);
+		HANDLE_CASE(CQ_GetUserInfo);
+		HANDLE_CASE(CQ_FriendRequestLeaderInfo);
 		HANDLE_CASE(CN_GamePlayerSyncActionStateOnly);
 		HANDLE_CASE(CQ_JukeboxQueueSong);
 		HANDLE_CASE(CQ_WhisperSend);
@@ -1078,4 +1080,32 @@ void HubPacketHandler::HandlePacket_CQ_NpCharacterUnlock(ClientHandle clientHd, 
 	buff.ReadRaw(sizeof(u32) + sizeof(u64) + sizeof(u16));
 	const u32 characterDocIndex = buff.Read<u32>();
 	game->OnPlayerNpCharacterUnlock(clientHd, goodsId, characterDocIndex);
+}
+
+void HubPacketHandler::HandlePacket_CQ_GetUserInfo(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CQ_GetUserInfo>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CQ_GetUserInfo (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_GetUserInfo>(packetData, packetSize));
+
+	ConstBuffer buff(packetData, packetSize);
+	const u16 len = buff.Read<u16>();
+	const wchar* nickname = (const wchar*)buff.ReadRaw(len * sizeof(wchar));
+	game->OnPlayerGetUserInfo(clientHd, nickname, len);
+}
+
+void HubPacketHandler::HandlePacket_CQ_FriendRequestLeaderInfo(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CQ_FriendRequestLeaderInfo>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CQ_FriendRequestLeaderInfo (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_FriendRequestLeaderInfo>(packetData, packetSize));
+
+	ConstBuffer buff(packetData, packetSize);
+	const u16 len = buff.Read<u16>();
+	const wchar* nickname = (const wchar*)buff.ReadRaw(len * sizeof(wchar));
+	game->OnPlayerFriendRequestLeaderInfo(clientHd, nickname, len);
 }

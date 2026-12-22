@@ -1098,6 +1098,71 @@ void HubReplication::SendCharacterUnlockResult(ClientHandle clientHd, ErrorType 
 	SendPacket(clientHd, packet);
 }
 
+void HubReplication::SendGetUserInfoResult(ClientHandle clientHd, ErrorType result, const UserInfoWire& info)
+{
+	const GameXmlContent& content = GetGameXmlContent();
+	const auto found = content.masterClassTypeMap.find(info.leaderClass);
+	const GameXmlContent::Master* master = (result == ErrorType::SUCCESS && found != content.masterClassTypeMap.end()) ? found->second : nullptr;
+
+	PacketWriter<Sv::SA_GetUserinfo,1024> packet;
+	packet.Write<u32>((u32)result);
+	packet.WriteStringObj(info.nickname.data(), info.nickname.size());
+	packet.Write<u16>((u16)info.level);
+	packet.Write<i32>(0);
+	packet.Write<u8>(0);
+	packet.WriteStringObj(info.statusMessage.data(), info.statusMessage.size());
+	packet.Write<u32>(master ? (u32)master->ID : 0);
+	packet.Write<u32>(0);
+	packet.Write<u32>(0);
+	packet.Write<u8>(master ? (u8)info.leaderSkin : 0);
+
+	packet.Write<u16>(master ? (u16)master->skillIDs.size() : 0);
+	if(master) {
+		for(i32 si = 0; si < (i32)master->skillIDs.size(); si++) {
+			packet.Write<u32>((u32)master->skillIDs[si]);
+			packet.Write<u8>(1);
+			packet.Write<u8>((si < (i32)master->skillUnlocked.size()) ? master->skillUnlocked[si] : (u8)1);
+		}
+	}
+
+	packet.Write<u8>(master ? 1 : 0);
+	packet.Write<u32>(master && !master->defaultWeaponIDs.empty() ? (u32)master->defaultWeaponIDs[0] : 0);
+	packet.Write<u8>(0);
+	packet.Write<u8>(master ? 1 : 0);
+	packet.Write<u16>(0);
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendFriendRequestLeaderInfoResult(ClientHandle clientHd, ErrorType result, const UserInfoWire& info)
+{
+	const GameXmlContent& content = GetGameXmlContent();
+	const auto found = content.masterClassTypeMap.find(info.leaderClass);
+	const GameXmlContent::Master* master = (result == ErrorType::SUCCESS && found != content.masterClassTypeMap.end()) ? found->second : nullptr;
+
+	PacketWriter<Sv::SA_FriendRequestLeaderInfo,1024> packet;
+	packet.Write<u32>((u32)result);
+	packet.WriteStringObj(info.nickname.data(), info.nickname.size());
+	packet.WriteStringObj(info.statusMessage.data(), info.statusMessage.size());
+	packet.Write<u16>((u16)info.level);
+	packet.Write<u32>(master ? (u32)master->ID : 0);
+	packet.Write<u32>(0);
+	packet.Write<u32>(0);
+	packet.Write<u32>(0);
+
+	packet.Write<u16>(master ? (u16)master->skillIDs.size() : 0);
+	if(master) {
+		const LocalActorID characterID = (LocalActorID)((u32)LocalActorID::FIRST_SELF_MASTER + (i32)master->classType);
+		for(i32 si = 0; si < (i32)master->skillIDs.size(); si++) {
+			packet.Write<LocalActorID>(characterID);
+			packet.Write<u32>((u32)master->skillIDs[si]);
+			packet.Write<u8>((si < (i32)master->skillUnlocked.size()) ? master->skillUnlocked[si] : (u8)1);
+			packet.Write<u8>(1);
+			packet.Write<u16>(0);
+		}
+	}
+	SendPacket(clientHd, packet);
+}
+
 void HubReplication::SendAccountDataLobby(ClientHandle clientHd, const Account& account, const SocialWire& social, const GuildLoginWire& guild)
 {
 	// SN_RegionServicePolicy

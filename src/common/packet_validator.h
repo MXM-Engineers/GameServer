@@ -626,3 +626,15 @@ inline bool ValidatePacket<Cl::CQ_NpCharacterUnlock>(const void* packetData, i32
 {
 	return ValidateNpRecord(packetData, packetSize);
 }
+
+template<>
+inline bool ValidatePacket<Cl::CQ_GetUserInfo>(const void* packetData, i32 packetSize)
+{
+	return ValidateSingleWideString(packetData, packetSize);
+}
+
+template<>
+inline bool ValidatePacket<Cl::CQ_FriendRequestLeaderInfo>(const void* packetData, i32 packetSize)
+{
+	return ValidateSingleWideString(packetData, packetSize);
+}

@@ -242,6 +242,7 @@ enum class ErrorType: u32
 	ITEM_SELL_CANNOT_SELL = 145,
 	ITEM_SELL_FAIL_TO_DELETE = 146,
 	PARTY_CREATE_CANNOT_CREATE = 176,
+	USER_NOT_FOUND = 262,
 	WAREHOUSE_EXPAND_ALREADY_FULL = 320,
 	WAREHOUSE_EXPAND_NOT_ENOUGH_C_COIN = 322,
 	WAREHOUSE_EXPAND_UNKNOWN = 324,
@@ -291,6 +292,9 @@ enum class ErrorType: u32
 	MAIL_EXCESS_SUBJECT = 342,
 	MAIL_EXCESS_CONTENTS = 343,
 	MAIL_SEND_ARCHIVE_FAIL_ARCHIVE_FULL = 345,
+	REQUEST_LEADER_INFO_YOURSELF = 346,
+	REQUEST_LEADER_INFO_NOT_FOUND = 347,
+	REQUEST_LEADER_INFO_DB_ERROR = 348,
 	FRIEND_COMRADE_YOURSELF = 349,
 	FRIEND_COMRADE_NOT_FOUND = 350,
 	FRIEND_COMRADE_NOT_FRIEND = 351,
@@ -1924,8 +1928,8 @@ PUSH_PACKED
 struct CQ_FriendRequestLeaderInfo
 {
 	enum { NET_ID = 60119 };
-	u16 textField_len; // 2 bytes
-	wchar_t textField[1]; // 2 bytes each (wide string: u16 len + len*2)
+	u16 nickname_len;
+	wchar nickname[1];
 };
 POP_PACKED
 
@@ -2011,11 +2015,11 @@ struct CQ_CommunityBlockRemove
 POP_PACKED
 
 PUSH_PACKED
-struct CQ_JukeboxEnqueue
+struct CQ_GetUserInfo
 {
 	enum { NET_ID = 60129 };
-	u16 textField_len; // 2 bytes
-	wchar_t textField[1]; // 2 bytes each (wide string: u16 len + len*2)
+	u16 nickname_len;
+	wchar nickname[1];
 };
 POP_PACKED
 
@@ -2027,14 +2031,13 @@ struct CQ_UNKNOWN_60131
 POP_PACKED
 
 PUSH_PACKED
-struct CQ_GetUserInfo
+struct CQ_UNKNOWN_60132
 {
 	enum { NET_ID = 60132 };
 	u32 userId;
-
 };
 POP_PACKED
-ASSERT_SIZE(CQ_GetUserInfo, 4);
+ASSERT_SIZE(CQ_UNKNOWN_60132, 4);
 
 
 PUSH_PACKED

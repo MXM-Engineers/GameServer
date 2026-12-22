@@ -616,7 +616,7 @@ class ClientSerializer:
         print('}')
     def serialize_60119(netid, p: common.PacketReader):
         print('CQ_FriendRequestLeaderInfo {')
-        print('    field1=%s' % p.read_wstr())
+        print('    nickname=%s' % p.read_wstr())
         print('}')
     def serialize_60120(netid, p: common.PacketReader):
         print('CQ_FriendSetComrade {')
@@ -655,16 +655,16 @@ class ClientSerializer:
         print('    field1=%s' % p.read_wstr())
         print('}')
     def serialize_60129(netid, p: common.PacketReader):
-        print('CQ_JukeboxEnqueue {')
-        print('    field1=%s' % p.read_wstr())
+        print('CQ_GetUserInfo {')
+        print('    nickname=%s' % p.read_wstr())
         print('}')
     def serialize_60130(netid, p: common.PacketReader):
         print('CQ_JukeboxQueueSong {')
         print('    field1=%d' % p.read_u32())
         print('}')
     def serialize_60132(netid, p: common.PacketReader):
-        print('CQ_GetUserInfo {')
-        print('    userId=%d' % p.read_u32())
+        print('Cl_60132 {')
+        print('    field1=%d' % p.read_u32())
         print('}')
 
     def serialize_60133(netid, p: common.PacketReader):

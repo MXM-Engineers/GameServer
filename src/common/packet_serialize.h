@@ -5760,5 +5760,93 @@ inline const char* PacketSerialize<Sv::SA_CharacterUnlock>(const void* packetDat
 	return str.data();
 }
 
+template<>
+inline const char* PacketSerialize<Cl::CQ_GetUserInfo>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_GetUserInfo(%d, %d) :: {", Cl::CQ_GetUserInfo::NET_ID, packetSize);
+	SER("	nickname='%ls'", buff.ReadWideStringObj().data());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_FriendRequestLeaderInfo>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_FriendRequestLeaderInfo(%d, %d) :: {", Cl::CQ_FriendRequestLeaderInfo::NET_ID, packetSize);
+	SER("	nickname='%ls'", buff.ReadWideStringObj().data());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_GetUserinfo>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_GetUserinfo(%d, %d) :: {", Sv::SA_GetUserinfo::NET_ID, packetSize);
+	SER("	result=%u", buff.Read<u32>());
+	SER("	nickname='%ls'", buff.ReadWideStringObj().data());
+	SER("	level=%u", buff.Read<u16>());
+	SER("	achievementScore=%d", buff.Read<i32>());
+	SER("	tierGrade=%u", buff.Read<u8>());
+	SER("	statusMessage='%ls'", buff.ReadWideStringObj().data());
+	SER("	creatureIndex=%u", buff.Read<u32>());
+	SER("	power=%u", buff.Read<u32>());
+	SER("	viability=%u", buff.Read<u32>());
+	SER("	skinId=%u", buff.Read<u8>());
+	const u16 skillCount = buff.Read<u16>();
+	SER("	skills=%u", skillCount);
+	for(i32 i = 0; i < skillCount; i++) {
+		const u32 index = buff.Read<u32>();
+		const u8 level = buff.Read<u8>();
+		const u8 unlocked = buff.Read<u8>();
+		SER("	  (index=%u level=%u isUnlocked=%u)", index, level, unlocked);
+	}
+	const u8 weaponType = buff.Read<u8>();
+	const u32 weaponIndex = buff.Read<u32>();
+	const u8 weaponGrade = buff.Read<u8>();
+	const u8 weaponUnlocked = buff.Read<u8>();
+	SER("	weapon=(type=%u index=%u grade=%u isUnlocked=%u)", weaponType, weaponIndex, weaponGrade, weaponUnlocked);
+	SER("	masterGears=%u", buff.Read<u16>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_FriendRequestLeaderInfo>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_FriendRequestLeaderInfo(%d, %d) :: {", Sv::SA_FriendRequestLeaderInfo::NET_ID, packetSize);
+	SER("	retval=%u", buff.Read<u32>());
+	SER("	nickname='%ls'", buff.ReadWideStringObj().data());
+	SER("	statusMessage='%ls'", buff.ReadWideStringObj().data());
+	SER("	level=%u", buff.Read<u16>());
+	SER("	creatureIndex=%u", buff.Read<u32>());
+	SER("	power=%u", buff.Read<u32>());
+	SER("	viability=%u", buff.Read<u32>());
+	SER("	tierType=%u", buff.Read<u32>());
+	const u16 skillCount = buff.Read<u16>();
+	SER("	skills=%u", skillCount);
+	for(i32 i = 0; i < skillCount; i++) {
+		const u32 characterID = buff.Read<u32>();
+		const u32 skillIndex = buff.Read<u32>();
+		const u8 unlocked = buff.Read<u8>();
+		const u8 activated = buff.Read<u8>();
+		const u16 props = buff.Read<u16>();
+		for(i32 k = 0; k < props; k++) {
+			buff.Read<u32>();
+			buff.Read<u32>();
+		}
+		SER("	  (characterID=0x%x skillIndex=%u isUnlocked=%u isActivated=%u properties=%u)", characterID, skillIndex, unlocked, activated, props);
+	}
+	SER("}");
+	return str.data();
+}
+
 #undef SER_BEGIN
 #undef SER

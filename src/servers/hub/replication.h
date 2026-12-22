@@ -34,6 +34,15 @@ struct RequestWire
 	u32 leaderCreatureIndex = 0;
 };
 
+struct UserInfoWire
+{
+	WideString nickname;
+	WideString statusMessage;
+	i32 level = ACCOUNT_LEVEL_MIN;
+	ClassType leaderClass = ClassType::NONE;
+	SkinIndex leaderSkin = SkinIndex::DEFAULT;
+};
+
 struct SocialWire
 {
 	eastl::vector<FriendWire> friends;
@@ -319,6 +328,8 @@ struct HubReplication
 	void SendProfileCharacters(ClientHandle clientHd, const PlayerProfile& profile);
 	void SendProfileCharacterSkins(ClientHandle clientHd, const PlayerProfile& profile);
 	void SendCharacterUnlockResult(ClientHandle clientHd, ErrorType result, u32 characterDocIndex);
+	void SendGetUserInfoResult(ClientHandle clientHd, ErrorType result, const UserInfoWire& info);
+	void SendFriendRequestLeaderInfoResult(ClientHandle clientHd, ErrorType result, const UserInfoWire& info);
 	void SendMyGuild(ClientHandle clientHd, const WideString& tag, i64 dissolutionDate, bool firstTodayRollCall);
 	void SendGuildCreateResult(ClientHandle clientHd, ErrorType result, const WideString& name, const WideString& tag);
 	void SendGuildDissolveResult(ClientHandle clientHd, ErrorType result, i64 dissolutionDate);

@@ -27,3 +27,24 @@ bool SqliteGameStore::AddMaster(AccountUID accountUID, ClassType classType, i64 
 	skin.BindInt(4, at);
 	return skin.Step() == StepResult::DONE;
 }
+
+bool SqliteGameStore::ReadPlayerCard(AccountUID accountUID, PlayerCard* out)
+{
+	*out = PlayerCard();
+	Statement select(db, "SELECT leader_class, leader_skin, account_level, status_message FROM players WHERE account_uid=?1");
+	select.BindInt(1, (u32)accountUID);
+	const StepResult r = select.Step();
+	if(r == StepResult::FAILED) return false;
+	if(r != StepResult::ROW) return true;
+
+	out->stored = true;
+	out->leaderClass = select.ColumnIsNull(0) ? ClassType::NONE : (ClassType)select.ColumnInt(0);
+	out->leaderSkin = (SkinIndex)select.ColumnInt(1);
+	out->accountLevel = (i32)select.ColumnInt(2);
+	if(!select.ColumnIsNull(3)) {
+		i32 len = 0;
+		const wchar* msg = select.ColumnWide(3, &len);
+		if(msg && len > 0) out->statusMessage.assign(msg, len);
+	}
+	return true;
+}

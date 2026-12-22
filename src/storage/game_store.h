@@ -183,6 +183,15 @@ struct SocialPeer
 	WideString statusMessage;
 };
 
+struct PlayerCard
+{
+	bool stored = false;
+	ClassType leaderClass = ClassType::NONE;
+	SkinIndex leaderSkin = SkinIndex::DEFAULT;
+	i32 accountLevel = ACCOUNT_LEVEL_MIN;
+	WideString statusMessage;
+};
+
 struct ProfileFriend
 {
 	AccountUID accountUID = AccountUID::INVALID;
@@ -685,6 +694,7 @@ struct GameStoreBackend
 	virtual bool SetTutorialState(AccountUID accountUID, i32 tutorialState) = 0;
 	virtual bool SetAccountLevel(AccountUID accountUID, i32 level, i64 exp) = 0;
 	virtual bool AddMaster(AccountUID accountUID, ClassType classType, i64 at) = 0;
+	virtual bool ReadPlayerCard(AccountUID accountUID, PlayerCard* out) = 0;
 
 	virtual bool GrantCurrency(AccountUID accountUID, Currency currency, i64 amount, const LedgerNote& note) = 0;
 	virtual bool SpendCurrency(AccountUID accountUID, Currency currency, i64 amount, const LedgerNote& note) = 0;

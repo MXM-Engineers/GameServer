@@ -5323,6 +5323,31 @@ static void TestMasterUnlockInStore()
 	backend.Close();
 }
 
+static void TestPlayerCardInStore()
+{
+	SqliteGameStore backend;
+	CHECK(backend.Open(":memory:"));
+	PlayerCard card;
+	card.stored = true;
+	CHECK(backend.ReadPlayerCard(AccountUID(161), &card));
+	CHECK(!card.stored && card.leaderClass == ClassType::NONE && card.accountLevel == ACCOUNT_LEVEL_MIN && card.statusMessage.empty());
+
+	const AccountUID uid = AccountUID(161);
+	PlayerProfile profile;
+	CHECK(LoadIn(backend, uid, RetailSeed(), &profile));
+	CHECK(backend.ReadPlayerCard(uid, &card));
+	CHECK(card.stored && card.leaderClass == ClassType::LAUNCHER && card.leaderSkin == SkinIndex::DEFAULT && card.accountLevel == 1 && card.statusMessage.empty());
+
+	CHECK(InJob(backend, [&]() { return backend.AddMaster(uid, ClassType::STRIKER, 10); }));
+	CHECK(SetLeaderIn(backend, uid, ClassType::STRIKER, SkinIndex::DEFAULT));
+	CHECK(InJob(backend, [&]() { return backend.SetAccountLevel(uid, 27, 5); }));
+	const WideString msg = L"Hello there";
+	CHECK(InJob(backend, [&]() { return backend.SetStatusMessage(uid, msg.data(), (i32)msg.size(), 20); }));
+	CHECK(backend.ReadPlayerCard(uid, &card));
+	CHECK(card.stored && card.leaderClass == ClassType::STRIKER && card.accountLevel == 27 && card.statusMessage == msg);
+	backend.Close();
+}
+
 int main(int argc, char** argv)
 {
 	PlatformInit();
@@ -5447,6 +5472,7 @@ int main(int argc, char** argv)
 	}
 	TestMasterUnlockRulesFromGamedata(clientDataDir.data());
 	TestMasterUnlockInStore();
+	TestPlayerCardInStore();
 
 	if(failures > 0) {
 		LOG("test_game_store: %d check(s) failed", failures);

@@ -6,6 +6,7 @@
 #include "instance.h"
 #include "level.h"
 #include "guild.h"
+#include "master_unlock.h"
 
 Server* g_Server = nullptr;
 Listener* g_Listener = nullptr;
@@ -48,6 +49,20 @@ int main(int argc, char** argv)
 		return 1;
 	}
 
+	Path clientDataDir;
+	clientDataDir.append_convert(Config().ClientDataPath);
+	{
+		eastl::vector<MasterDoc> masters;
+		foreach_const(it, GetGameXmlContent().masters) {
+			masters.push_back(MasterDoc{ (u32)it->ID, it->classType });
+		}
+		r = MasterUnlockRulesLoad(L"gamedata", clientDataDir.data(), masters);
+		if(!r || !GetGameXmlContent().itemCatalogue.FindItem(GetMasterUnlockRules().levelUpCoin)) {
+			LOG("ERROR: failed to load the master unlock prices");
+			return 1;
+		}
+	}
+
 	GuildLimits guildLimits;
 	guildLimits.baseMemberMax = Config().GuildBaseMemberMax;
 	guildLimits.dissolutionDelaySec = Config().GuildDissolutionDelaySec;
@@ -61,8 +76,6 @@ int main(int argc, char** argv)
 	guildLimits.skillExtensionMax = Config().GuildSkillExtensionMax;
 	guildLimits.pointSeasonSec = Config().GuildPointSeasonSec;
 	guildLimits.rpSeasonSec = Config().GuildRpSeasonSec;
-	Path clientDataDir;
-	clientDataDir.append_convert(Config().ClientDataPath);
 	r = GuildRulesLoad(L"gamedata", clientDataDir.data(), guildLimits) && GuildRulesValidate(GetGuildRules(), GetGameXmlContent().itemCatalogue);
 	if(!r) {
 		LOG("ERROR: failed to load the guild rules");

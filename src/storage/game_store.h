@@ -684,6 +684,7 @@ struct GameStoreBackend
 	virtual bool SetLastLogout(AccountUID accountUID, i64 at) = 0;
 	virtual bool SetTutorialState(AccountUID accountUID, i32 tutorialState) = 0;
 	virtual bool SetAccountLevel(AccountUID accountUID, i32 level, i64 exp) = 0;
+	virtual bool AddMaster(AccountUID accountUID, ClassType classType, i64 at) = 0;
 
 	virtual bool GrantCurrency(AccountUID accountUID, Currency currency, i64 amount, const LedgerNote& note) = 0;
 	virtual bool SpendCurrency(AccountUID accountUID, Currency currency, i64 amount, const LedgerNote& note) = 0;

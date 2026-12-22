@@ -1039,6 +1039,65 @@ void HubReplication::SendMailReportResult(ClientHandle clientHd, ErrorType resul
 	SendPacket(clientHd, packet);
 }
 
+void HubReplication::SendProfileCharacters(ClientHandle clientHd, const PlayerProfile& profile)
+{
+	const GameXmlContent& content = GetGameXmlContent();
+	PacketWriter<Sv::SN_ProfileCharacters,2048> packet;
+
+	u16 masterCount = 0;
+	foreach_const(it, profile.masters) {
+		if(content.masterClassTypeMap.find(it->classType) != content.masterClassTypeMap.end()) masterCount++;
+	}
+	packet.Write<u16>(masterCount);
+
+	foreach_const(owned, profile.masters) {
+		const auto found = content.masterClassTypeMap.find(owned->classType);
+		if(found == content.masterClassTypeMap.end()) continue;
+		const GameXmlContent::Master* it = found->second;
+
+		Sv::SN_ProfileCharacters::Character chara;
+		chara.characterID = (LocalActorID)((u32)LocalActorID::FIRST_SELF_MASTER + (i32)it->classType);
+		chara.creatureIndex = it->ID;
+		chara.skillSlot1 = it->skillIDs[0];
+		chara.skillSlot2 = it->skillIDs[1];
+		chara.classType = it->classType;
+		chara.x = 0;
+		chara.y = 0;
+		chara.z = 0;
+		chara.characterType = 1;
+		chara.skinIndex = owned->skinIndex;
+		chara.weaponIndex = it->defaultWeaponIDs[0];
+		chara.masterGearNo = 1;
+		packet.Write(chara);
+	}
+
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendProfileCharacterSkins(ClientHandle clientHd, const PlayerProfile& profile)
+{
+	PacketWriter<Sv::SN_ProfileCharacterSkinList,4096> packet;
+
+	packet.Write<u16>((u16)profile.skins.size());
+
+	foreach_const(it, profile.skins) {
+		packet.Write<ClassType>(it->classType);
+		packet.Write<SkinIndex>(it->skinIndex);
+		packet.Write<i32>(0);
+		packet.Write<i64>(it->expireAt);
+	}
+
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendCharacterUnlockResult(ClientHandle clientHd, ErrorType result, u32 characterDocIndex)
+{
+	PacketWriter<Sv::SA_CharacterUnlock> packet;
+	packet.Write<u32>((u32)result);
+	packet.Write<u32>(characterDocIndex);
+	SendPacket(clientHd, packet);
+}
+
 void HubReplication::SendAccountDataLobby(ClientHandle clientHd, const Account& account, const SocialWire& social, const GuildLoginWire& guild)
 {
 	// SN_RegionServicePolicy
@@ -1133,39 +1192,7 @@ void HubReplication::SendAccountDataLobby(ClientHandle clientHd, const Account& 
 
 	const GameXmlContent& content = GetGameXmlContent();
 
-	// SN_ProfileCharacters
-	{
-		PacketWriter<Sv::SN_ProfileCharacters,2048> packet;
-
-		u16 masterCount = 0;
-		foreach_const(it, account.profile.masters) {
-			if(content.masterClassTypeMap.find(it->classType) != content.masterClassTypeMap.end()) masterCount++;
-		}
-		packet.Write<u16>(masterCount);
-
-		foreach_const(owned, account.profile.masters) {
-			const auto found = content.masterClassTypeMap.find(owned->classType);
-			if(found == content.masterClassTypeMap.end()) continue;
-			const GameXmlContent::Master* it = found->second;
-
-			Sv::SN_ProfileCharacters::Character chara;
-			chara.characterID = (LocalActorID)((u32)LocalActorID::FIRST_SELF_MASTER + (i32)it->classType);
-			chara.creatureIndex = it->ID;
-			chara.skillSlot1 = it->skillIDs[0];
-			chara.skillSlot2 = it->skillIDs[1];
-			chara.classType = it->classType;
-			chara.x = 0;
-			chara.y = 0;
-			chara.z = 0;
-			chara.characterType = 1;
-			chara.skinIndex = owned->skinIndex;
-			chara.weaponIndex = it->defaultWeaponIDs[0];
-			chara.masterGearNo = 1;
-			packet.Write(chara);
-		}
-
-		SendPacket(clientHd, packet);
-	}
+	SendProfileCharacters(clientHd, account.profile);
 
 	// SN_ProfileWeapons
 	{
@@ -1248,21 +1275,7 @@ void HubReplication::SendAccountDataLobby(ClientHandle clientHd, const Account& 
 		SendPacket(clientHd, packet);
 	}
 
-	// SN_ProfileCharacterSkinList
-	{
-		PacketWriter<Sv::SN_ProfileCharacterSkinList,4096> packet;
-
-		packet.Write<u16>((u16)account.profile.skins.size());
-
-		foreach_const(it, account.profile.skins) {
-			packet.Write<ClassType>(it->classType);
-			packet.Write<SkinIndex>(it->skinIndex);
-			packet.Write<i32>(0);
-			packet.Write<i64>(it->expireAt);
-		}
-
-		SendPacket(clientHd, packet);
-	}
+	SendProfileCharacterSkins(clientHd, account.profile);
 
 	SendAccountInfo(clientHd, account);
 

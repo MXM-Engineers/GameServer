@@ -316,6 +316,9 @@ struct HubReplication
 	void SendSoloMasterPickStart(ClientHandle clientHd, UserID userID);
 	void SendAccountInfo(ClientHandle clientHd, const Account& account);
 	void SendAccountDataLobby(ClientHandle clientHd, const Account& account, const SocialWire& social, const GuildLoginWire& guild);
+	void SendProfileCharacters(ClientHandle clientHd, const PlayerProfile& profile);
+	void SendProfileCharacterSkins(ClientHandle clientHd, const PlayerProfile& profile);
+	void SendCharacterUnlockResult(ClientHandle clientHd, ErrorType result, u32 characterDocIndex);
 	void SendMyGuild(ClientHandle clientHd, const WideString& tag, i64 dissolutionDate, bool firstTodayRollCall);
 	void SendGuildCreateResult(ClientHandle clientHd, ErrorType result, const WideString& name, const WideString& tag);
 	void SendGuildDissolveResult(ClientHandle clientHd, ErrorType result, i64 dissolutionDate);

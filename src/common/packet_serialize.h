@@ -5704,5 +5704,61 @@ inline const char* PacketSerialize<Sv::SA_WatchGuildpvp>(const void* packetData,
 	return str.data();
 }
 
+template<>
+inline const char* PacketSerialize<Cl::CQ_CharacterUnlock>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_CharacterUnlock(%d, %d) :: {", Cl::CQ_CharacterUnlock::NET_ID, packetSize);
+	SER("	characterDocIndex=%u", buff.Read<u32>());
+	SER("	payType=%u", buff.Read<u8>());
+	SER("}");
+	return str.data();
+}
+
+inline void SerializeNpRecord(eastl::fixed_string<char,8192,true>& str, ConstBuffer& buff)
+{
+	SER("	goodsId=%u", buff.Read<u32>());
+	SER("	quantity=%u", buff.Read<u32>());
+	SER("	price=%g", buff.Read<f64>());
+	SER("	category=%u", buff.Read<u16>());
+	for(i32 i = 0; i < 6; i++) {
+		SER("	dword%d=%u", i, buff.Read<u32>());
+	}
+	SER("	wstr1='%ls'", buff.ReadWideStringObj().data());
+	SER("	wstr2='%ls'", buff.ReadWideStringObj().data());
+	const u16 count = buff.Read<u16>();
+	SER("	items=%u", count);
+	for(i32 i = 0; i < count; i++) {
+		const u32 a = buff.Read<u32>();
+		const u32 b = buff.Read<u32>();
+		const u32 c = buff.Read<u32>();
+		SER("	  (%u, %u, %u)", a, b, c);
+	}
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_NpCharacterUnlock>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_NpCharacterUnlock(%d, %d) :: {", Cl::CQ_NpCharacterUnlock::NET_ID, packetSize);
+	SerializeNpRecord(str, buff);
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_CharacterUnlock>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_CharacterUnlock(%d, %d) :: {", Sv::SA_CharacterUnlock::NET_ID, packetSize);
+	SER("	result=%u", buff.Read<u32>());
+	SER("	characterDocIndex=%u", buff.Read<u32>());
+	SER("}");
+	return str.data();
+}
+
 #undef SER_BEGIN
 #undef SER

@@ -419,12 +419,12 @@ class ClientSerializer:
         print('    field3=%d' % p.read_u8())
         print('}')
     def serialize_60068(netid, p: common.PacketReader):
-        print('CQ_CharacterUnlock {')
+        print('CQ_MasterGearAdd {')
         print('}')
     def serialize_60069(netid, p: common.PacketReader):
-        print('CQ_SkillUnlock {')
-        print('    field1=%d' % p.read_u32())
-        print('    field2=%d' % p.read_u8())
+        print('CQ_CharacterUnlock {')
+        print('    characterDocIndex=%d' % p.read_u32())
+        print('    payType=%d' % p.read_u8())
         print('}')
     def serialize_60070(netid, p: common.PacketReader):
         print('CQ_SkillSelect {')
@@ -1342,12 +1342,12 @@ class ClientSerializer:
         print('}')
     
     def serialize_60285(netid, p: common.PacketReader):
-        print('CQ_CharacterPropertyUpgrade {')
-        print('    unkDword1=%d' % p.read_u32())
-        print('    unkDword2=%d' % p.read_u32())
+        print('CQ_NpCharacterUnlock {')
+        print('    goodsId=%d' % p.read_u32())
+        print('    quantity=%d' % p.read_u32())
         print('    unkQword=0x%016x' % int.from_bytes(p.read_raw(8), 'little'))
         print('    unkWord1=%d' % p.read_u16())
-        print('    unkDword3=%d' % p.read_u32())
+        print('    characterDocIndex=%d' % p.read_u32())
         print('    unkDword4=%d' % p.read_u32())
         print('    unkDword5=%d' % p.read_u32())
         print('    unkDword6=%d' % p.read_u32())
@@ -1677,7 +1677,7 @@ class ClientSerializer:
         print('}')
     
     def serialize_60067(netid, p: common.PacketReader):
-        print('CQ_MasterGearAdd {')
+        print('Cl_60067 {')
         print('}')
     def serialize_60099(netid, p: common.PacketReader):
         print('CQ_CancelMatchingTrollPenalty {')

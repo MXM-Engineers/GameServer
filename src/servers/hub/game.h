@@ -130,6 +130,8 @@ struct HubGame
 	void OnPlayerEnterCity(ClientHandle clientHd);
 	void OnPlayerSetLeaderCharacter(ClientHandle clientHd, LocalActorID characterID, SkinIndex skinIndex);
 	void SpawnLeader(ClientHandle clientHd, ClassType classType, SkinIndex skinIndex);
+	void OnPlayerCharacterUnlock(ClientHandle clientHd, u32 characterDocIndex, u8 payType);
+	void OnPlayerNpCharacterUnlock(ClientHandle clientHd, u32 goodsId, u32 characterDocIndex);
 	void OnPlayerSaveSettings(ClientHandle clientHd, u8 settingType, const u8* data, i32 size);
 	void OnPlayerCommunityStatusMessage(ClientHandle clientHd, const wchar* msg, i32 len);
 	void OnPlayerItemDelete(ClientHandle clientHd, InvenType invenType, ItemUID uid, u32 count);

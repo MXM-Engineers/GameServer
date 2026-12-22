@@ -92,6 +92,7 @@ enum class AssetChangeReason: i32
 	UNKNOWN = 0,
 	INITIALIZE = 1,
 	BUILDER_COMMAND = 2,
+	CHARACTER_UNLOCK = 3,
 	SHOP_BUY_ITEM = 7,
 	SHOP_SELL_ITEM = 8,
 	INVENTORY_EXPAND = 13,
@@ -226,6 +227,11 @@ enum class ErrorType: u32
 	INVENTORY_EXPAND_NOT_ENOUGH_C_COIN = 123,
 	INVENTORY_EXPAND_NOT_ENOUGH_RON = 124,
 	INVENTORY_EXPAND_UNKNOWN = 125,
+	CHARACTER_UNLOCK_FAILURE = 106,
+	CHARACTER_UNLOCK_NOT_COMPLETED_REQUIRED_ACHIEVEMENT = 107,
+	CHARACTER_UNLOCK_NOT_ENOUGH_LEVELUPCOIN = 108,
+	CHARACTER_UNLOCK_NOT_ENOUGH_CCOIN = 109,
+	CHARACTER_UNLOCK_TUTORIAL_NOT_COMPLETED = 110,
 	ITEM_BUY_INVALID_ITEM = 138,
 	ITEM_BUY_CANNOT_BUY = 139,
 	ITEM_BUY_INVEN_FULL = 140,
@@ -1537,30 +1543,28 @@ struct CQ_MasterGearRename
 POP_PACKED
 
 PUSH_PACKED
-struct CQ_MasterGearAdd
+struct CQ_UNKNOWN_60067
 {
 	enum { NET_ID = 60067 };
 };
 POP_PACKED
 
 PUSH_PACKED
-struct CQ_CharacterUnlock
+struct CQ_MasterGearAdd
 {
 	enum { NET_ID = 60068 };
-	u32 npcId; // 4 bytes
 };
 POP_PACKED
-ASSERT_SIZE(CQ_CharacterUnlock, 4);
 
 PUSH_PACKED
-struct CQ_SkillUnlock
+struct CQ_CharacterUnlock
 {
 	enum { NET_ID = 60069 };
-	u32 itemIdA; // 4 bytes
-	u32 itemIdB; // 4 bytes
+	u32 characterDocIndex;
+	u8 payType;
 };
 POP_PACKED
-ASSERT_SIZE(CQ_SkillUnlock, 8);
+ASSERT_SIZE(CQ_CharacterUnlock, 5);
 
 PUSH_PACKED
 struct CQ_SkillSelect
@@ -3483,14 +3487,14 @@ struct CN_UNKNOWN_60284
 POP_PACKED
 
 PUSH_PACKED
-struct CQ_CharacterPropertyUpgrade
+struct CQ_NpCharacterUnlock
 {
 	enum { NET_ID = 60285 };
-	u32 unkDword1;
-	u32 unkDword2;
+	u32 goodsId;
+	u32 quantity;
 	u64 unkQword;
 	u16 unkWord1;
-	u32 unkDword3;
+	u32 characterDocIndex;
 	u32 unkDword4;
 	u32 unkDword5;
 	u32 unkDword6;

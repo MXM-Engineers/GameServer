@@ -608,3 +608,21 @@ inline bool ValidatePacket<Cl::CQ_SearchGuild>(const void* packetData, i32 packe
 {
 	return ValidateWideStringThenBytes(packetData, packetSize, 0, sizeof(u8) * 13 + sizeof(u32) + sizeof(u8));
 }
+
+inline bool ValidateNpRecord(const void* packetData, i32 packetSize)
+{
+	ConstBuffer buff(packetData, packetSize);
+	const i32 head = sizeof(u32) * 2 + sizeof(u64) + sizeof(u16) + sizeof(u32) * 6;
+	if(!buff.CanRead(head)) return false;
+	buff.ReadRaw(head);
+	if(!SkipWideString(buff) || !SkipWideString(buff)) return false;
+	if(!buff.CanRead(sizeof(u16))) return false;
+	const u16 count = buff.Read<u16>();
+	return buff.RemainingDataSize() == (i32)(count * sizeof(u32) * 3);
+}
+
+template<>
+inline bool ValidatePacket<Cl::CQ_NpCharacterUnlock>(const void* packetData, i32 packetSize)
+{
+	return ValidateNpRecord(packetData, packetSize);
+}

@@ -85,6 +85,8 @@ void HubPacketHandler::OnNewPacket(ClientHandle clientHd, const NetHeader& heade
 		HANDLE_CASE(CN_GamePlayerSyncByInt);
 		HANDLE_CASE(CN_ChannelChatMessage);
 		HANDLE_CASE(CQ_SetLeaderCharacter);
+		HANDLE_CASE(CQ_CharacterUnlock);
+		HANDLE_CASE(CQ_NpCharacterUnlock);
 		HANDLE_CASE(CN_GamePlayerSyncActionStateOnly);
 		HANDLE_CASE(CQ_JukeboxQueueSong);
 		HANDLE_CASE(CQ_WhisperSend);
@@ -1049,4 +1051,31 @@ void HubPacketHandler::HandlePacket_CN_SortieRoomConfirm(ClientHandle clientHd, 
 	NT_LOG("[client%x] Client :: %s", clientHd, PacketSerialize<Cl::CN_SortieRoomConfirm>(packetData, packetSize));
 
 	game->OnSortieRoomConfirm(clientHd, packet.confirm);
+}
+
+void HubPacketHandler::HandlePacket_CQ_CharacterUnlock(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CQ_CharacterUnlock>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CQ_CharacterUnlock (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_CharacterUnlock>(packetData, packetSize));
+
+	const Cl::CQ_CharacterUnlock& packet = SafeCast<Cl::CQ_CharacterUnlock>(packetData, packetSize);
+	game->OnPlayerCharacterUnlock(clientHd, packet.characterDocIndex, packet.payType);
+}
+
+void HubPacketHandler::HandlePacket_CQ_NpCharacterUnlock(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CQ_NpCharacterUnlock>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CQ_NpCharacterUnlock (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_NpCharacterUnlock>(packetData, packetSize));
+
+	ConstBuffer buff(packetData, packetSize);
+	const u32 goodsId = buff.Read<u32>();
+	buff.ReadRaw(sizeof(u32) + sizeof(u64) + sizeof(u16));
+	const u32 characterDocIndex = buff.Read<u32>();
+	game->OnPlayerNpCharacterUnlock(clientHd, goodsId, characterDocIndex);
 }

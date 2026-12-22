@@ -7,7 +7,6 @@
 struct AccountLogin
 {
 	WideString nickname;
-	WideString guildTag;
 	PlayerProfile profile;
 	bool profileStored = false;
 };

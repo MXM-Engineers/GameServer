@@ -11,6 +11,9 @@ struct MailTakePlan
 	u64 mailId = 0;
 	i64 money = 0;
 	i64 ccoin = 0;
+	i64 exp = 0;
+	i64 guildFund = 0;
+	u32 guildId = 0;
 	eastl::vector<i32> slots;
 	eastl::vector<ProfileItem> items;
 	eastl::vector<ItemStackGrow> grown;
@@ -31,7 +34,13 @@ bool StoreMailSend(GameStoreBackend& backend, AccountDirectory& directory, Accou
 ErrorType CheckMailText(i32 nicknameLen, i32 subjectLen, i32 contentLen);
 bool CheckSystemMailItems(const ItemCatalogue& catalogue, const eastl::vector<MailItem>& items);
 
-ErrorType PlanMailTake(const ItemCatalogue& catalogue, const PlayerProfile& profile, u64 mailId, ItemUIDAllocator& uids, MailTakePlan* out);
+struct MailTakeGuild
+{
+	u32 guildId = 0;
+	i64 fund = 0;
+};
+
+ErrorType PlanMailTake(const ItemCatalogue& catalogue, const PlayerProfile& profile, u64 mailId, const MailTakeGuild& guild, ItemUIDAllocator& uids, MailTakePlan* out);
 void ApplyMailTake(PlayerProfile* profile, const MailTakePlan& plan);
 bool WriteMailTake(GameStoreBackend& backend, AccountUID accountUID, const MailTakePlan& plan, i64 at);
 

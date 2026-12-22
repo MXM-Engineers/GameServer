@@ -57,6 +57,13 @@ void HubGame::ApplyAccountLevelPlan(ClientHandle clientHd, const ExpGrantPlan& p
 			return WriteExpGrant(b, accountUID, plan, at);
 		});
 	}
+	NotifyAccountLevelPlan(clientHd, plan, source);
+}
+
+void HubGame::NotifyAccountLevelPlan(ClientHandle clientHd, const ExpGrantPlan& plan, const char* source)
+{
+	Account* account = LevelActor(plidMap, playerAccountData, clientHd);
+	PlayerProfile& profile = account->profile;
 
 	LOG("[client%x] HubGame :: account level %s (account=%u level %d->%d exp %lld->%lld granted=%lld gold=%lld items=%d added=%d grown=%d mailGold=%lld mailItems=%d stored=%d)",
 		(u32)clientHd, source, (u32)account->UID, plan.levelBefore, plan.levelAfter, (long long)plan.expBefore, (long long)plan.expAfter, (long long)plan.granted,

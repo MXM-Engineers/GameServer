@@ -921,7 +921,6 @@ void Coordinator::Authenticate(ClientHandle clientHd, const wchar* nick, i32 nic
 	FindOrAddAccount(accountUID);
 	AccountLogin& login = clientLogin[clientID];
 	login = AccountLogin();
-	login.guildTag = L"Alpha";
 	login.profile.accountUID = accountUID;
 	if(hasSession) login.nickname = session.nickname;
 	else login.nickname.assign(nick, nickLen);

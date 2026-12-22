@@ -5,6 +5,7 @@
 #include "config.h"
 #include "instance.h"
 #include "level.h"
+#include "guild.h"
 
 Server* g_Server = nullptr;
 Listener* g_Listener = nullptr;
@@ -44,6 +45,27 @@ int main(int argc, char** argv)
 	r = ExpTableLoad(L"gamedata", GetGameXmlContent().itemCatalogue);
 	if(!r) {
 		LOG("ERROR: failed to load the account exp table");
+		return 1;
+	}
+
+	GuildLimits guildLimits;
+	guildLimits.baseMemberMax = Config().GuildBaseMemberMax;
+	guildLimits.dissolutionDelaySec = Config().GuildDissolutionDelaySec;
+	guildLimits.invitationsPerGuildMax = Config().GuildInvitationsPerGuildMax;
+	guildLimits.invitationsPerPlayerMax = Config().GuildInvitationsPerPlayerMax;
+	guildLimits.joinRequestsPerGuildMax = Config().GuildJoinRequestsPerGuildMax;
+	guildLimits.joinRequestsPerPlayerMax = Config().GuildJoinRequestsPerPlayerMax;
+	guildLimits.applicationExpirySec = Config().GuildApplicationExpirySec;
+	guildLimits.historyMax = Config().GuildHistoryMax;
+	guildLimits.dayResetHour = Config().GuildDayResetHourUtc;
+	guildLimits.skillExtensionMax = Config().GuildSkillExtensionMax;
+	guildLimits.pointSeasonSec = Config().GuildPointSeasonSec;
+	guildLimits.rpSeasonSec = Config().GuildRpSeasonSec;
+	Path clientDataDir;
+	clientDataDir.append_convert(Config().ClientDataPath);
+	r = GuildRulesLoad(L"gamedata", clientDataDir.data(), guildLimits) && GuildRulesValidate(GetGuildRules(), GetGameXmlContent().itemCatalogue);
+	if(!r) {
+		LOG("ERROR: failed to load the guild rules");
 		return 1;
 	}
 

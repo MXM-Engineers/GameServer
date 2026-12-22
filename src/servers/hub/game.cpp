@@ -33,6 +33,19 @@ void HubGame::Init(Server* server_, const ClientLocalMapping* plidMap_)
 	mailCapacity = Config().DefaultMailCapacity;
 	mailExpireSec = (i64)Config().MailExpireDays * 24 * 3600;
 	mailSweepIntervalSec = Config().MailExpirySweepSec;
+	guildSweepIntervalSec = Config().GuildDissolutionSweepSec;
+	ASSERT(guildSweepIntervalSec > 0);
+	eastl::vector<GuildRow> loadedGuilds;
+	GetGameStore().TakeLoadedGuilds(&loadedGuilds);
+	guilds.Load(&loadedGuilds);
+	foreach(g, guilds.guilds) {
+		foreach_const(it, g->skills) {
+			ASSERT_MSG(GetGuildRules().FindSkillLevel(it->type, it->level), "a stored guild skill is not in Guild.xml");
+		}
+		GetGuildRules().RefreshSkillEffects(&*g);
+	}
+	LOG("HubGame :: guild registry holds %d guild(s)", (i32)guilds.guilds.size());
+	InitGuildRankSeasons((i64)time(nullptr));
 
 	LoadMap();
 }
@@ -48,6 +61,13 @@ void HubGame::Update(Time localTime_)
 	if(now >= nextMailSweepAt) {
 		SweepExpiredMail(now);
 		nextMailSweepAt = now + mailSweepIntervalSec;
+	}
+	if(now >= nextGuildSweepAt) {
+		SweepGuildDissolutions(now);
+		SweepGuildApplications(now);
+		SweepGuildSkills(now);
+		SweepGuildRankSeasons(now);
+		nextGuildSweepAt = now + guildSweepIntervalSec;
 	}
 	world.Update(localTime);
 	replication.FrameEnd();
@@ -163,10 +183,12 @@ void HubGame::OnPlayerConnect(ClientHandle clientHd, Account* accountData)
 	ReplaySocialEvents(*accountData);
 	SocialWire social;
 	BuildSocialWire(accountData->profile, &social);
-	replication.SendAccountDataLobby(clientHd, *accountData, social);
+	const GuildLoginWire guild = GuildOnConnect(*accountData);
+	replication.SendAccountDataLobby(clientHd, *accountData, social, guild);
 
 	replication.OnPlayerConnect(clientHd);
 	FriendsOnConnect(clientHd, *accountData);
+	GuildAfterConnect(*accountData);
 
 	LOG("[client%x] HubGame :: account %llu connected (%ls)", clientHd, (u64)accountData->UID, accountData->nickname.data());
 	if(TakeAccountReturningFromGame(accountData->nickname)) {
@@ -196,6 +218,7 @@ void HubGame::OnPlayerDisconnect(ClientHandle clientHd)
 	if(mapped != accountClientHandleMap.end() && mapped->second == clientHd) {
 		accountClientHandleMap.erase(mapped);
 		FriendsOnDisconnect(*account);
+		GuildOnDisconnect(*account);
 	}
 	playerAccountData[userID] = nullptr;
 
@@ -243,6 +266,11 @@ void HubGame::OnPlayerChatMessage(ClientHandle clientHd, i32 chatType, const wch
 
 	// TODO: chat types
 	// TODO: Actual chat system
+
+	if(chatType == (i32)EChatType::GUILD) {
+		OnPlayerGuildChat(clientHd, msg, msgLen);
+		return;
+	}
 
 	const i32 userID = plidMap->Get(clientHd);
 	ASSERT(playerAccountData[userID]);
@@ -315,6 +343,9 @@ void HubGame::OnPlayerGmCommand(ClientHandle clientHd, const wchar* text, i32 le
 	else if(cmd.name == L"exp" || cmd.name == L"setlevel") {
 		RunLevelGmCommand(clientHd, cmd);
 	}
+	else if(cmd.name == L"guild") {
+		RunGuildGmCommand(clientHd, cmd);
+	}
 	else if(cmd.name == L"uselua") {
 		SendDbgMsg(clientHd, L"#uselua: this server has no Lua scripting.");
 	}
@@ -370,6 +401,7 @@ void HubGame::OnPlayerSetLeaderCharacter(ClientHandle clientHd, LocalActorID cha
 		return;
 	}
 
+	const bool classChanged = profile.leaderClass != classType;
 	profile.leaderClass = classType;
 	profile.leaderSkin = skinIndex;
 	master->skinIndex = skinIndex;
@@ -382,6 +414,7 @@ void HubGame::OnPlayerSetLeaderCharacter(ClientHandle clientHd, LocalActorID cha
 	}
 
 	SpawnLeader(clientHd, classType, skinIndex);
+	if(classChanged) GuildOnLeaderChange(*account);
 }
 
 void HubGame::OnPlayerSaveSettings(ClientHandle clientHd, u8 settingType, const u8* data, i32 size)
@@ -1249,6 +1282,11 @@ void HubGame::OnCreateParty(ClientHandle clientHd, EntrySystemID entry, StageTyp
 	const i32 userID = plidMap->Get(clientHd);
 	if(!GetGameXmlContent().HasEntrySystem((i32)entry)) {
 		WARN("[client%x] WARNING: unknown entrySysID (%d)", clientHd, (i32)entry);
+		return;
+	}
+	if(IsGuildPvpEntry(entry)) {
+		WARN("[client%x] HubGame :: guild battle party (entry %d) refused with 176: there is no guild battle time on this server", (u32)clientHd, (i32)entry);
+		replication.SendPartyCreateRefused(clientHd, ErrorType::PARTY_CREATE_CANNOT_CREATE, stageType);
 		return;
 	}
 

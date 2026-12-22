@@ -11,6 +11,8 @@
 
 #include "world.h"
 #include "matchmaker_connector.h"
+#include "guild.h"
+#include "guild_rank.h"
 
 struct ExpGrantPlan;
 struct GmCommand;
@@ -101,6 +103,12 @@ struct HubGame
 	i64 mailSweepIntervalSec = 60;
 	i64 nextMailSweepAt = 0;
 
+	GuildRegistry guilds;
+	i64 guildSweepIntervalSec = 10;
+	i64 nextGuildSweepAt = 0;
+	GuildRankBook guildRanks;
+	eastl::array<GuildLiveRanking,2> guildLiveRankings;
+
 	Time localTime;
 	MatchmakerConnector* matchmaker;
 
@@ -186,12 +194,95 @@ struct HubGame
 	void SendOwnAccountLevel(ClientHandle clientHd, bool isLevelUp);
 	void BroadcastAccountLevel(const Account& account);
 	void ApplyAccountLevelPlan(ClientHandle clientHd, const ExpGrantPlan& plan, const char* source);
+	void NotifyAccountLevelPlan(ClientHandle clientHd, const ExpGrantPlan& plan, const char* source);
 	void GrantAccountExp(ClientHandle clientHd, i64 amount, const char* source);
 	void SetAccountLevel(ClientHandle clientHd, i64 level, i64 exp, const char* source);
 	bool ParseLevelDevCommand(ClientHandle clientHd, const wchar* msg, i32 len);
 	void RunLevelGmCommand(ClientHandle clientHd, const GmCommand& cmd);
+	GuildLoginWire GuildOnConnect(Account& account);
+	void GuildAfterConnect(Account& account);
+	void GuildOnDisconnect(Account& account);
+	void OnPlayerGuildCreate(ClientHandle clientHd, const wchar* name, i32 nameLen, const wchar* tag, i32 tagLen);
+	void OnPlayerGuildSetEmblem(ClientHandle clientHd, i32 emblemIndex);
+	void OnPlayerGuildGetProfile(ClientHandle clientHd);
+	void OnPlayerGuildGetMemberList(ClientHandle clientHd);
+	void OnPlayerGuildGetMemberStatus(ClientHandle clientHd);
+	void OnPlayerGuildGetPublicProfile(ClientHandle clientHd, const wchar* name, i32 len);
+	void OnPlayerGuildGetPublicProfileFromUser(ClientHandle clientHd, const wchar* nickname, i32 len);
+	void OnPlayerGuildGetInvitations(ClientHandle clientHd);
+	void OnPlayerGuildGetHistory(ClientHandle clientHd);
+	void OnPlayerGuildQuit(ClientHandle clientHd);
+	void OnPlayerGuildDissolve(ClientHandle clientHd);
+	void OnPlayerGuildCancelDissolve(ClientHandle clientHd);
+	void SweepGuildDissolutions(i64 now);
+	void DissolveGuildNow(u32 guildId, AccountUID quitter, const char* why);
+	GuildProfileWire MakeGuildProfileWire(const GuildRow& guild);
+	GuildMemberWire MakeGuildMemberWire(const GuildMember& member);
+	void SetPlayerGuildTag(AccountUID accountUID, const WideString& tag);
+	void RunGuildGmCommand(ClientHandle clientHd, const GmCommand& cmd);
+	Account* GuildActor(ClientHandle clientHd);
+	void SendToGuild(const GuildRow& guild, AccountUID except, const eastl::function<void(ClientHandle)>& send);
+	void BroadcastGuildStatus(const GuildRow& guild);
+	GuildMember JoiningGuildMember(AccountUID accountUID, const WideString& nickname, i32 masterCount, const SocialPeer& peer, i64 at);
+	void AddGuildMember(u32 guildId, const GuildMember& member, const char* how);
+	void SweepGuildApplications(i64 now);
+	void OnPlayerGuildInvite(ClientHandle clientHd, const wchar* nickname, i32 len);
+	void OnPlayerGuildRespondInvitation(ClientHandle clientHd, const wchar* guildName, i32 len, bool accept);
+	void OnPlayerGuildJoin(ClientHandle clientHd, const wchar* guildName, i32 len);
+	void OnPlayerGuildGetJoinRequests(ClientHandle clientHd);
+	void OnPlayerGuildRespondJoinRequest(ClientHandle clientHd, const wchar* nickname, i32 len, bool accept);
+	void OnPlayerGuildKick(ClientHandle clientHd, const wchar* nickname, i32 len);
+	void OnPlayerGuildSetJoinType(ClientHandle clientHd, u8 joinType);
+	void OnPlayerGuildCreateClass(ClientHandle clientHd, u8 iconIndex, const wchar* name, i32 len, const u8* rightBytes);
+	void OnPlayerGuildEditClass(ClientHandle clientHd, i32 classId, u8 iconIndex, const wchar* name, i32 len, const u8* rightBytes);
+	void OnPlayerGuildDeleteClass(ClientHandle clientHd, i32 classId);
+	void OnPlayerGuildAssignClass(ClientHandle clientHd, const wchar* nickname, i32 len, i32 oldClassId, i32 newClassId);
+	void OnPlayerGuildDelegateMaster(ClientHandle clientHd, const wchar* nickname, i32 len);
+	void OnPlayerGuildEditNotice(ClientHandle clientHd, const wchar* notice, i32 len);
+	void OnPlayerGuildEditIntro(ClientHandle clientHd, const wchar* intro, i32 len);
+	void OnPlayerGuildSetInterest(ClientHandle clientHd, const u8* interestBytes);
+	void OnPlayerGuildChat(ClientHandle clientHd, const wchar* msg, i32 len);
+	void SendGuildEmblemList(ClientHandle clientHd, const GuildRow& guild);
+	void GrantGuildEmblem(ClientHandle clientHd, i32 emblemIndex);
+	void AddGuildHistorySamples(ClientHandle clientHd);
+	void GuildOnLeaderChange(const Account& account);
+	void SendGuildPointAndFundToMembers(const GuildRow& guild);
+	void SendGuildConstraintToMembers(const GuildRow& guild);
+	void SendGuildSkillsToMembers(const GuildRow& guild);
+	bool GuildRollCallDue(const GuildRow& guild, AccountUID accountUID, i64 now);
+	i64 AddGuildPoints(u32 guildId, AccountUID memberUID, i64 points, GuildPointSource source);
+	void GuildLevelUp(GuildRow* guild, i32 prevLevel);
+	void GuildRollCall(Account& account);
+	void OnPlayerGuildDonate(ClientHandle clientHd, i64 gold);
+	void OnPlayerGuildBuySkill(ClientHandle clientHd, u8 type, u8 currentLevel, u8 level);
+	void OnPlayerGuildExtendSkill(ClientHandle clientHd, u8 type, u16 extensionCount, u8 level);
+	void OnPlayerGuildEditTag(ClientHandle clientHd, const wchar* tag, i32 len);
+	void SweepGuildSkills(i64 now);
+	void RunGuildGrowthGmCommand(ClientHandle clientHd, i64 sub, i64 amount);
+	void InitGuildRankSeasons(i64 now);
+	bool GuildRankingServed(u8 rankingType) const;
+	const GuildLiveRanking& LiveGuildRanking(GuildRankingType type, i64 now);
+	GuildSearchWire MakeGuildSearchWire(const GuildRow& guild) const;
+	void OnPlayerGuildGetRankSeasons(ClientHandle clientHd, u8 rankingType);
+	void OnPlayerGuildGetRankList(ClientHandle clientHd, u8 rankingType, u16 seasonNo, u32 pageNo, u8 rowsPerPage);
+	void OnPlayerGuildGetRank(ClientHandle clientHd, u8 rankingType, u16 seasonNo, const wchar* guildName, i32 len);
+	void OnPlayerGuildGetRankRewards(ClientHandle clientHd, u8 rankingType);
+	void OnPlayerGuildGetRecommended(ClientHandle clientHd, u8 requestedCount);
+	void OnPlayerGuildSearch(ClientHandle clientHd, const GuildSearchRequest& req);
+	void SweepGuildRankSeasons(i64 now);
+	void CloseGuildRankSeason(GuildRankingType type, i64 now, const char* why);
+	void RunGuildRankGmCommand(ClientHandle clientHd, i64 rankingType);
+	void GrantMailGuildFund(ClientHandle clientHd, const Account& account, u32 guildId, i64 fund, u64 mailId);
+	i32 GuildRpRankNo(const GuildRow& guild);
+	void OnPlayerGuildGetPlayingPvpList(ClientHandle clientHd, u16 pageNo, u8 rowsPerPage);
+	void OnPlayerGuildWatchPvp(ClientHandle clientHd, u32 instanceId);
+	bool IsGuildPvpEntry(EntrySystemID entry) const;
+	bool RecordGuildPvpResult(u32 guildId, GuildPvpResultType result, const WideString& opponentName, const eastl::vector<AccountUID>& players);
+	void RunGuildPvpGmCommand(ClientHandle clientHd, i64 result);
 };
 
 SocialPeer PeerOf(const Account& account);
+GuildHistoryEntry GuildManagementEntry(GuildHistoryEvent eventType, const WideString& nickname, i64 at);
+void RefreshGuildMemberSnapshot(GuildMember* member, const Account& account);
 u32 LeaderCreatureIndex(ClassType classType);
 i64 FriendWireTime(i64 unixTime);

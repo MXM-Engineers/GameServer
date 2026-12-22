@@ -97,6 +97,10 @@ enum class AssetChangeReason: i32
 	INVENTORY_EXPAND = 13,
 	MAIL_ATTACHMENT = 14,
 	TRADE = 32,
+	GUILD_CREATION = 36,
+	GUILD_DONATION = 37,
+	BUY_GUILDSKILL = 38,
+	EXTEND_GUILDSKILL = 39,
 	LEVEL_UP_REWARD = 41,
 	PLAY_JUKEBOX = 45
 };
@@ -231,6 +235,7 @@ enum class ErrorType: u32
 	ITEM_SELL_INVALID_ITEM = 144,
 	ITEM_SELL_CANNOT_SELL = 145,
 	ITEM_SELL_FAIL_TO_DELETE = 146,
+	PARTY_CREATE_CANNOT_CREATE = 176,
 	WAREHOUSE_EXPAND_ALREADY_FULL = 320,
 	WAREHOUSE_EXPAND_NOT_ENOUGH_C_COIN = 322,
 	WAREHOUSE_EXPAND_UNKNOWN = 324,
@@ -289,6 +294,65 @@ enum class ErrorType: u32
 	TRADE_NOT_ENOUGH_INVENTORY = 416,
 	TRADE_TRADER_NOT_SPAWNED = 417,
 	TRADE_INVALID_DATA = 418,
+	GUILD_ALREADY_JOINED = 481,
+	GUILD_NOT_JOINED_GUILDUSER = 482,
+	GUILD_NOT_FOUND_GUILD = 483,
+	GUILD_CREATE_DUPLICATED_NAME = 484,
+	GUILD_KICKOUT_OTHERS_BEFORE_DISSOLVE = 485,
+	GUILD_NOT_FOUND_INVITEE = 486,
+	GUILD_NO_ROOM_TO_JOIN = 487,
+	GUILD_DUPLICATED_INVITATION = 488,
+	GUILD_NOT_FOUND_INVITATION = 489,
+	GUILD_UNABLE_TO_INVITE_BY_BLOCK = 490,
+	GUILD_NO_PERMISSION_INVITE = 491,
+	GUILD_NO_PERMISSION_DISSOLVE = 492,
+	GUILD_NO_PERMISSION_KICKOUT = 493,
+	GUILD_NO_PERMISSION_EDITNOTICE = 494,
+	GUILD_NO_PERMISSION_EDITINTRO = 495,
+	GUILD_NO_PERMISSION_EDITTAG = 496,
+	GUILD_NO_PERMISSION_ASSIGNCLASS = 497,
+	GUILD_NO_PERMISSION_EDITMEMBERSHIP = 498,
+	GUILD_NO_PERMISSION_SETINTEREST = 499,
+	GUILD_NO_PERMISSION_DELEGATEMASTER = 500,
+	GUILD_NO_PERMISSION_CHGEMBLEM = 501,
+	GUILD_NO_PERMISSION_CHGJOINTYPE = 502,
+	GUILD_NO_PERMISSION_APPROVEJOINREQUEST = 503,
+	GUILD_NO_PERMISSION_BUYGUILDSKILL = 506,
+	GUILD_NO_PERMISSION_EXTENDGUILDSKILL = 507,
+	GUILD_NOT_ENOUGH_GOLD_TO_CREATE = 508,
+	GUILD_NOT_ALLOWED_LEVEL_TO_CREATE = 509,
+	GUILD_ILLEGAL_LETTER_IN_NAME = 510,
+	GUILD_ILLEGAL_LETTER_IN_TAG = 511,
+	GUILD_ILLEGAL_LETTER_IN_NOTICE = 512,
+	GUILD_ILLEGAL_LETTER_IN_INTRO = 513,
+	GUILD_ILLEGAL_LETTER_IN_GUILDCLASSNAME = 514,
+	GUILD_NOT_FOUND_GUILDMEMBERSHIP = 515,
+	GUILD_INCORRECT_GUILDMASTER_DELEGATION = 516,
+	GUILD_DIRTY_GUILDMEMBERSHIP = 517,
+	GUILD_TOO_MANY_GUILDMEMBERSHIP = 518,
+	GUILD_DUPLICATED_GUILDMEMBERSHIPNAME = 519,
+	GUILD_NOT_DELETABLE_GUILDMEMBERSHIP = 520,
+	GUILD_INCORRECT_GUILDJOINTYPE = 521,
+	GUILD_DUPLICATED_JOINREQUEST = 522,
+	GUILD_TOO_MANY_JOINREQUEST = 523,
+	GUILD_NOT_FOUND_JOINREQUEST = 524,
+	GUILD_WILL_BE_DISSOLVED = 525,
+	GUILD_NOT_DISSOLVING = 526,
+	GUILD_DISSOLVED = 527,
+	GUILD_DUPLICATED_SKILLEXTENSION_WARN = 528,
+	GUILD_NOT_FOUND_SKILL = 529,
+	GUILD_DUPLICATED_SKILL = 530,
+	GUILD_NOT_ENOUGH_FUND = 531,
+	GUILD_NOT_SATISFIED_REQUIREMENTS_FOR_SKILL = 532,
+	GUILD_LOCKED_GUILDEMBLEM_LEVEL = 533,
+	GUILD_DUPLICATED_GUILDEMBLEM = 534,
+	GUILD_MYGUILD_MISMATCHED = 537,
+	GUILD_NOT_SUPPORTED = 538,
+	GUILD_PARAMETER_ERROR = 539,
+	GUILD_RANK_DB_ERROR = 545,
+	GUILD_WRONG_DISSOLUTION = 549,
+	GUILD_DB_ERROR = 551,
+	GUILD_REWARDMAIL_GUILDID_CHECK_ERROR = 552,
 	JUKEBOX_NOT_IN_TOWN = 607,
 	JUKEBOX_ALREADY_ENQUEUED = 608,
 	JUKEBOX_QUEUE_FULL = 609,
@@ -545,8 +609,13 @@ enum class StageRule: i32
 	Max = 2
 };
 
+enum {
+	GUILD_RIGHTS_WIRE_SIZE = 10
+};
+
 enum class GuildRankType : u8
 {
+	Master = 1,
 	Default = 2,
 	Custom = 3,
 };
@@ -1011,7 +1080,7 @@ struct CQ_GetGuildHistoryList
 	enum { NET_ID = 60148 };
 };
 
-struct CQ_TierRecord
+struct CQ_GetGuildMemberStatusList
 {
 	enum { NET_ID = 60151 };
 };
@@ -1983,7 +2052,7 @@ struct CQ_DissolveGuild
 POP_PACKED
 
 PUSH_PACKED
-struct CQ_UNKNOWN_60135
+struct CQ_CancelGuildDissolution
 {
 	enum { NET_ID = 60135 };
 };
@@ -1993,8 +2062,8 @@ PUSH_PACKED
 struct CQ_KickGuildMember
 {
 	enum { NET_ID = 60137 };
-	u16 textField_len; // 2 bytes
-	wchar_t textField[1]; // 2 bytes each (wide string: u16 len + len*2)
+	u16 nickname_len;
+	wchar_t nickname[1];
 };
 POP_PACKED
 
@@ -2006,11 +2075,11 @@ struct CQ_QuitGuild
 POP_PACKED
 
 PUSH_PACKED
-struct CQ_UNKNOWN_60139
+struct CQ_JoinGuild
 {
 	enum { NET_ID = 60139 };
-	u16 textField_len; // 2 bytes
-	wchar_t textField[1]; // 2 bytes each (wide string: u16 len + len*2)
+	u16 guildName_len;
+	wchar_t guildName[1];
 };
 POP_PACKED
 
@@ -2025,9 +2094,9 @@ PUSH_PACKED
 struct CQ_RespondGuildJoinRequest
 {
 	enum { NET_ID = 60141 };
-	u16 valueAsString_len; // 2 bytes
-	wchar_t valueAsString[1]; // 2 bytes each (wide string: u16 len + len*2)
-	u8 flag; // 1 bytes (bool)
+	u16 candidateNickname_len;
+	wchar_t candidateNickname[1];
+	u8 accept;
 };
 POP_PACKED
 
@@ -2035,8 +2104,8 @@ PUSH_PACKED
 struct CQ_InviteGuildMember
 {
 	enum { NET_ID = 60142 };
-	u16 textField_len; // 2 bytes
-	wchar_t textField[1]; // 2 bytes each (wide string: u16 len + len*2)
+	u16 inviteeNickname_len;
+	wchar_t inviteeNickname[1];
 };
 POP_PACKED
 
@@ -2051,14 +2120,14 @@ PUSH_PACKED
 struct CQ_RespondGuildInvitation
 {
 	enum { NET_ID = 60144 };
-	u16 valueAsString_len; // 2 bytes
-	wchar_t valueAsString[1]; // 2 bytes each (wide string: u16 len + len*2)
-	u8 flag; // 1 bytes (bool)
+	u16 guildName_len;
+	wchar_t guildName[1];
+	u8 accept;
 };
 POP_PACKED
 
 PUSH_PACKED
-struct CQ_GetGuildMemberStatusList
+struct CQ_GetGuildEmblemList
 {
 	enum { NET_ID = 60147 };
 };
@@ -2074,7 +2143,7 @@ struct CQ_GetGuildPublicProfile
 POP_PACKED
 
 PUSH_PACKED
-struct CQ_UNKNOWN_60150
+struct CQ_GetGuildPublicProfileFromUser
 {
 	enum { NET_ID = 60150 };
 	u16 textField_len; // 2 bytes
@@ -2131,182 +2200,178 @@ PUSH_PACKED
 struct CQ_SetGuildJoinType
 {
 	enum { NET_ID = 60157 };
-	u8 stateByte; // 1 bytes (bool)
+	u8 joinType;
 };
 POP_PACKED
 ASSERT_SIZE(CQ_SetGuildJoinType, 1);
 
 PUSH_PACKED
-struct CQ_CreateGuildMembership
+struct CQ_SetGuildMemberClass
 {
 	enum { NET_ID = 60158 };
-	u16 targetName_len;
-	wchar_t targetName[1];
-	u32 targetEntryId;
-	u32 actionIndex;
+	u16 memberNickname_len;
+	wchar_t memberNickname[1];
+	u32 oldMembershipId;
+	u32 newMembershipId;
+};
+POP_PACKED
+
+PUSH_PACKED
+struct CQ_SetGuildMaster
+{
+	enum { NET_ID = 60159 };
+	u16 newMasterNickname_len;
+	wchar_t newMasterNickname[1];
+};
+POP_PACKED
+
+PUSH_PACKED
+struct CQ_CreateGuildMembership
+{
+	enum { NET_ID = 60160 };
+	u8 iconIndex;
+	u16 className_len;
+	wchar_t className[1];
+	u8 rights[GUILD_RIGHTS_WIRE_SIZE];
 };
 POP_PACKED
 
 PUSH_PACKED
 struct CQ_DeleteGuildMembership
 {
-	enum { NET_ID = 60159 };
-	u16 name_len;
-	wchar_t name[1];
+	enum { NET_ID = 60161 };
+	u32 membershipId;
 };
 POP_PACKED
+ASSERT_SIZE(CQ_DeleteGuildMembership, 4);
 
 PUSH_PACKED
 struct CQ_EditGuildMembership
 {
-	enum { NET_ID = 60160 };
-	u8 gradeIndex;
-	u16 gradeName_len;
-	wchar_t gradeName[1];
-	u8 unknownBytes10[10];
+	enum { NET_ID = 60162 };
+	u32 membershipId;
+	u8 iconIndex;
+	u16 className_len;
+	wchar_t className[1];
+	u8 rights[GUILD_RIGHTS_WIRE_SIZE];
 };
 POP_PACKED
 
 PUSH_PACKED
 struct CQ_DonateToGuild
 {
-	enum { NET_ID = 60161 };
-	u32 gradeId; // 4 bytes
+	enum { NET_ID = 60163 };
+	u32 donatedGold;
 };
 POP_PACKED
 ASSERT_SIZE(CQ_DonateToGuild, 4);
 
 PUSH_PACKED
-struct CQ_ExtendGuildLimitedSkill
-{
-	enum { NET_ID = 60162 };
-	u32 gradeId;
-	u8 gradeIndex;
-	u16 gradeName_len;
-	wchar_t gradeName[1];
-	u8 unknownBytes10[10];
-};
-POP_PACKED
-
-PUSH_PACKED
-struct CQ_BuyGuildSkill
-{
-	enum { NET_ID = 60163 };
-	u32 targetId; // 4 bytes
-};
-POP_PACKED
-ASSERT_SIZE(CQ_BuyGuildSkill, 4);
-
-PUSH_PACKED
-struct CQ_GetGuildRankList
+struct CQ_GetGuildSkillList
 {
 	enum { NET_ID = 60164 };
 };
 POP_PACKED
 
 PUSH_PACKED
-struct CQ_GetGuildRank
+struct CQ_BuyGuildSkill
 {
 	enum { NET_ID = 60165 };
-	u8 settingA; // 1 bytes (bool)
-	u8 settingB; // 1 bytes (bool)
-	u8 settingC; // 1 bytes (bool)
+	u8 guildSkillType;
+	u8 currentSkillLvl;
+	u8 guildSkillLvl;
 };
 POP_PACKED
-ASSERT_SIZE(CQ_GetGuildRank, 3);
+ASSERT_SIZE(CQ_BuyGuildSkill, 3);
 
 PUSH_PACKED
-struct CN_UNKNOWN_60166
+struct CQ_ExtendGuildLimitedSkill
 {
 	enum { NET_ID = 60166 };
-	u8 settingA; // 1 bytes (bool)
-	u16 value16; // 2 bytes
-	u8 settingB; // 1 bytes (bool)
+	u8 guildSkillType;
+	u16 extensionCount;
+	u8 guildSkillLvl;
 };
 POP_PACKED
-ASSERT_SIZE(CN_UNKNOWN_60166, 4);
+ASSERT_SIZE(CQ_ExtendGuildLimitedSkill, 4);
 
 PUSH_PACKED
-struct CQ_GetGuildRankingList
+struct CQ_GetGuildRankList
 {
 	enum { NET_ID = 60168 };
-	u8 category; // 1 bytes (bool)
-	u16 value16; // 2 bytes
-	u32 mode; // 4 bytes
-	u8 value8; // 1 bytes (bool)
+	u8 rankingType;
+	u16 seasonNo;
+	u32 pageNo;
+	u8 rowsPerPage;
 };
 POP_PACKED
-ASSERT_SIZE(CQ_GetGuildRankingList, 8);
+ASSERT_SIZE(CQ_GetGuildRankList, 8);
 
 PUSH_PACKED
-struct CQ_GetGuildRanking
+struct CQ_GetGuildRank
 {
 	enum { NET_ID = 60169 };
 	u8 rankingType;
 	u16 seasonNo;
-	u16 unkQueryOrGuildNameLen;
-	wchar unkQueryOrGuildName[1]; // length is unkQueryOrGuildNameLen
-
-
+	u16 guildName_len;
+	wchar guildName[1];
 };
 POP_PACKED
 
 PUSH_PACKED
-struct CQ_ChatChannelInviteFeedback
+struct CQ_GetGuildRankRewardInfo
 {
 	enum { NET_ID = 60170 };
-	u8 category; // 1 bytes (bool)
+	u8 rankingType;
 };
 POP_PACKED
-ASSERT_SIZE(CQ_ChatChannelInviteFeedback, 1);
+ASSERT_SIZE(CQ_GetGuildRankRewardInfo, 1);
 
 PUSH_PACKED
 struct CQ_GetRecommendedGuildList
 {
 	enum { NET_ID = 60171 };
 	u8 requestedCount;
-
 };
 POP_PACKED
 ASSERT_SIZE(CQ_GetRecommendedGuildList, 1);
 
-
 PUSH_PACKED
-struct CQ_UNKNOWN_60172
+struct CQ_SearchGuild
 {
 	enum { NET_ID = 60172 };
-	u16 queryName_len;
-	wchar queryName[1];
-	u8 flagLevelRange;
-	u8 flagActive;
-	u8 flagHasOptions;
-	u8 valueA;
-	u8 valueB;
-	u8 unknownBytes7;
-	u8 requestParam[7];
-	u32 constOpt8;
-	u8 constOpt8_3;
+	u16 guildName_len;
+	wchar guildName[1];
+	u8 useLevelFilter;
+	u8 useMemberFilter;
+	u8 useInterestFilter;
+	u8 minGuildLvl;
+	u8 maxGuildLvl;
+	u8 memberFilter;
+	u8 interest[7];
+	u32 pageNo;
+	u8 rowsPerPage;
 };
 POP_PACKED
 
 PUSH_PACKED
-struct CQ_UNKNOWN_60173
+struct CQ_GetPlayingGuildPvpList
 {
 	enum { NET_ID = 60173 };
-	u16 field0; // 2 bytes
-	u8 field0_3; // 1 bytes (bool)
+	u16 pageNo;
+	u8 rowsPerPage;
 };
 POP_PACKED
-ASSERT_SIZE(CQ_UNKNOWN_60173, 3);
+ASSERT_SIZE(CQ_GetPlayingGuildPvpList, 3);
 
 PUSH_PACKED
-struct CQ_UNKNOWN_60174
+struct CQ_WatchGuildPvp
 {
 	enum { NET_ID = 60174 };
-	u32 uiValue; // 4 bytes
+	u32 guildPvpInstanceId;
 };
 POP_PACKED
-ASSERT_SIZE(CQ_UNKNOWN_60174, 4);
+ASSERT_SIZE(CQ_WatchGuildPvp, 4);
 
 PUSH_PACKED
 struct CQ_UNKNOWN_60175
@@ -10076,15 +10141,15 @@ struct SA_GetGuildrank
 	PUSH_PACKED
 	struct GuildRankInfo
 	{
-		u32 rankNo; // 4 bytes
-		u32 prevRankNo; // 4 bytes
+		i32 rankNo;
+		i32 prevRankNo;
 		u16 guildTag_len; // 2 bytes
 		wchar_t guildTag[1]; // 2 bytes
 		u16 guildName_len; // 2 bytes
 		wchar_t guildName[1]; // 2 bytes
 		u16 guildOwnerNickname_len; // 2 bytes
 		wchar_t guildOwnerNickname[1]; // 2 bytes
-		u32 rankingValue; // 4 bytes
+		i32 rankingValue;
 	};
 	POP_PACKED
 	GuildRankInfo rankInfo;
@@ -10099,23 +10164,23 @@ struct SA_GetGuildranklist
 	u32 result; // 4 bytes
 	u8 rankingType; // 1 bytes
 	u16 seasonNo; // 2 bytes
-	u32 pageNo; // 4 bytes
+	i32 pageNo;
 	u8 rowsPerPage; // 1 bytes
-	u32 maxPage; // 4 bytes
+	i32 maxPage;
 	i64 latestUpdateTime; // 8 bytes
 	// variable part (ST_GUILD_RANKINFO):
 	PUSH_PACKED
 	struct GuildRankInfo
 	{
-		u32 rankNo; // 4 bytes
-		u32 prevRankNo; // 4 bytes
+		i32 rankNo;
+		i32 prevRankNo;
 		u16 guildTag_len; // 2 bytes
 		wchar_t guildTag[1]; // 2 bytes
 		u16 guildName_len; // 2 bytes
 		wchar_t guildName[1]; // 2 bytes
 		u16 guildOwnerNickname_len; // 2 bytes
 		wchar_t guildOwnerNickname[1]; // 2 bytes
-		u32 rankingValue; // 4 bytes
+		i32 rankingValue;
 	};
 	POP_PACKED
 	u16 guildRankList_count; // 2 bytes
@@ -10200,9 +10265,9 @@ struct SA_SearchGuild
 {
 	enum { NET_ID = 62327 };
 	u32 result; // 4 bytes
-	u32 pageNo; // 4 bytes
+	i32 pageNo;
 	u8 rowsPerPage; // 1 bytes
-	u32 maxPage; // 4 bytes
+	i32 maxPage;
 	// variable part (ST_GUILD_SEARCHINFO):
 	PUSH_PACKED
 	struct GuildSearchInfo
@@ -10216,7 +10281,6 @@ struct SA_SearchGuild
 		u8 joinType; // 1 bytes
 		u8 memberNum; // 1 bytes
 		u8 memberMax; // 1 bytes
-		// interest (ST_GUILD_INTEREST; wire = 4 bytes):
 		PUSH_PACKED
 		struct Interest
 		{
@@ -10224,17 +10288,20 @@ struct SA_SearchGuild
 			u8 likeDefence; // 1 bytes (bool)
 			u8 likePvpNormal; // 1 bytes (bool)
 			u8 likePvpOccupy; // 1 bytes (bool)
+			u8 likePvpGot;
+			u8 likePvpRank;
+			u8 likeOlympic;
 		};
 		POP_PACKED
-		Interest interest; // 4 bytes
+		Interest interest;
 	};
 	POP_PACKED
 	u16 guilds_count; // 2 bytes
-	GuildSearchInfo guilds[1]; // variable (16 + 2*len_name + 2*len_tag per element)
+	GuildSearchInfo guilds[1];
 	// logger 0x987fe2
 };
 POP_PACKED
-ASSERT_SIZE(SA_SearchGuild, 35);
+ASSERT_SIZE(SA_SearchGuild, 38);
 PUSH_PACKED
 struct SA_GetPlayingGuildpvplist
 {

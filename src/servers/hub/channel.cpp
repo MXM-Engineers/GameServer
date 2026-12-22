@@ -1,5 +1,4 @@
 #include "channel.h"
-#include "guild.h"
 
 #include "coordinator.h"
 #include <common/packet_validator.h>
@@ -37,11 +36,45 @@ void HubPacketHandler::OnNewPacket(ClientHandle clientHd, const NetHeader& heade
 #define HANDLE_CASE(PACKET) case Cl::PACKET::NET_ID: { HandlePacket_##PACKET(clientHd, header, packetData, packetSize); } break
 
 	switch(header.netID) {
+		HANDLE_CASE(CQ_CreateGuild);
+		HANDLE_CASE(CQ_DissolveGuild);
+		HANDLE_CASE(CQ_CancelGuildDissolution);
+		HANDLE_CASE(CQ_QuitGuild);
+		HANDLE_CASE(CQ_GetGuildInvitationList);
 		HANDLE_CASE(CQ_GetGuildProfile);
 		HANDLE_CASE(CQ_GetGuildMemberList);
 		HANDLE_CASE(CQ_GetGuildHistoryList);
+		HANDLE_CASE(CQ_GetGuildPublicProfile);
+		HANDLE_CASE(CQ_GetGuildPublicProfileFromUser);
+		HANDLE_CASE(CQ_GetGuildMemberStatusList);
+		HANDLE_CASE(CQ_SetGuildEmblem);
 		HANDLE_CASE(CQ_GetGuildRankingSeasonList);
-		HANDLE_CASE(CQ_TierRecord);
+		HANDLE_CASE(CQ_KickGuildMember);
+		HANDLE_CASE(CQ_JoinGuild);
+		HANDLE_CASE(CQ_GetGuildJoinRequestList);
+		HANDLE_CASE(CQ_RespondGuildJoinRequest);
+		HANDLE_CASE(CQ_InviteGuildMember);
+		HANDLE_CASE(CQ_RespondGuildInvitation);
+		HANDLE_CASE(CQ_SetGuildJoinType);
+		HANDLE_CASE(CQ_SetGuildMemberClass);
+		HANDLE_CASE(CQ_SetGuildMaster);
+		HANDLE_CASE(CQ_CreateGuildMembership);
+		HANDLE_CASE(CQ_DeleteGuildMembership);
+		HANDLE_CASE(CQ_EditGuildMembership);
+		HANDLE_CASE(CQ_EditGuildNotice);
+		HANDLE_CASE(CQ_EditGuildIntro);
+		HANDLE_CASE(CQ_SetGuildInterest);
+		HANDLE_CASE(CQ_DonateToGuild);
+		HANDLE_CASE(CQ_BuyGuildSkill);
+		HANDLE_CASE(CQ_ExtendGuildLimitedSkill);
+		HANDLE_CASE(CQ_EditGuildTag);
+		HANDLE_CASE(CQ_GetGuildRankList);
+		HANDLE_CASE(CQ_GetGuildRank);
+		HANDLE_CASE(CQ_GetGuildRankRewardInfo);
+		HANDLE_CASE(CQ_GetRecommendedGuildList);
+		HANDLE_CASE(CQ_SearchGuild);
+		HANDLE_CASE(CQ_GetPlayingGuildPvpList);
+		HANDLE_CASE(CQ_WatchGuildPvp);
 
 		HANDLE_CASE(CN_ReadyToLoadCharacter);
 		HANDLE_CASE(CN_ReadyToLoadGameMap);
@@ -140,195 +173,140 @@ void HubPacketHandler::OnMatchmakerPacket(const NetHeader& header, const u8* pac
 	}
 }
 
+void HubPacketHandler::HandlePacket_CQ_CreateGuild(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CQ_CreateGuild>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CQ_CreateGuild (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_CreateGuild>(packetData, packetSize));
+
+	ConstBuffer buff(packetData, packetSize);
+	const u16 nameLen = buff.Read<u16>();
+	const wchar* name = (const wchar*)buff.ReadRaw(nameLen * sizeof(wchar));
+	const u16 tagLen = buff.Read<u16>();
+	const wchar* tag = (const wchar*)buff.ReadRaw(tagLen * sizeof(wchar));
+	game->OnPlayerGuildCreate(clientHd, name, nameLen, tag, tagLen);
+}
+
+void HubPacketHandler::HandlePacket_CQ_SetGuildEmblem(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CQ_SetGuildEmblem>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CQ_SetGuildEmblem (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_SetGuildEmblem>(packetData, packetSize));
+
+	const Cl::CQ_SetGuildEmblem& emblem = SafeCast<Cl::CQ_SetGuildEmblem>(packetData, packetSize);
+	game->OnPlayerGuildSetEmblem(clientHd, (i32)emblem.field1_id_id);
+}
+
+void HubPacketHandler::HandlePacket_CQ_DissolveGuild(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CQ_DissolveGuild>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CQ_DissolveGuild (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_DissolveGuild>(packetData, packetSize));
+	game->OnPlayerGuildDissolve(clientHd);
+}
+
+void HubPacketHandler::HandlePacket_CQ_CancelGuildDissolution(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CQ_CancelGuildDissolution>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CQ_CancelGuildDissolution (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_CancelGuildDissolution>(packetData, packetSize));
+	game->OnPlayerGuildCancelDissolve(clientHd);
+}
+
+void HubPacketHandler::HandlePacket_CQ_QuitGuild(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CQ_QuitGuild>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CQ_QuitGuild (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_QuitGuild>(packetData, packetSize));
+	game->OnPlayerGuildQuit(clientHd);
+}
+
+void HubPacketHandler::HandlePacket_CQ_GetGuildInvitationList(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CQ_GetGuildInvitationList>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CQ_GetGuildInvitationList (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_GetGuildInvitationList>(packetData, packetSize));
+	game->OnPlayerGuildGetInvitations(clientHd);
+}
+
 void HubPacketHandler::HandlePacket_CQ_GetGuildProfile(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
 {
 	if(!ValidatePacket<Cl::CQ_GetGuildProfile>(packetData, packetSize)) {
-		WARN("[client%x] WARNING: invalid CQ_GetGuildProfile (size=%d)", clientHd, packetSize);
+		WARN("[client%x] WARNING: invalid CQ_GetGuildProfile (size=%d)", (u32)clientHd, packetSize);
 		return;
 	}
-	NT_LOG("[client%x] Client :: %s", clientHd, PacketSerialize<Cl::CQ_GetGuildProfile>(packetData, packetSize));
-
-	// SA_GetGuildProfile
-	{
-		PacketWriter<Sv::SA_GetGuildProfile,512> packet;
-
-		const Guild& guild = GetAlphaGuild();
-		packet.Write<i32>(0); // result;
-		packet.WriteStringObj(guild.name);
-		packet.WriteStringObj(guild.tag);
-		packet.Write<i32>(guild.emblemIndex);
-		packet.Write<u8>(guild.lvl);
-		packet.Write<u8>(guild.memberMax);
-		packet.WriteStringObj(guild.ownerNickname);
-		packet.Write<i64>(guild.createdDate);
-		packet.Write<i64>(guild.dissolutionDate);
-		packet.Write<u8>(guild.joinType);
-
-		Sv::SA_GetGuildProfile::ST_GuildInterest guildInterest;
-		guildInterest.likePveStage = 1;
-		guildInterest.likeDefence = 1;
-		guildInterest.likePvpNormal = 1;
-		guildInterest.likePvpOccupy = 1;
-		guildInterest.likePvpGot = 1;
-		guildInterest.likePvpRank = 1;
-		guildInterest.likeOlympic = 1;
-		packet.Write(guildInterest);
-
-		packet.WriteStringObj(guild.intro);
-		packet.WriteStringObj(guild.notice);
-		packet.Write<i32>(guild.point);
-		packet.Write<i32>(guild.fund);
-
-		Sv::SA_GetGuildProfile::ST_GuildPvpRecord guildPvpRecord;
-		guildPvpRecord.rp = 0;
-		guildPvpRecord.win = 0;
-		guildPvpRecord.draw = 0;
-		guildPvpRecord.lose = 0;
-		packet.Write(guildPvpRecord);
-
-		packet.Write<i32>(guild.rankNo);
-
-		packet.Write<u16>((u16)GetAlphaGuildRanks().size());
-		for(auto& rank : GetAlphaGuildRanks()) {
-			packet.Write<i32>(rank.id);
-			packet.Write<GuildRankType>(rank.type);
-			packet.Write<u8>(rank.iconIndex);
-			packet.WriteStringObj(rank.name);
-			packet.Write(rank.rights);
-		}
-
-		packet.Write<u16>((u16)guild.skills.size());
-		for(auto& skill : guild.skills) {
-			packet.Write<u8>((u8)skill.type);
-			packet.Write<u8>(skill.level);
-			packet.Write<i64>(0); // expiryDate
-			packet.Write<u16>(0); // extensionCount
-		}
-
-		packet.Write<i32>(0); // curDailyStageGuildPoint
-		packet.Write<i32>(guild.maxDailyStage);
-		packet.Write<i32>(0); // curDailyArenaGuildPoint
-		packet.Write<i32>(guild.maxDailyArena);
-		packet.Write<u8>(0); // todayRollCallCount
-
-		SendPacket(clientHd, packet);
-	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_GetGuildProfile>(packetData, packetSize));
+	game->OnPlayerGuildGetProfile(clientHd);
 }
 
 void HubPacketHandler::HandlePacket_CQ_GetGuildMemberList(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
 {
 	if(!ValidatePacket<Cl::CQ_GetGuildMemberList>(packetData, packetSize)) {
-		WARN("[client%x] WARNING: invalid CQ_GetGuildMemberList (size=%d)", clientHd, packetSize);
+		WARN("[client%x] WARNING: invalid CQ_GetGuildMemberList (size=%d)", (u32)clientHd, packetSize);
 		return;
 	}
-	NT_LOG("[client%x] Client :: %s", clientHd, PacketSerialize<Cl::CQ_GetGuildMemberList>(packetData, packetSize));
-
-	// SA_GetGuildMemberList
-	{
-		PacketWriter<Sv::SA_GetGuildMemberList,512> packet;
-
-		packet.Write<i32>(0); // result
-
-		const Guild& guild = GetAlphaGuild();
-		const i32 userID = game->plidMap->Get(clientHd);
-		const WideString& nick = game->playerAccountData[userID]->nickname;
-		packet.Write<u16>(2); // guildMemberProfileList_count
-
-		packet.WriteStringObj(guild.owner.nick);
-		packet.Write<i32>(guild.owner.membershipID);
-		packet.Write<u16>(guild.owner.lvl);
-		packet.Write<u16>(guild.owner.leaderClassType);
-		packet.Write<u16>(guild.owner.masterCount);
-		packet.Write<i32>(guild.owner.achievementScore);
-		packet.Write<u8>(0); // topPvpTierGrade
-		packet.Write<u16>(0); // topPvpTierPoint
-		packet.Write<i32>(0); // contributedGuildPoint
-		packet.Write<i32>(0); // contributedGuildFund
-		packet.Write<u16>(0); // guildPvpWin
-		packet.Write<u16>(0); // guildPvpPlay
-		packet.Write<i64>(0); // lastLogoutDate
-
-		packet.WriteStringObj(nick.data(), nick.size());
-		packet.Write<i32>(guild.newMemberRankID); // membershipID
-		packet.Write<u16>(1); // lvl
-		packet.Write<u16>(0); // leaderClassType
-		packet.Write<u16>(0); // masterCount
-		packet.Write<i32>(0); // achievementScore
-		packet.Write<u8>(0); // topPvpTierGrade
-		packet.Write<u16>(0); // topPvpTierPoint
-		packet.Write<i32>(0); // contributedGuildPoint
-		packet.Write<i32>(0); // contributedGuildFund
-		packet.Write<u16>(0); // guildPvpWin
-		packet.Write<u16>(0); // guildPvpPlay
-		packet.Write<i64>(0); // lastLogoutDate
-
-		SendPacket(clientHd, packet);
-	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_GetGuildMemberList>(packetData, packetSize));
+	game->OnPlayerGuildGetMemberList(clientHd);
 }
 
 void HubPacketHandler::HandlePacket_CQ_GetGuildHistoryList(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
 {
 	if(!ValidatePacket<Cl::CQ_GetGuildHistoryList>(packetData, packetSize)) {
-		WARN("[client%x] WARNING: invalid CQ_GetGuildHistoryList (size=%d)", clientHd, packetSize);
+		WARN("[client%x] WARNING: invalid CQ_GetGuildHistoryList (size=%d)", (u32)clientHd, packetSize);
 		return;
 	}
-	NT_LOG("[client%x] Client :: %s", clientHd, PacketSerialize<Cl::CQ_GetGuildHistoryList>(packetData, packetSize));
-
-	// SA_GetGuildMemberList
-	{
-		PacketWriter<Sv::SA_GetGuildHistoryList> packet;
-
-		packet.Write<i32>(0); // result
-
-		packet.Write<u16>(0); // guildHistories_count
-
-		SendPacket(clientHd, packet);
-	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_GetGuildHistoryList>(packetData, packetSize));
+	game->OnPlayerGuildGetHistory(clientHd);
 }
 
-void HubPacketHandler::HandlePacket_CQ_GetGuildRankingSeasonList(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+void HubPacketHandler::HandlePacket_CQ_GetGuildMemberStatusList(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
 {
-	if(!ValidatePacket<Cl::CQ_GetGuildRankingSeasonList>(packetData, packetSize)) {
-		WARN("[client%x] WARNING: invalid CQ_GetGuildRankingSeasonList (size=%d)", clientHd, packetSize);
+	if(!ValidatePacket<Cl::CQ_GetGuildMemberStatusList>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CQ_GetGuildMemberStatusList (size=%d)", (u32)clientHd, packetSize);
 		return;
 	}
-	const Cl::CQ_GetGuildRankingSeasonList& rank = SafeCast<Cl::CQ_GetGuildRankingSeasonList>(packetData, packetSize);
-	NT_LOG("[client%x] Client :: %s", clientHd, PacketSerialize<Cl::CQ_GetGuildRankingSeasonList>(packetData, packetSize));
-
-	// SA_GetGuildRankingSeasonList
-	{
-		PacketWriter<Sv::SA_GetGuildRankingSeasonList> packet;
-
-		packet.Write<i32>(0); // result
-		packet.Write<u8>(rank.rankingType); // result
-
-		packet.Write<u16>(0); // rankingSeasonList_count
-
-		SendPacket(clientHd, packet);
-	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_GetGuildMemberStatusList>(packetData, packetSize));
+	game->OnPlayerGuildGetMemberStatus(clientHd);
 }
 
-void HubPacketHandler::HandlePacket_CQ_TierRecord(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+void HubPacketHandler::HandlePacket_CQ_GetGuildPublicProfile(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
 {
-	if(!ValidatePacket<Cl::CQ_TierRecord>(packetData, packetSize)) {
-		WARN("[client%x] WARNING: invalid CQ_TierRecord (size=%d)", clientHd, packetSize);
+	if(!ValidatePacket<Cl::CQ_GetGuildPublicProfile>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CQ_GetGuildPublicProfile (size=%d)", (u32)clientHd, packetSize);
 		return;
 	}
-	NT_LOG("[client%x] Client :: %s", clientHd, PacketSerialize<Cl::CQ_TierRecord>(packetData, packetSize));
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_GetGuildPublicProfile>(packetData, packetSize));
 
-	// SA_TierRecord
-	{
-		PacketWriter<Sv::SA_TierRecord> packet;
+	ConstBuffer buff(packetData, packetSize);
+	const u16 len = buff.Read<u16>();
+	const wchar* text = (const wchar*)buff.ReadRaw(len * sizeof(wchar));
+	game->OnPlayerGuildGetPublicProfile(clientHd, text, len);
+}
 
-		packet.Write<u8>(1); // seasonId
-		packet.Write<i32>(0); // allTierWin
-		packet.Write<i32>(0); // allTierDraw
-		packet.Write<i32>(0); // allTierLose
-		packet.Write<i32>(0); // allTierLeave
-		packet.Write<u16>(0); // stageRecordList_count
-
-		SendPacket(clientHd, packet);
+void HubPacketHandler::HandlePacket_CQ_GetGuildPublicProfileFromUser(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CQ_GetGuildPublicProfileFromUser>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CQ_GetGuildPublicProfileFromUser (size=%d)", (u32)clientHd, packetSize);
+		return;
 	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_GetGuildPublicProfileFromUser>(packetData, packetSize));
+
+	ConstBuffer buff(packetData, packetSize);
+	const u16 len = buff.Read<u16>();
+	const wchar* text = (const wchar*)buff.ReadRaw(len * sizeof(wchar));
+	game->OnPlayerGuildGetPublicProfileFromUser(clientHd, text, len);
 }
 
 void HubPacketHandler::HandlePacket_CN_ReadyToLoadCharacter(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)

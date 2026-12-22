@@ -44,13 +44,21 @@ bool CheckSystemMailItems(const ItemCatalogue& catalogue, const eastl::vector<Ma
 	return true;
 }
 
-ErrorType PlanMailTake(const ItemCatalogue& catalogue, const PlayerProfile& profile, u64 mailId, ItemUIDAllocator& uids, MailTakePlan* out)
+ErrorType PlanMailTake(const ItemCatalogue& catalogue, const PlayerProfile& profile, u64 mailId, const MailTakeGuild& guild, ItemUIDAllocator& uids, MailTakePlan* out)
 {
 	*out = MailTakePlan();
 	out->mailId = mailId;
 
 	const ProfileMail* mail = profile.FindMail(mailId);
 	if(!mail || !mail->HasAttachment()) return ErrorType::MAIL_GET_ATTACHMENT_NO_ATTACHMENT;
+	if((mail->exp > 0 || mail->guildFund > 0) && mail->kind != MailKind::SYSTEM) return ErrorType::MAIL_GET_ATTACHMENT_NO_ATTACHMENT;
+	if(mail->guildFund > 0) {
+		if(guild.guildId == 0) return ErrorType::GUILD_REWARDMAIL_GUILDID_CHECK_ERROR;
+		if(guild.fund < 0 || guild.fund + mail->guildFund > GUILD_FUND_MAX) return ErrorType::GUILD_PARAMETER_ERROR;
+		out->guildFund = mail->guildFund;
+		out->guildId = guild.guildId;
+	}
+	if(mail->exp > 0) out->exp = mail->exp;
 
 	if(mail->money > 0 && profile.CanGrant(Currency::GOLD, mail->money)) out->money = mail->money;
 	if(mail->ccoin > 0 && profile.CanGrant(Currency::CCOIN, mail->ccoin)) out->ccoin = mail->ccoin;
@@ -77,7 +85,7 @@ ErrorType PlanMailTake(const ItemCatalogue& catalogue, const PlayerProfile& prof
 		out->taken.push_back(MailItemWire{ it->docIndex, it->count });
 	}
 
-	if(out->slots.empty() && out->money == 0 && out->ccoin == 0) return ErrorType::MAIL_GET_ATTACHMENT_NOT_ENOUGH_INVENTORY;
+	if(out->slots.empty() && out->money == 0 && out->ccoin == 0 && out->exp == 0 && out->guildFund == 0) return ErrorType::MAIL_GET_ATTACHMENT_NOT_ENOUGH_INVENTORY;
 	return ErrorType::SUCCESS;
 }
 
@@ -85,12 +93,14 @@ void ApplyMailTake(PlayerProfile* profile, const MailTakePlan& plan)
 {
 	ProfileMail* mail = profile->FindMail(plan.mailId);
 	ASSERT(mail);
-	ASSERT(mail->money >= plan.money && mail->ccoin >= plan.ccoin);
+	ASSERT(mail->money >= plan.money && mail->ccoin >= plan.ccoin && mail->exp >= plan.exp && mail->guildFund >= plan.guildFund);
 
 	if(plan.money > 0) profile->Grant(Currency::GOLD, plan.money);
 	if(plan.ccoin > 0) profile->Grant(Currency::CCOIN, plan.ccoin);
 	mail->money -= plan.money;
 	mail->ccoin -= plan.ccoin;
+	mail->exp -= plan.exp;
+	mail->guildFund -= (i32)plan.guildFund;
 
 	foreach_const(slot, plan.slots) {
 		bool found = false;
@@ -108,13 +118,14 @@ void ApplyMailTake(PlayerProfile* profile, const MailTakePlan& plan)
 
 bool WriteMailTake(GameStoreBackend& backend, AccountUID accountUID, const MailTakePlan& plan, i64 at)
 {
-	if(!backend.TakeMailAttachments(accountUID, plan.mailId, plan.slots.data(), (i32)plan.slots.size(), plan.money, plan.ccoin)) return false;
+	if(!backend.TakeMailAttachments(accountUID, plan.mailId, plan.slots.data(), (i32)plan.slots.size(), plan.money, plan.ccoin, plan.exp, plan.guildFund)) return false;
 
 	LedgerNote note;
 	note.reason = AssetChangeReason::MAIL_ATTACHMENT;
 	note.at = at;
 	if(plan.money > 0 && !backend.GrantCurrency(accountUID, Currency::GOLD, plan.money, note)) return false;
 	if(plan.ccoin > 0 && !backend.GrantCurrency(accountUID, Currency::CCOIN, plan.ccoin, note)) return false;
+	if(plan.guildFund > 0 && !backend.ChangeGuildFund(plan.guildId, plan.guildFund, AssetChangeReason::MAIL_ATTACHMENT, accountUID, at)) return false;
 
 	return WriteItemGrant(backend, accountUID, plan.items, plan.grown, AssetChangeReason::MAIL_ATTACHMENT, at);
 }

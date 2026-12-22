@@ -55,6 +55,197 @@ void PlayerProfile::SetStatusMessage(const wchar* msg, i32 len, i64 now)
 	statusMessageAt = now;
 }
 
+WideString GuildNameKey(const wchar* name, i32 len)
+{
+	WideString key;
+	for(i32 i = 0; i < len; i++) {
+		const wchar c = name[i];
+		key.push_back((c >= L'A' && c <= L'Z') ? (wchar)(c - L'A' + L'a') : c);
+	}
+	return key;
+}
+
+GuildMember* GuildRow::FindMember(AccountUID accountUID)
+{
+	foreach(it, members) {
+		if(it->accountUID == accountUID) return &*it;
+	}
+	return nullptr;
+}
+
+const GuildMember* GuildRow::FindMember(AccountUID accountUID) const
+{
+	foreach_const(it, members) {
+		if(it->accountUID == accountUID) return &*it;
+	}
+	return nullptr;
+}
+
+GuildMember* GuildRow::FindMemberByNickname(const wchar* nickname, i32 len)
+{
+	foreach(it, members) {
+		if(SameNickname(it->nickname.data(), (i32)it->nickname.size(), nickname, len)) return &*it;
+	}
+	return nullptr;
+}
+
+const GuildMember* GuildRow::FindMemberByNickname(const wchar* nickname, i32 len) const
+{
+	foreach_const(it, members) {
+		if(SameNickname(it->nickname.data(), (i32)it->nickname.size(), nickname, len)) return &*it;
+	}
+	return nullptr;
+}
+
+GuildClass* GuildRow::FindClass(i32 classId)
+{
+	foreach(it, classes) {
+		if(it->classId == classId) return &*it;
+	}
+	return nullptr;
+}
+
+const GuildClass* GuildRow::FindClass(i32 classId) const
+{
+	foreach_const(it, classes) {
+		if(it->classId == classId) return &*it;
+	}
+	return nullptr;
+}
+
+const GuildClass* GuildRow::FindClassByName(const wchar* name, i32 len) const
+{
+	const WideString key = GuildNameKey(name, len);
+	foreach_const(it, classes) {
+		if(GuildNameKey(it->name.data(), (i32)it->name.size()) == key) return &*it;
+	}
+	return nullptr;
+}
+
+bool GuildRow::RemoveMember(AccountUID accountUID)
+{
+	foreach(it, members) {
+		if(it->accountUID == accountUID) {
+			members.erase(it);
+			return true;
+		}
+	}
+	return false;
+}
+
+bool GuildRow::RemoveClass(i32 classId)
+{
+	foreach(it, classes) {
+		if(it->classId == classId) {
+			classes.erase(it);
+			return true;
+		}
+	}
+	return false;
+}
+
+const GuildInvitation* GuildRow::FindInvitation(AccountUID inviteeUID) const
+{
+	foreach_const(it, invitations) {
+		if(it->inviteeUID == inviteeUID) return &*it;
+	}
+	return nullptr;
+}
+
+bool GuildRow::RemoveInvitation(AccountUID inviteeUID)
+{
+	foreach(it, invitations) {
+		if(it->inviteeUID == inviteeUID) {
+			invitations.erase(it);
+			return true;
+		}
+	}
+	return false;
+}
+
+const GuildJoinRequest* GuildRow::FindJoinRequest(AccountUID candidateUID) const
+{
+	foreach_const(it, joinRequests) {
+		if(it->candidateUID == candidateUID) return &*it;
+	}
+	return nullptr;
+}
+
+const GuildJoinRequest* GuildRow::FindJoinRequestByNickname(const wchar* nickname, i32 len) const
+{
+	foreach_const(it, joinRequests) {
+		if(SameNickname(it->nickname.data(), (i32)it->nickname.size(), nickname, len)) return &*it;
+	}
+	return nullptr;
+}
+
+bool GuildRow::HasAcquiredEmblem(i32 emblemIndex) const
+{
+	foreach_const(it, acquiredEmblems) {
+		if(*it == emblemIndex) return true;
+	}
+	return false;
+}
+
+GuildSkill* GuildRow::FindSkill(GuildSkillType type)
+{
+	foreach(it, skills) {
+		if(it->type == type) return &*it;
+	}
+	return nullptr;
+}
+
+const GuildSkill* GuildRow::FindSkill(GuildSkillType type) const
+{
+	foreach_const(it, skills) {
+		if(it->type == type) return &*it;
+	}
+	return nullptr;
+}
+
+bool GuildSkillIsPassive(GuildSkillType type)
+{
+	return type > GuildSkillType::NONE && type < GuildSkillType::PASSIVE_END;
+}
+
+bool GuildSkillIsLimited(GuildSkillType type)
+{
+	return type > GuildSkillType::LIMITED_START && type < GuildSkillType::LIMITED_END;
+}
+
+bool GuildHistoryTypeOf(GuildHistoryEvent eventType, GuildHistoryType* out)
+{
+	switch(eventType) {
+		case GuildHistoryEvent::JOIN:
+		case GuildHistoryEvent::QUIT:
+		case GuildHistoryEvent::KICK:
+		case GuildHistoryEvent::ASSIGN:
+		case GuildHistoryEvent::DELEGATION:
+		case GuildHistoryEvent::TAGCHANGE:
+		case GuildHistoryEvent::NICKCHANGE: *out = GuildHistoryType::MANAGEMENT; return true;
+		case GuildHistoryEvent::MISSIONCOMPLETE: *out = GuildHistoryType::MISSION; return true;
+		case GuildHistoryEvent::DONATION:
+		case GuildHistoryEvent::EMBLEMACQUISITION: *out = GuildHistoryType::ASSET; return true;
+		case GuildHistoryEvent::LEVELUP:
+		case GuildHistoryEvent::SKILLACQUISITION:
+		case GuildHistoryEvent::SKILLUPGRADE:
+		case GuildHistoryEvent::SKILLEXTENSION: *out = GuildHistoryType::LEVEL; return true;
+		case GuildHistoryEvent::GUILDPVPPLAY: *out = GuildHistoryType::GUILDPVP; return true;
+	}
+	return false;
+}
+
+bool GuildRow::RemoveJoinRequest(AccountUID candidateUID)
+{
+	foreach(it, joinRequests) {
+		if(it->candidateUID == candidateUID) {
+			joinRequests.erase(it);
+			return true;
+		}
+	}
+	return false;
+}
+
 void ItemUIDAllocator::Reset(u32 lastSeq)
 {
 	ASSERT(lastSeq <= ITEM_UID_MAX_SEQ);
@@ -498,7 +689,7 @@ bool ProfileMail::HasUntakenItems() const
 
 bool ProfileMail::HasAttachment() const
 {
-	return money > 0 || ccoin > 0 || HasUntakenItems();
+	return money > 0 || ccoin > 0 || exp > 0 || guildFund > 0 || HasUntakenItems();
 }
 
 ProfileMail* PlayerProfile::FindMail(u64 mailId)
@@ -575,9 +766,95 @@ bool GameStore::Start(GameStoreBackend* backend_, const char* path, const GameSt
 	options = options_;
 	stopping = false;
 	failedJobs = 0;
+	if(!LoadGuildsAtStart()) {
+		backend->Close();
+		backend = nullptr;
+		return false;
+	}
 	running = true;
 	thread.Begin(ThreadStorage, this);
 	return true;
+}
+
+bool GameStore::LoadGuildsAtStart()
+{
+	loadedGuilds.clear();
+	guildsTaken = false;
+	loadedRankSeasons.clear();
+	rankSeasonsTaken = false;
+	bool ok = backend->Begin();
+	if(ok) ok = backend->LoadGuilds(&loadedGuilds);
+	if(ok) ok = backend->LoadGuildRankSeasons(&loadedRankSeasons);
+	if(ok) ok = backend->Commit();
+	if(!ok) {
+		backend->Rollback();
+		LOG("ERROR(GameStore): could not load the guilds");
+		return false;
+	}
+
+	foreach(g, loadedGuilds) {
+		for(auto it = g->members.begin(); it != g->members.end();) {
+			if(!options.directory) {
+				LOG("ERROR(GameStore): guild %u has members but the store has no account directory", g->guildId);
+				return false;
+			}
+			const DirectoryLookup r = options.directory->FindNickname(it->accountUID, &it->nickname);
+			if(r == DirectoryLookup::FAILED) return false;
+			if(r == DirectoryLookup::NOT_FOUND || it->nickname.empty()) {
+				if(it->accountUID == g->ownerUID) {
+					LOG("ERROR(GameStore): guild %u: its master %u has no nickname in the account directory", g->guildId, (u32)it->accountUID);
+					return false;
+				}
+				LOG("GameStore :: guild %u: member %u has no nickname in the account directory, left out", g->guildId, (u32)it->accountUID);
+				it = g->members.erase(it);
+				continue;
+			}
+			++it;
+		}
+
+		for(auto it = g->invitations.begin(); it != g->invitations.end();) {
+			const DirectoryLookup invitee = options.directory ? options.directory->FindNickname(it->inviteeUID, &it->inviteeNickname) : DirectoryLookup::FAILED;
+			const DirectoryLookup inviter = options.directory ? options.directory->FindNickname(it->inviterUID, &it->inviterNickname) : DirectoryLookup::FAILED;
+			if(invitee == DirectoryLookup::FAILED || inviter == DirectoryLookup::FAILED) return false;
+			if(invitee == DirectoryLookup::NOT_FOUND || inviter == DirectoryLookup::NOT_FOUND || it->inviteeNickname.empty() || it->inviterNickname.empty()) {
+				LOG("GameStore :: guild %u: invitation of %u by %u has no nickname in the account directory, left out", g->guildId, (u32)it->inviteeUID, (u32)it->inviterUID);
+				it = g->invitations.erase(it);
+				continue;
+			}
+			++it;
+		}
+
+		for(auto it = g->joinRequests.begin(); it != g->joinRequests.end();) {
+			const DirectoryLookup r = options.directory ? options.directory->FindNickname(it->candidateUID, &it->nickname) : DirectoryLookup::FAILED;
+			if(r == DirectoryLookup::FAILED) return false;
+			if(r == DirectoryLookup::NOT_FOUND || it->nickname.empty()) {
+				LOG("GameStore :: guild %u: join request of %u has no nickname in the account directory, left out", g->guildId, (u32)it->candidateUID);
+				it = g->joinRequests.erase(it);
+				continue;
+			}
+			++it;
+		}
+	}
+	LOG("GameStore :: %d guild(s) loaded", (i32)loadedGuilds.size());
+	return true;
+}
+
+void GameStore::TakeLoadedGuildRankSeasons(eastl::vector<GuildRankSeason>* out)
+{
+	ASSERT(running);
+	ASSERT_MSG(!rankSeasonsTaken, "the guild ranking seasons loaded at start can only be taken once");
+	rankSeasonsTaken = true;
+	out->swap(loadedRankSeasons);
+	loadedRankSeasons.clear();
+}
+
+void GameStore::TakeLoadedGuilds(eastl::vector<GuildRow>* out)
+{
+	ASSERT(running);
+	ASSERT_MSG(!guildsTaken, "the guilds loaded at start can only be taken once");
+	guildsTaken = true;
+	out->swap(loadedGuilds);
+	loadedGuilds.clear();
 }
 
 void GameStore::Shutdown()

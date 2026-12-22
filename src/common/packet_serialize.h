@@ -3188,7 +3188,6 @@ inline const char* PacketSerialize<Sv::SN_DestroyEntity>(const void* packetData,
 }
 DEFAULT_SERIALIZE(Sv::SN_RegionServicePolicy);
 DEFAULT_SERIALIZE(Sv::SN_AllCharacterBaseData);
-DEFAULT_SERIALIZE(Sv::SN_MyGuild);
 DEFAULT_SERIALIZE(Sv::SN_ProfileTitles);
 DEFAULT_SERIALIZE(Sv::SN_ProfileCharacterSkinList);
 DEFAULT_SERIALIZE(Sv::SN_AccountExtraInfo);
@@ -3205,7 +3204,6 @@ DEFAULT_SERIALIZE(Sv::SN_TownHudStatistics);
 DEFAULT_SERIALIZE(Sv::SA_GetGuildProfile);
 DEFAULT_SERIALIZE(Sv::SA_GetGuildMemberList);
 DEFAULT_SERIALIZE(Sv::SA_GetGuildHistoryList);
-DEFAULT_SERIALIZE(Sv::SA_GetGuildRankingSeasonList);
 DEFAULT_SERIALIZE(Sv::SA_TierRecord);
 template<>
 inline const char* PacketSerialize<Sv::SN_ClientSettings>(const void* packetData, const i32 packetSize)
@@ -3221,13 +3219,19 @@ inline const char* PacketSerialize<Sv::SN_ClientSettings>(const void* packetData
 DEFAULT_SERIALIZE(Cl::CQ_GetGuildProfile);
 DEFAULT_SERIALIZE(Cl::CQ_GetGuildMemberList);
 DEFAULT_SERIALIZE(Cl::CQ_GetGuildHistoryList);
-DEFAULT_SERIALIZE(Cl::CQ_TierRecord);
+DEFAULT_SERIALIZE(Cl::CQ_GetGuildMemberStatusList);
 DEFAULT_SERIALIZE(Cl::CN_ReadyToLoadGameMap);
 DEFAULT_SERIALIZE(Cl::CN_GameMapLoaded);
 DEFAULT_SERIALIZE(Cl::CQ_LoadingComplete);
 DEFAULT_SERIALIZE(Cl::CQ_GameIsReady);
 DEFAULT_SERIALIZE(Sv::SN_Unknown_62472);
 DEFAULT_SERIALIZE(Sv::SN_UpdateEntrySystem);
+
+DEFAULT_SERIALIZE(Cl::CQ_DissolveGuild);
+DEFAULT_SERIALIZE(Cl::CQ_CancelGuildDissolution);
+DEFAULT_SERIALIZE(Cl::CQ_QuitGuild);
+DEFAULT_SERIALIZE(Cl::CQ_GetGuildInvitationList);
+DEFAULT_SERIALIZE(Cl::CQ_GetGuildJoinRequestList);
 
 #undef DEFAULT_SERIALIZE
 
@@ -4414,6 +4418,1288 @@ inline const char* PacketSerialize<Sv::SA_NpReportMail>(const void* packetData, 
 	ConstBuffer buff(packetData, packetSize);
 	SER("SA_NpReportMail(%d, %d) :: {", Sv::SA_NpReportMail::NET_ID, packetSize);
 	SER("	result=%u", buff.Read<u32>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_CreateGuild>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_CreateGuild(%d, %d) :: {", Cl::CQ_CreateGuild::NET_ID, packetSize);
+	SER("	guildName='%ls'", buff.ReadWideStringObj().data());
+	SER("	guildTag='%ls'", buff.ReadWideStringObj().data());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_GetGuildPublicProfile>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_GetGuildPublicProfile(%d, %d) :: {", Cl::CQ_GetGuildPublicProfile::NET_ID, packetSize);
+	SER("	guildName='%ls'", buff.ReadWideStringObj().data());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_GetGuildPublicProfileFromUser>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_GetGuildPublicProfileFromUser(%d, %d) :: {", Cl::CQ_GetGuildPublicProfileFromUser::NET_ID, packetSize);
+	SER("	memberNickname='%ls'", buff.ReadWideStringObj().data());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_SetGuildEmblem>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_SetGuildEmblem(%d, %d) :: {", Cl::CQ_SetGuildEmblem::NET_ID, packetSize);
+	SER("	emblemIndex=%u", buff.Read<u32>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SN_MyGuild>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SN_MyGuild(%d, %d) :: {", Sv::SN_MyGuild::NET_ID, packetSize);
+	SER("	guildTag='%ls'", buff.ReadWideStringObj().data());
+	SER("	dissolutionDate=%lld", (long long)buff.Read<i64>());
+	SER("	isFirstTodayRollCall=%u", buff.Read<u8>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_CreateGuild>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_CreateGuild(%d, %d) :: {", Sv::SA_CreateGuild::NET_ID, packetSize);
+	SER("	result=%u", buff.Read<u32>());
+	SER("	guildName='%ls'", buff.ReadWideStringObj().data());
+	SER("	guildTag='%ls'", buff.ReadWideStringObj().data());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_DissolveGuild>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_DissolveGuild(%d, %d) :: {", Sv::SA_DissolveGuild::NET_ID, packetSize);
+	SER("	result=%u", buff.Read<u32>());
+	SER("	dissolutionDate=%lld", (long long)buff.Read<i64>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_CancelGuilddissolution>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_CancelGuilddissolution(%d, %d) :: {", Sv::SA_CancelGuilddissolution::NET_ID, packetSize);
+	SER("	result=%u", buff.Read<u32>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_QuitGuild>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_QuitGuild(%d, %d) :: {", Sv::SA_QuitGuild::NET_ID, packetSize);
+	SER("	result=%u", buff.Read<u32>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_SetGuildemblem>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_SetGuildemblem(%d, %d) :: {", Sv::SA_SetGuildemblem::NET_ID, packetSize);
+	SER("	result=%u", buff.Read<u32>());
+	SER("	emblemIndex=%u", buff.Read<u32>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SN_GuildemblemChange>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SN_GuildemblemChange(%d, %d) :: {", Sv::SN_GuildemblemChange::NET_ID, packetSize);
+	SER("	emblemIndex=%u", buff.Read<u32>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SN_GuildmemberQuit>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SN_GuildmemberQuit(%d, %d) :: {", Sv::SN_GuildmemberQuit::NET_ID, packetSize);
+	SER("	nickname='%ls'", buff.ReadWideStringObj().data());
+	SER("	isKickedOut=%u", buff.Read<u8>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SN_GuildchannelLeave>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SN_GuildchannelLeave(%d, %d) :: {", Sv::SN_GuildchannelLeave::NET_ID, packetSize);
+	SER("	guildName='%ls'", buff.ReadWideStringObj().data());
+	SER("	nickname='%ls'", buff.ReadWideStringObj().data());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_GetGuildpublicprofile>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_GetGuildpublicprofile(%d, %d) :: {", Sv::SA_GetGuildpublicprofile::NET_ID, packetSize);
+	SER("	result=%u", buff.Read<u32>());
+	SER("	guildName='%ls'", buff.ReadWideStringObj().data());
+	SER("	guildTag='%ls'", buff.ReadWideStringObj().data());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_GetGuildpublicprofileFromUser>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_GetGuildpublicprofileFromUser(%d, %d) :: {", Sv::SA_GetGuildpublicprofileFromUser::NET_ID, packetSize);
+	SER("	result=%u", buff.Read<u32>());
+	SER("	guildName='%ls'", buff.ReadWideStringObj().data());
+	SER("	guildTag='%ls'", buff.ReadWideStringObj().data());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_GetGuildinvitationlist>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_GetGuildinvitationlist(%d, %d) :: {", Sv::SA_GetGuildinvitationlist::NET_ID, packetSize);
+	SER("	result=%u", buff.Read<u32>());
+	const u16 count = buff.Read<u16>();
+	SER("	invitations=%u", count);
+	for(i32 i = 0; i < count; i++) {
+		const auto guildName = buff.ReadWideStringObj();
+		SER("	guildName='%ls' inviterName='%ls'", guildName.data(), buff.ReadWideStringObj().data());
+	}
+	SER("}");
+	return str.data();
+}
+
+inline void SerializeGuildRights(eastl::fixed_string<char,8192,true>& str, ConstBuffer& buff)
+{
+	str.append("	rights=[");
+	for(i32 i = 0; i < GUILD_RIGHTS_WIRE_SIZE; i++) {
+		str.append_sprintf(i ? " %u" : "%u", buff.Read<u8>());
+	}
+	str.append("]\n");
+}
+
+inline void SerializeGuildMemberProfile(eastl::fixed_string<char,8192,true>& str, ConstBuffer& buff)
+{
+	const auto nickname = buff.ReadWideStringObj();
+	const i32 membershipId = buff.Read<i32>();
+	const u16 lvl = buff.Read<u16>();
+	const u16 leaderClassType = buff.Read<u16>();
+	const u16 masterCount = buff.Read<u16>();
+	buff.Read<i32>();
+	buff.Read<u8>();
+	buff.Read<u16>();
+	buff.Read<i32>();
+	buff.Read<i32>();
+	buff.Read<u16>();
+	buff.Read<u16>();
+	buff.Read<i64>();
+	SER("	member='%ls' membershipId=%d lvl=%u leaderClassType=%u masterCount=%u", nickname.data(), membershipId, lvl, leaderClassType, masterCount);
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_KickGuildMember>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_KickGuildMember(%d, %d) :: {", Cl::CQ_KickGuildMember::NET_ID, packetSize);
+	SER("	nickname='%ls'", buff.ReadWideStringObj().data());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_JoinGuild>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_JoinGuild(%d, %d) :: {", Cl::CQ_JoinGuild::NET_ID, packetSize);
+	SER("	guildName='%ls'", buff.ReadWideStringObj().data());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_RespondGuildJoinRequest>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_RespondGuildJoinRequest(%d, %d) :: {", Cl::CQ_RespondGuildJoinRequest::NET_ID, packetSize);
+	SER("	candidateNickname='%ls'", buff.ReadWideStringObj().data());
+	SER("	accept=%u", buff.Read<u8>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_InviteGuildMember>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_InviteGuildMember(%d, %d) :: {", Cl::CQ_InviteGuildMember::NET_ID, packetSize);
+	SER("	inviteeNickname='%ls'", buff.ReadWideStringObj().data());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_RespondGuildInvitation>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_RespondGuildInvitation(%d, %d) :: {", Cl::CQ_RespondGuildInvitation::NET_ID, packetSize);
+	SER("	guildName='%ls'", buff.ReadWideStringObj().data());
+	SER("	accept=%u", buff.Read<u8>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_SetGuildJoinType>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_SetGuildJoinType(%d, %d) :: {", Cl::CQ_SetGuildJoinType::NET_ID, packetSize);
+	SER("	joinType=%u", buff.Read<u8>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_SetGuildMemberClass>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_SetGuildMemberClass(%d, %d) :: {", Cl::CQ_SetGuildMemberClass::NET_ID, packetSize);
+	SER("	memberNickname='%ls'", buff.ReadWideStringObj().data());
+	SER("	oldMembershipId=%u", buff.Read<u32>());
+	SER("	newMembershipId=%u", buff.Read<u32>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_SetGuildMaster>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_SetGuildMaster(%d, %d) :: {", Cl::CQ_SetGuildMaster::NET_ID, packetSize);
+	SER("	newMasterNickname='%ls'", buff.ReadWideStringObj().data());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_CreateGuildMembership>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_CreateGuildMembership(%d, %d) :: {", Cl::CQ_CreateGuildMembership::NET_ID, packetSize);
+	SER("	iconIndex=%u", buff.Read<u8>());
+	SER("	className='%ls'", buff.ReadWideStringObj().data());
+	SerializeGuildRights(str, buff);
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_DeleteGuildMembership>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_DeleteGuildMembership(%d, %d) :: {", Cl::CQ_DeleteGuildMembership::NET_ID, packetSize);
+	SER("	membershipId=%u", buff.Read<u32>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_EditGuildMembership>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_EditGuildMembership(%d, %d) :: {", Cl::CQ_EditGuildMembership::NET_ID, packetSize);
+	SER("	membershipId=%u", buff.Read<u32>());
+	SER("	iconIndex=%u", buff.Read<u8>());
+	SER("	className='%ls'", buff.ReadWideStringObj().data());
+	SerializeGuildRights(str, buff);
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_KickGuildmember>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_KickGuildmember(%d, %d) :: {", Sv::SA_KickGuildmember::NET_ID, packetSize);
+	SER("	result=%u", buff.Read<u32>());
+	SER("	nicknameKickedOut='%ls'", buff.ReadWideStringObj().data());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_JoinGuild>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_JoinGuild(%d, %d) :: {", Sv::SA_JoinGuild::NET_ID, packetSize);
+	SER("	result=%u", buff.Read<u32>());
+	SER("	guildName='%ls'", buff.ReadWideStringObj().data());
+	SER("	guildJoinType=%u", buff.Read<u8>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_GetGuildjoinrequestlist>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_GetGuildjoinrequestlist(%d, %d) :: {", Sv::SA_GetGuildjoinrequestlist::NET_ID, packetSize);
+	SER("	result=%u", buff.Read<u32>());
+	const u16 count = buff.Read<u16>();
+	SER("	requests=%u", count);
+	for(i32 i = 0; i < count; i++) {
+		const auto nickname = buff.ReadWideStringObj();
+		const u16 lvl = buff.Read<u16>();
+		const u16 leaderClassType = buff.Read<u16>();
+		const u16 masterCount = buff.Read<u16>();
+		buff.Read<u32>();
+		buff.Read<u8>();
+		buff.Read<u16>();
+		SER("	candidate='%ls' lvl=%u leaderClassType=%u masterCount=%u", nickname.data(), lvl, leaderClassType, masterCount);
+	}
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_RespondGuildjoinrequest>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_RespondGuildjoinrequest(%d, %d) :: {", Sv::SA_RespondGuildjoinrequest::NET_ID, packetSize);
+	SER("	result=%u", buff.Read<u32>());
+	SER("	isApproval=%u", buff.Read<u8>());
+	SerializeGuildMemberProfile(str, buff);
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_InviteGuildmember>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_InviteGuildmember(%d, %d) :: {", Sv::SA_InviteGuildmember::NET_ID, packetSize);
+	SER("	result=%u", buff.Read<u32>());
+	SER("	inviteeNickname='%ls'", buff.ReadWideStringObj().data());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_RespondGuildinvitation>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_RespondGuildinvitation(%d, %d) :: {", Sv::SA_RespondGuildinvitation::NET_ID, packetSize);
+	SER("	result=%u", buff.Read<u32>());
+	SER("	accept=%u", buff.Read<u8>());
+	SER("	guildName='%ls'", buff.ReadWideStringObj().data());
+	SER("	guildTag='%ls'", buff.ReadWideStringObj().data());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_SetGuildjointype>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_SetGuildjointype(%d, %d) :: {", Sv::SA_SetGuildjointype::NET_ID, packetSize);
+	SER("	result=%u", buff.Read<u32>());
+	SER("	joinType=%u", buff.Read<u8>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_SetGuildmemberclass>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_SetGuildmemberclass(%d, %d) :: {", Sv::SA_SetGuildmemberclass::NET_ID, packetSize);
+	SER("	result=%u", buff.Read<u32>());
+	SER("	memberNickname='%ls'", buff.ReadWideStringObj().data());
+	SER("	oldMembershipId=%u", buff.Read<u32>());
+	SER("	newMembershipId=%u", buff.Read<u32>());
+	SER("	className='%ls'", buff.ReadWideStringObj().data());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_SetGuildmaster>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_SetGuildmaster(%d, %d) :: {", Sv::SA_SetGuildmaster::NET_ID, packetSize);
+	SER("	result=%u", buff.Read<u32>());
+	SER("	myMembershipId=%u", buff.Read<u32>());
+	SER("	newMasterNickname='%ls'", buff.ReadWideStringObj().data());
+	SER("}");
+	return str.data();
+}
+
+template<typename Packet>
+inline const char* SerializeGuildMembership(const char* name, const void* packetData, const i32 packetSize, bool withResult)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("%s(%d, %d) :: {", name, Packet::NET_ID, packetSize);
+	if(withResult) SER("	result=%u", buff.Read<u32>());
+	SER("	membershipId=%u", buff.Read<u32>());
+	SER("	iconIndex=%u", buff.Read<u8>());
+	SER("	className='%ls'", buff.ReadWideStringObj().data());
+	SerializeGuildRights(str, buff);
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_CreateGuildmembership>(const void* packetData, const i32 packetSize)
+{
+	return SerializeGuildMembership<Sv::SA_CreateGuildmembership>("SA_CreateGuildmembership", packetData, packetSize, true);
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_EditGuildmembership>(const void* packetData, const i32 packetSize)
+{
+	return SerializeGuildMembership<Sv::SA_EditGuildmembership>("SA_EditGuildmembership", packetData, packetSize, true);
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SN_GuildmembershipAdded>(const void* packetData, const i32 packetSize)
+{
+	return SerializeGuildMembership<Sv::SN_GuildmembershipAdded>("SN_GuildmembershipAdded", packetData, packetSize, false);
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SN_GuildmembershipModified>(const void* packetData, const i32 packetSize)
+{
+	return SerializeGuildMembership<Sv::SN_GuildmembershipModified>("SN_GuildmembershipModified", packetData, packetSize, false);
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_DeleteGuildmembership>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_DeleteGuildmembership(%d, %d) :: {", Sv::SA_DeleteGuildmembership::NET_ID, packetSize);
+	SER("	result=%u", buff.Read<u32>());
+	SER("	membershipId=%u", buff.Read<u32>());
+	SER("	regularMembershipId=%u", buff.Read<u32>());
+	SER("	regularClassName='%ls'", buff.ReadWideStringObj().data());
+	const u16 count = buff.Read<u16>();
+	for(i32 i = 0; i < count; i++) {
+		SER("	reassigned='%ls'", buff.ReadWideStringObj().data());
+	}
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SN_GuildmembershipRemoved>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SN_GuildmembershipRemoved(%d, %d) :: {", Sv::SN_GuildmembershipRemoved::NET_ID, packetSize);
+	SER("	membershipId=%u", buff.Read<u32>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SN_GuildmemberChgclass>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SN_GuildmemberChgclass(%d, %d) :: {", Sv::SN_GuildmemberChgclass::NET_ID, packetSize);
+	SER("	oldMembershipId=%u", buff.Read<u32>());
+	SER("	newMembershipId=%u", buff.Read<u32>());
+	SER("	className='%ls'", buff.ReadWideStringObj().data());
+	SER("	memberNickname='%ls'", buff.ReadWideStringObj().data());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SN_GuildmasterDelegation>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SN_GuildmasterDelegation(%d, %d) :: {", Sv::SN_GuildmasterDelegation::NET_ID, packetSize);
+	SER("	formerMasterNickname='%ls'", buff.ReadWideStringObj().data());
+	SER("	formerMasterMembershipId=%u", buff.Read<u32>());
+	SER("	newMasterNickname='%ls'", buff.ReadWideStringObj().data());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SN_GuildInvitation>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SN_GuildInvitation(%d, %d) :: {", Sv::SN_GuildInvitation::NET_ID, packetSize);
+	SER("	guildName='%ls'", buff.ReadWideStringObj().data());
+	SER("	inviterName='%ls'", buff.ReadWideStringObj().data());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SN_GuildJoinapproval>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SN_GuildJoinapproval(%d, %d) :: {", Sv::SN_GuildJoinapproval::NET_ID, packetSize);
+	SER("	guildName='%ls'", buff.ReadWideStringObj().data());
+	SER("	guildTag='%ls'", buff.ReadWideStringObj().data());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SN_GuildmemberJoin>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SN_GuildmemberJoin(%d, %d) :: {", Sv::SN_GuildmemberJoin::NET_ID, packetSize);
+	SerializeGuildMemberProfile(str, buff);
+	SER("}");
+	return str.data();
+}
+
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_EditGuildNotice>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_EditGuildNotice(%d, %d) :: {", Cl::CQ_EditGuildNotice::NET_ID, packetSize);
+	SER("	notice='%ls'", buff.ReadWideStringObj().data());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_EditGuildIntro>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_EditGuildIntro(%d, %d) :: {", Cl::CQ_EditGuildIntro::NET_ID, packetSize);
+	SER("	intro='%ls'", buff.ReadWideStringObj().data());
+	SER("}");
+	return str.data();
+}
+
+inline void SerializeGuildInterest(eastl::fixed_string<char,8192,true>& str, ConstBuffer& buff)
+{
+	const u8* b = buff.ReadRaw(sizeof(Cl::CQ_SetGuildInterest));
+	SER("	interest={likePveStage=%u likeDefence=%u likePvpNormal=%u likePvpOccupy=%u likePvpGot=%u likePvpRank=%u likeOlympic=%u}", b[0], b[1], b[2], b[3], b[4], b[5], b[6]);
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_SetGuildInterest>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_SetGuildInterest(%d, %d) :: {", Cl::CQ_SetGuildInterest::NET_ID, packetSize);
+	SerializeGuildInterest(str, buff);
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_EditGuildnotice>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_EditGuildnotice(%d, %d) :: {", Sv::SA_EditGuildnotice::NET_ID, packetSize);
+	SER("	result=%u", buff.Read<u32>());
+	SER("	guildNotice='%ls'", buff.ReadWideStringObj().data());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_EditGuildintro>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_EditGuildintro(%d, %d) :: {", Sv::SA_EditGuildintro::NET_ID, packetSize);
+	SER("	result=%u", buff.Read<u32>());
+	SER("	guildIntro='%ls'", buff.ReadWideStringObj().data());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_SetGuildinterest>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_SetGuildinterest(%d, %d) :: {", Sv::SA_SetGuildinterest::NET_ID, packetSize);
+	SER("	result=%u", buff.Read<u32>());
+	SerializeGuildInterest(str, buff);
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SN_GuildNotice>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SN_GuildNotice(%d, %d) :: {", Sv::SN_GuildNotice::NET_ID, packetSize);
+	SER("	notice='%ls'", buff.ReadWideStringObj().data());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_GetGuildemblemlist>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_GetGuildemblemlist(%d, %d) :: {", Sv::SA_GetGuildemblemlist::NET_ID, packetSize);
+	SER("	result=%u", buff.Read<u32>());
+	const u16 count = buff.Read<u16>();
+	SER("	guildEmblemList(%u)=[", count);
+	for(i32 i = 0; i < count; i++) {
+		SER("		%u", buff.Read<u32>());
+	}
+	SER("	]");
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SN_GuildemblemAdded>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SN_GuildemblemAdded(%d, %d) :: {", Sv::SN_GuildemblemAdded::NET_ID, packetSize);
+	SER("	emblemIndex=%u", buff.Read<u32>());
+	SER("	assetChangeReason=%u", buff.Read<u8>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SN_GuildmemberChgleaderclass>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SN_GuildmemberChgleaderclass(%d, %d) :: {", Sv::SN_GuildmemberChgleaderclass::NET_ID, packetSize);
+	SER("	nickname='%ls'", buff.ReadWideStringObj().data());
+	SER("	newLeaderClass=%u", buff.Read<u16>());
+	SER("}");
+	return str.data();
+}
+
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_DonateToGuild>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_DonateToGuild(%d, %d) :: {", Cl::CQ_DonateToGuild::NET_ID, packetSize);
+	SER("	donatedGold=%u", buff.Read<u32>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_BuyGuildSkill>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_BuyGuildSkill(%d, %d) :: {", Cl::CQ_BuyGuildSkill::NET_ID, packetSize);
+	SER("	guildSkillType=%u", buff.Read<u8>());
+	SER("	currentSkillLvl=%u", buff.Read<u8>());
+	SER("	guildSkillLvl=%u", buff.Read<u8>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_ExtendGuildLimitedSkill>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_ExtendGuildLimitedSkill(%d, %d) :: {", Cl::CQ_ExtendGuildLimitedSkill::NET_ID, packetSize);
+	SER("	guildSkillType=%u", buff.Read<u8>());
+	SER("	extensionCount=%u", buff.Read<u16>());
+	SER("	guildSkillLvl=%u", buff.Read<u8>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_EditGuildTag>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_EditGuildTag(%d, %d) :: {", Cl::CQ_EditGuildTag::NET_ID, packetSize);
+	SER("	guildTag='%ls'", buff.ReadWideStringObj().data());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_DonateToGuild>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_DonateToGuild(%d, %d) :: {", Sv::SA_DonateToGuild::NET_ID, packetSize);
+	SER("	result=%u", buff.Read<u32>());
+	SER("	donatedGold=%u", buff.Read<u32>());
+	SER("	guildFundGain=%u", buff.Read<u32>());
+	SER("	totalGuildFund=%u", buff.Read<u32>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SN_GuildfundAdded>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SN_GuildfundAdded(%d, %d) :: {", Sv::SN_GuildfundAdded::NET_ID, packetSize);
+	SER("	memberNickname='%ls'", buff.ReadWideStringObj().data());
+	SER("	guildFundGain=%u", buff.Read<u32>());
+	SER("	totalGuildFund=%u", buff.Read<u32>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SN_GuildpointandfundChange>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SN_GuildpointandfundChange(%d, %d) :: {", Sv::SN_GuildpointandfundChange::NET_ID, packetSize);
+	SER("	changeDate=%lld", (long long)buff.Read<i64>());
+	SER("	totalGuildPoint=%u", buff.Read<u32>());
+	SER("	seasonalGuildPoint=%u", buff.Read<u32>());
+	SER("	totalGuildFund=%u", buff.Read<u32>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SN_GuildLevelup>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SN_GuildLevelup(%d, %d) :: {", Sv::SN_GuildLevelup::NET_ID, packetSize);
+	SER("	prevGuildLvl=%u", buff.Read<u8>());
+	SER("	currGuildLvl=%u", buff.Read<u8>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SN_GuildconstraintChange>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SN_GuildconstraintChange(%d, %d) :: {", Sv::SN_GuildconstraintChange::NET_ID, packetSize);
+	SER("	changeDate=%lld", (long long)buff.Read<i64>());
+	SER("	maxMember=%u", buff.Read<u8>());
+	SER("	maxEmblemLevel=%u", buff.Read<u8>());
+	SER("	maxGuildMissionLevel=%u", buff.Read<u8>());
+	SER("	maxDailyStagePlayGuildPoint=%u", buff.Read<u16>());
+	SER("	maxDailyArenaPlayGuildPoint=%u", buff.Read<u16>());
+	SER("}");
+	return str.data();
+}
+
+inline void SerializeGuildSkill(eastl::fixed_string<char,8192,true>& str, ConstBuffer& buff)
+{
+	const u8 type = buff.Read<u8>();
+	const u8 lvl = buff.Read<u8>();
+	const i64 expiryDate = buff.Read<i64>();
+	const u16 extensionCount = buff.Read<u16>();
+	SER("		{type=%u lvl=%u expiryDate=%lld extensionCount=%u}", type, lvl, (long long)expiryDate, extensionCount);
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_GetGuildskilllist>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_GetGuildskilllist(%d, %d) :: {", Sv::SA_GetGuildskilllist::NET_ID, packetSize);
+	SER("	result=%u", buff.Read<u32>());
+	const u16 count = buff.Read<u16>();
+	SER("	guildSkills(%u)=[", count);
+	for(i32 i = 0; i < count; i++) {
+		SerializeGuildSkill(str, buff);
+	}
+	SER("	]");
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_BuyGuildskill>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_BuyGuildskill(%d, %d) :: {", Sv::SA_BuyGuildskill::NET_ID, packetSize);
+	SER("	result=%u", buff.Read<u32>());
+	SER("	guildSkillType=%u", buff.Read<u8>());
+	SER("	guildSkillLvl=%u", buff.Read<u8>());
+	SER("	expiryDate=%lld", (long long)buff.Read<i64>());
+	SER("	timeLimitHour=%u", buff.Read<u16>());
+	SER("	guildFundCost=%u", buff.Read<u32>());
+	SER("	totalGuildFund=%u", buff.Read<u32>());
+	SER("}");
+	return str.data();
+}
+
+inline void SerializeGuildSkillNotice(eastl::fixed_string<char,8192,true>& str, ConstBuffer& buff)
+{
+	SER("	memberNickname='%ls'", buff.ReadWideStringObj().data());
+	SER("	skillType=%u", buff.Read<u8>());
+	SER("	skillLvl=%u", buff.Read<u8>());
+	SER("	timeLimitHour=%u", buff.Read<u16>());
+	SER("	expiryDate=%lld", (long long)buff.Read<i64>());
+	SER("	guildFundCost=%u", buff.Read<u32>());
+	SER("	totalGuildFund=%u", buff.Read<u32>());
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SN_GuildskillAcquired>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SN_GuildskillAcquired(%d, %d) :: {", Sv::SN_GuildskillAcquired::NET_ID, packetSize);
+	SerializeGuildSkillNotice(str, buff);
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SN_GuildskillUpgraded>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SN_GuildskillUpgraded(%d, %d) :: {", Sv::SN_GuildskillUpgraded::NET_ID, packetSize);
+	SerializeGuildSkillNotice(str, buff);
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_ExtendGuildlimitedskill>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_ExtendGuildlimitedskill(%d, %d) :: {", Sv::SA_ExtendGuildlimitedskill::NET_ID, packetSize);
+	SER("	result=%u", buff.Read<u32>());
+	SER("	guildSkillType=%u", buff.Read<u8>());
+	SER("	guildSkillLvl=%u", buff.Read<u8>());
+	SER("	extensionCount=%u", buff.Read<u16>());
+	SER("	expiryDate=%lld", (long long)buff.Read<i64>());
+	SER("	guildFundCost=%u", buff.Read<u32>());
+	SER("	totalGuildFund=%u", buff.Read<u32>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SN_GuildskillExtended>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SN_GuildskillExtended(%d, %d) :: {", Sv::SN_GuildskillExtended::NET_ID, packetSize);
+	SER("	memberNickname='%ls'", buff.ReadWideStringObj().data());
+	SER("	skillType=%u", buff.Read<u8>());
+	SER("	skillLvl=%u", buff.Read<u8>());
+	SER("	skillExtensionCount=%u", buff.Read<u16>());
+	SER("	extensionTimeHour=%u", buff.Read<u16>());
+	SER("	skillExpiryDate=%lld", (long long)buff.Read<i64>());
+	SER("	guildFundCost=%u", buff.Read<u32>());
+	SER("	totalGuildFund=%u", buff.Read<u32>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_EditGuildtag>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_EditGuildtag(%d, %d) :: {", Sv::SA_EditGuildtag::NET_ID, packetSize);
+	SER("	result=%u", buff.Read<u32>());
+	SER("	guildTag='%ls'", buff.ReadWideStringObj().data());
+	SER("	guildFundCost=%u", buff.Read<u32>());
+	SER("	totalGuildFund=%u", buff.Read<u32>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SN_GuildtagChanged>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SN_GuildtagChanged(%d, %d) :: {", Sv::SN_GuildtagChanged::NET_ID, packetSize);
+	SER("	tag='%ls'", buff.ReadWideStringObj().data());
+	SER("	guildFundCost=%u", buff.Read<u32>());
+	SER("	totalGuildFund=%u", buff.Read<u32>());
+	SER("}");
+	return str.data();
+}
+
+
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_GetGuildRankList>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_GetGuildRankList(%d, %d) :: {", Cl::CQ_GetGuildRankList::NET_ID, packetSize);
+	SER("	rankingType=%u", buff.Read<u8>());
+	SER("	seasonNo=%u", buff.Read<u16>());
+	SER("	pageNo=%u", buff.Read<u32>());
+	SER("	rowsPerPage=%u", buff.Read<u8>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_GetGuildRank>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_GetGuildRank(%d, %d) :: {", Cl::CQ_GetGuildRank::NET_ID, packetSize);
+	SER("	rankingType=%u", buff.Read<u8>());
+	SER("	seasonNo=%u", buff.Read<u16>());
+	SER("	guildName='%ls'", buff.ReadWideStringObj().data());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_GetGuildRankRewardInfo>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_GetGuildRankRewardInfo(%d, %d) :: {", Cl::CQ_GetGuildRankRewardInfo::NET_ID, packetSize);
+	SER("	rankingType=%u", buff.Read<u8>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_GetRecommendedGuildList>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_GetRecommendedGuildList(%d, %d) :: {", Cl::CQ_GetRecommendedGuildList::NET_ID, packetSize);
+	SER("	requestedCount=%u", buff.Read<u8>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_SearchGuild>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_SearchGuild(%d, %d) :: {", Cl::CQ_SearchGuild::NET_ID, packetSize);
+	SER("	guildName='%ls'", buff.ReadWideStringObj().data());
+	SER("	useLevelFilter=%u", buff.Read<u8>());
+	SER("	useMemberFilter=%u", buff.Read<u8>());
+	SER("	useInterestFilter=%u", buff.Read<u8>());
+	SER("	minGuildLvl=%u", buff.Read<u8>());
+	SER("	maxGuildLvl=%u", buff.Read<u8>());
+	SER("	memberFilter=%u", buff.Read<u8>());
+	const u8* interest = buff.ReadRaw(7);
+	SER("	interest=[%u %u %u %u %u %u %u]", interest[0], interest[1], interest[2], interest[3], interest[4], interest[5], interest[6]);
+	SER("	pageNo=%u", buff.Read<u32>());
+	SER("	rowsPerPage=%u", buff.Read<u8>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_GetGuildRankingSeasonList>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_GetGuildRankingSeasonList(%d, %d) :: {", Sv::SA_GetGuildRankingSeasonList::NET_ID, packetSize);
+	SER("	result=%u", buff.Read<u32>());
+	SER("	rankingType=%u", buff.Read<u8>());
+	const u16 count = buff.Read<u16>();
+	SER("	rankingSeasonList(%u)=[", count);
+	for(i32 i = 0; i < count; i++) {
+		const u16 seasonNo = buff.Read<u16>();
+		const i64 beginDate = buff.Read<i64>();
+		const i64 endDate = buff.Read<i64>();
+		SER("		{seasonNo=%u beginDate=%lld endDate=%lld}", seasonNo, (long long)beginDate, (long long)endDate);
+	}
+	SER("	]");
+	SER("}");
+	return str.data();
+}
+
+inline void SerializeGuildRankInfo(eastl::fixed_string<char,8192,true>& str, ConstBuffer& buff, const char* indent)
+{
+	const i32 rankNo = buff.Read<i32>();
+	const i32 prevRankNo = buff.Read<i32>();
+	const auto tag = buff.ReadWideStringObj();
+	const auto name = buff.ReadWideStringObj();
+	const auto owner = buff.ReadWideStringObj();
+	const i32 value = buff.Read<i32>();
+	SER("%s{rankNo=%d prevRankNo=%d guildTag='%ls' guildName='%ls' guildOwnerNickname='%ls' rankingValue=%d}", indent, rankNo, prevRankNo, tag.data(), name.data(), owner.data(), value);
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_GetGuildrank>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_GetGuildrank(%d, %d) :: {", Sv::SA_GetGuildrank::NET_ID, packetSize);
+	SER("	result=%u", buff.Read<u32>());
+	SER("	rankingType=%u", buff.Read<u8>());
+	SER("	seasonNo=%u", buff.Read<u16>());
+	SerializeGuildRankInfo(str, buff, "	rankInfo=");
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_GetGuildranklist>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_GetGuildranklist(%d, %d) :: {", Sv::SA_GetGuildranklist::NET_ID, packetSize);
+	SER("	result=%u", buff.Read<u32>());
+	SER("	rankingType=%u", buff.Read<u8>());
+	SER("	seasonNo=%u", buff.Read<u16>());
+	SER("	pageNo=%d", buff.Read<i32>());
+	SER("	rowsPerPage=%u", buff.Read<u8>());
+	SER("	maxPage=%d", buff.Read<i32>());
+	SER("	latestUpdateTime=%lld", (long long)buff.Read<i64>());
+	const u16 count = buff.Read<u16>();
+	SER("	guildRankList(%u)=[", count);
+	for(i32 i = 0; i < count; i++) {
+		SerializeGuildRankInfo(str, buff, "		");
+	}
+	SER("	]");
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_GetGuildrankrewardinfo>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_GetGuildrankrewardinfo(%d, %d) :: {", Sv::SA_GetGuildrankrewardinfo::NET_ID, packetSize);
+	SER("	result=%u", buff.Read<u32>());
+	SER("	rankingType=%u", buff.Read<u8>());
+	const u16 count = buff.Read<u16>();
+	SER("	rewards(%u)=[", count);
+	for(i32 i = 0; i < count; i++) {
+		const i32 first = buff.Read<i32>();
+		const i32 last = buff.Read<i32>();
+		const u16 items = buff.Read<u16>();
+		SER("		{firstRankNo=%d lastRankNo=%d items(%u)=[", first, last, items);
+		for(i32 k = 0; k < items; k++) {
+			const u32 type = buff.Read<u32>();
+			const u32 index = buff.Read<u32>();
+			const u32 amount = buff.Read<u32>();
+			SER("			{m_ItemType=%u m_ItemIndex=%u m_ItemAmount=%u}", type, index, amount);
+		}
+		SER("		]}");
+	}
+	SER("	]");
+	SER("}");
+	return str.data();
+}
+
+inline void SerializeGuildSearchInfo(eastl::fixed_string<char,8192,true>& str, ConstBuffer& buff)
+{
+	const auto name = buff.ReadWideStringObj();
+	const auto tag = buff.ReadWideStringObj();
+	const u32 emblem = buff.Read<u32>();
+	const u8 lvl = buff.Read<u8>();
+	const u8 joinType = buff.Read<u8>();
+	const u8 memberNum = buff.Read<u8>();
+	const u8 memberMax = buff.Read<u8>();
+	const u8* interest = buff.ReadRaw(7);
+	SER("		{guildName='%ls' guildTag='%ls' emblemIndex=%u guildLvl=%u joinType=%u memberNum=%u memberMax=%u interest=[%u %u %u %u %u %u %u]}", name.data(), tag.data(), emblem, lvl, joinType,
+		memberNum, memberMax, interest[0], interest[1], interest[2], interest[3], interest[4], interest[5], interest[6]);
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_GetRecommendedguildlist>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_GetRecommendedguildlist(%d, %d) :: {", Sv::SA_GetRecommendedguildlist::NET_ID, packetSize);
+	SER("	result=%u", buff.Read<u32>());
+	const u16 count = buff.Read<u16>();
+	SER("	guilds(%u)=[", count);
+	for(i32 i = 0; i < count; i++) {
+		SerializeGuildSearchInfo(str, buff);
+	}
+	SER("	]");
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_SearchGuild>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_SearchGuild(%d, %d) :: {", Sv::SA_SearchGuild::NET_ID, packetSize);
+	SER("	result=%u", buff.Read<u32>());
+	SER("	pageNo=%d", buff.Read<i32>());
+	SER("	rowsPerPage=%u", buff.Read<u8>());
+	SER("	maxPage=%d", buff.Read<i32>());
+	const u16 count = buff.Read<u16>();
+	SER("	guilds(%u)=[", count);
+	for(i32 i = 0; i < count; i++) {
+		SerializeGuildSearchInfo(str, buff);
+	}
+	SER("	]");
+	SER("}");
+	return str.data();
+}
+
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_GetPlayingGuildPvpList>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_GetPlayingGuildPvpList(%d, %d) :: {", Cl::CQ_GetPlayingGuildPvpList::NET_ID, packetSize);
+	SER("	pageNo=%u", buff.Read<u16>());
+	SER("	rowsPerPage=%u", buff.Read<u8>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_WatchGuildPvp>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_WatchGuildPvp(%d, %d) :: {", Cl::CQ_WatchGuildPvp::NET_ID, packetSize);
+	SER("	guildPvpInstanceId=%u", buff.Read<u32>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_GetPlayingGuildpvplist>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_GetPlayingGuildpvplist(%d, %d) :: {", Sv::SA_GetPlayingGuildpvplist::NET_ID, packetSize);
+	SER("	result=%u", buff.Read<u32>());
+	SER("	pageNo=%u", buff.Read<u16>());
+	SER("	rowsPerPage=%u", buff.Read<u8>());
+	SER("	maxPageNo=%u", buff.Read<u16>());
+	const u16 count = buff.Read<u16>();
+	SER("	guildPvpList(%u)=[", count);
+	for(i32 i = 0; i < count; i++) {
+		const u32 instanceId = buff.Read<u32>();
+		const i64 createdDate = buff.Read<i64>();
+		SER("		{instanceId=%u createdDate=%lld", instanceId, (long long)createdDate);
+		for(i32 team = 0; team < 2; team++) {
+			const u32 guildId = buff.Read<u32>();
+			const auto name = buff.ReadWideStringObj();
+			const u32 emblem = buff.Read<u32>();
+			const u16 nicknames = buff.Read<u16>();
+			SER("			%s={guildId=%u guildName='%ls' guildEmblemIndex=%u nicknameList(%u)}", team == 0 ? "redTeam" : "blueTeam", guildId, name.data(), emblem, nicknames);
+			for(i32 k = 0; k < nicknames; k++) {
+				SER("				'%ls'", buff.ReadWideStringObj().data());
+			}
+		}
+		SER("		}");
+	}
+	SER("	]");
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_WatchGuildpvp>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_WatchGuildpvp(%d, %d) :: {", Sv::SA_WatchGuildpvp::NET_ID, packetSize);
+	SER("	result=%u", buff.Read<u32>());
+	SER("	guildPvpInstanceId=%u", buff.Read<u32>());
 	SER("}");
 	return str.data();
 }

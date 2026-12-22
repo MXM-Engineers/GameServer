@@ -269,6 +269,284 @@ struct MailCounts
 	u16 shop = 0;
 };
 
+enum {
+	GUILD_NAME_MIN_LEN = 2,
+	GUILD_NAME_MAX_LEN = 15,
+	GUILD_TAG_MIN_LEN = 2,
+	GUILD_TAG_MAX_LEN = 4,
+	GUILD_MASTER_CLASS_ID = 0,
+	GUILD_REGULAR_CLASS_ID = 1,
+	GUILD_INTEREST_BITS = 7,
+	GUILD_INTEREST_ALL = (1 << GUILD_INTEREST_BITS) - 1,
+	GUILD_NOTICE_MAX_LEN = 100,
+	GUILD_INTRO_MAX_LEN = 100,
+	GUILD_HISTORY_KEEP_MAX = 150,
+	GUILD_RIGHTS_BITS = 10,
+	GUILD_RIGHTS_ALL = (1 << GUILD_RIGHTS_BITS) - 1,
+	GUILD_CLASS_ID_MAX = 99,
+	GUILD_FUND_MAX = 2000000000,
+	GUILD_POINT_MAX = 2000000000,
+	GUILD_LEVEL_MAX = 99,
+	GUILD_SKILL_LEVEL_MAX = 99
+};
+
+enum class GuildJoinType: u8
+{
+	INVALID = 0,
+	PUBLIC = 1,
+	APPROVAL = 2,
+	PRIVATE = 3
+};
+
+enum class GuildHistoryType: u8
+{
+	MANAGEMENT = 10,
+	MISSION = 20,
+	ASSET = 30,
+	LEVEL = 40,
+	GUILDPVP = 50,
+	GUILDZONE = 60
+};
+
+enum class GuildHistoryEvent: u8
+{
+	JOIN = 11,
+	QUIT = 12,
+	KICK = 13,
+	ASSIGN = 14,
+	DELEGATION = 15,
+	TAGCHANGE = 16,
+	NICKCHANGE = 17,
+	MISSIONCOMPLETE = 21,
+	DONATION = 31,
+	EMBLEMACQUISITION = 32,
+	LEVELUP = 41,
+	SKILLACQUISITION = 42,
+	SKILLUPGRADE = 43,
+	SKILLEXTENSION = 44,
+	GUILDPVPPLAY = 51
+};
+
+enum class GuildAssetChangeReason: u8
+{
+	INVALID = 0,
+	EVENT = 1,
+	REWARD = 2,
+	SHOP = 3,
+	DONATION = 4
+};
+
+bool GuildHistoryTypeOf(GuildHistoryEvent eventType, GuildHistoryType* out);
+
+enum class GuildSkillType: u8
+{
+	NONE = 0,
+	GUILD_MEMBER_MAX_UP = 1,
+	STAGE_POINT_LIMIT_UP = 2,
+	ARENA_POINT_LIMIT_UP = 3,
+	GAIN_GOLD_UP = 4,
+	GAIN_XP_UP = 5,
+	GUILD_MISSION = 6,
+	GUILD_EMBLEM = 7,
+	PASSIVE_END = 8,
+	LIMITED_START = 20,
+	LIMITED_REWARD_SLOT_ADD = 21,
+	LIMITED_GAIN_GOLD_UP = 22,
+	LIMITED_GAIN_XP_UP = 23,
+	LIMITED_END = 24
+};
+
+bool GuildSkillIsPassive(GuildSkillType type);
+bool GuildSkillIsLimited(GuildSkillType type);
+
+struct GuildSkill
+{
+	GuildSkillType type = GuildSkillType::NONE;
+	i32 level = 0;
+	i64 expireAt = 0;
+	i32 extensionCount = 0;
+};
+
+enum class GuildPointSource: u8
+{
+	ROLLCALL = 1,
+	STAGE = 2,
+	ARENA = 3,
+	GM = 4
+};
+
+struct GuildClass
+{
+	i32 classId = GUILD_REGULAR_CLASS_ID;
+	GuildRankType type = GuildRankType::Default;
+	u8 iconIndex = 0;
+	WideString name;
+	u16 rights = 0;
+};
+
+struct GuildMember
+{
+	AccountUID accountUID = AccountUID::INVALID;
+	WideString nickname;
+	i32 classId = GUILD_REGULAR_CLASS_ID;
+	i64 joinedAt = 0;
+	i64 contributedPoint = 0;
+	i64 contributedFund = 0;
+	i32 pvpWin = 0;
+	i32 pvpPlay = 0;
+	i32 masterCount = 0;
+	i64 lastRollCallDay = 0;
+	SocialPeer peer;
+};
+
+struct GuildInvitation
+{
+	AccountUID inviteeUID = AccountUID::INVALID;
+	AccountUID inviterUID = AccountUID::INVALID;
+	WideString inviteeNickname;
+	WideString inviterNickname;
+	i64 at = 0;
+};
+
+struct GuildJoinRequest
+{
+	AccountUID candidateUID = AccountUID::INVALID;
+	WideString nickname;
+	i64 at = 0;
+	i32 masterCount = 0;
+	SocialPeer peer;
+};
+
+struct GuildRow
+{
+	u32 guildId = 0;
+	WideString name;
+	WideString tag;
+	i32 emblemIndex = 0;
+	AccountUID ownerUID = AccountUID::INVALID;
+	GuildJoinType joinType = GuildJoinType::APPROVAL;
+	u8 interest = 0;
+	WideString intro;
+	WideString notice;
+	i64 guildPoint = 0;
+	i32 level = 1;
+	i64 fund = 0;
+	i32 rp = 0;
+	i32 pvpWin = 0;
+	i32 pvpDraw = 0;
+	i32 pvpLose = 0;
+	i64 seasonPoint = 0;
+	i64 createdAt = 0;
+	i64 dissolveAt = 0;
+	eastl::vector<GuildClass> classes;
+	eastl::vector<GuildMember> members;
+	eastl::vector<GuildInvitation> invitations;
+	eastl::vector<GuildJoinRequest> joinRequests;
+	eastl::vector<i32> acquiredEmblems;
+	eastl::vector<GuildSkill> skills;
+	i64 dailyDay = 0;
+	i32 dailyStagePoint = 0;
+	i32 dailyArenaPoint = 0;
+	i32 dailyRollCallCount = 0;
+	i32 memberMaxBonus = 0;
+	i64 noticeEditedMs = -1;
+	i64 introEditedMs = -1;
+
+	bool HasAcquiredEmblem(i32 emblemIndex) const;
+	GuildSkill* FindSkill(GuildSkillType type);
+	const GuildSkill* FindSkill(GuildSkillType type) const;
+
+	GuildMember* FindMember(AccountUID accountUID);
+	const GuildMember* FindMember(AccountUID accountUID) const;
+	GuildMember* FindMemberByNickname(const wchar* nickname, i32 len);
+	const GuildMember* FindMemberByNickname(const wchar* nickname, i32 len) const;
+	GuildClass* FindClass(i32 classId);
+	const GuildClass* FindClass(i32 classId) const;
+	const GuildClass* FindClassByName(const wchar* name, i32 len) const;
+	bool RemoveMember(AccountUID accountUID);
+	bool RemoveClass(i32 classId);
+	const GuildInvitation* FindInvitation(AccountUID inviteeUID) const;
+	bool RemoveInvitation(AccountUID inviteeUID);
+	const GuildJoinRequest* FindJoinRequest(AccountUID candidateUID) const;
+	const GuildJoinRequest* FindJoinRequestByNickname(const wchar* nickname, i32 len) const;
+	bool RemoveJoinRequest(AccountUID candidateUID);
+};
+
+enum class GuildRankingType: u8
+{
+	INVALID = 0,
+	GUILDPOINT = 1,
+	GUILDRP = 2
+};
+
+enum {
+	GUILD_RANK_SEASON_NO_MAX = 0xFFFF
+};
+
+bool GuildRankingTypeValid(u8 type);
+
+struct GuildRankEntry
+{
+	u32 guildId = 0;
+	i32 rankNo = 0;
+	i32 prevRankNo = 0;
+	WideString tag;
+	WideString name;
+	WideString ownerNickname;
+	i64 value = 0;
+};
+
+struct GuildRankSeason
+{
+	GuildRankingType type = GuildRankingType::INVALID;
+	i32 seasonNo = 0;
+	i64 beginAt = 0;
+	i64 endAt = 0;
+	bool closed = false;
+	eastl::vector<GuildRankEntry> entries;
+};
+
+struct GuildHistoryEntry
+{
+	GuildHistoryType historyType = GuildHistoryType::MANAGEMENT;
+	GuildHistoryEvent eventType = GuildHistoryEvent::JOIN;
+	i64 at = 0;
+	WideString strParam1;
+	WideString strParam2;
+	i32 lParam1 = 0;
+	i32 lParam2 = 0;
+};
+
+enum class GuildPvpResultType: u8
+{
+	INVALID = 0,
+	WIN = 1,
+	DRAW = 2,
+	LOSE = 3,
+	NOGAME = 4
+};
+
+struct GuildPvpOutcome
+{
+	GuildPvpResultType result = GuildPvpResultType::INVALID;
+	i32 rpDelta = 0;
+	eastl::vector<AccountUID> members;
+	GuildHistoryEntry history;
+};
+
+struct GuildCreation
+{
+	WideString name;
+	WideString nameKey;
+	WideString tag;
+	i32 emblemIndex = 0;
+	GuildClass regularClass;
+	i64 cost = 0;
+	i64 at = 0;
+};
+
+WideString GuildNameKey(const wchar* name, i32 len);
+
 struct PlayerProfile
 {
 	AccountUID accountUID = AccountUID::INVALID;
@@ -429,8 +707,46 @@ struct GameStoreBackend
 	virtual bool InsertMail(AccountUID owner, i32 inboxCapacity, i64 now, ProfileMail* mail, ErrorType* out) = 0;
 	virtual bool MarkMailRead(AccountUID owner, u64 mailId) = 0;
 	virtual bool MoveMail(AccountUID owner, u64 mailId, MailBox to, i64 at) = 0;
-	virtual bool TakeMailAttachments(AccountUID owner, u64 mailId, const i32* itemSlots, i32 itemSlotCount, i64 money, i64 ccoin) = 0;
+	virtual bool TakeMailAttachments(AccountUID owner, u64 mailId, const i32* itemSlots, i32 itemSlotCount, i64 money, i64 ccoin, i64 exp, i64 guildFund) = 0;
 	virtual bool AddMailReport(AccountUID reporter, u64 mailId, i64 at) = 0;
+
+	virtual bool LoadGuilds(eastl::vector<GuildRow>* out) = 0;
+	virtual bool CreateGuild(AccountUID master, const GuildCreation& creation, u32* outGuildId, ErrorType* out) = 0;
+	virtual bool SetGuildEmblem(u32 guildId, i32 emblemIndex) = 0;
+	virtual bool LeaveGuild(u32 guildId, AccountUID accountUID, i64 at, ErrorType* out) = 0;
+	virtual bool SetGuildDissolution(u32 guildId, i64 dissolveAt) = 0;
+	virtual bool DissolveGuild(u32 guildId, i64 at) = 0;
+	virtual bool AddGuildHistory(u32 guildId, const GuildHistoryEntry& entry, i32 keep) = 0;
+	virtual bool LoadGuildHistory(u32 guildId, i32 limit, eastl::vector<GuildHistoryEntry>* out) = 0;
+	virtual bool AddGuildInvitation(u32 guildId, AccountUID invitee, AccountUID inviter, i64 at, ErrorType* out) = 0;
+	virtual bool RemoveGuildInvitation(u32 guildId, AccountUID invitee) = 0;
+	virtual bool AddGuildJoinRequest(u32 guildId, AccountUID candidate, i64 at, ErrorType* out) = 0;
+	virtual bool RemoveGuildJoinRequest(u32 guildId, AccountUID candidate) = 0;
+	virtual bool ExpireGuildApplications(i64 createdUpTo) = 0;
+	virtual bool JoinGuild(u32 guildId, AccountUID accountUID, i64 at, ErrorType* out) = 0;
+	virtual bool SetGuildJoinType(u32 guildId, GuildJoinType joinType) = 0;
+	virtual bool AddGuildClass(u32 guildId, const GuildClass& guildClass) = 0;
+	virtual bool EditGuildClass(u32 guildId, const GuildClass& guildClass) = 0;
+	virtual bool DeleteGuildClass(u32 guildId, i32 classId) = 0;
+	virtual bool SetGuildMemberClass(u32 guildId, AccountUID accountUID, i32 classId) = 0;
+	virtual bool DelegateGuildMaster(u32 guildId, AccountUID formerMaster, AccountUID newMaster, i32 formerMasterClassId) = 0;
+	virtual bool SetGuildNotice(u32 guildId, const WideString& notice) = 0;
+	virtual bool SetGuildIntro(u32 guildId, const WideString& intro) = 0;
+	virtual bool SetGuildInterest(u32 guildId, u8 interest) = 0;
+	virtual bool AddGuildEmblem(u32 guildId, i32 emblemIndex, GuildAssetChangeReason reason, i64 at, ErrorType* out) = 0;
+	virtual bool DonateToGuild(u32 guildId, AccountUID donor, i64 gold, i64 fund, i64 at, ErrorType* out) = 0;
+	virtual bool ChangeGuildFund(u32 guildId, i64 delta, AssetChangeReason reason, AccountUID accountUID, i64 at) = 0;
+	virtual bool AddGuildPoints(u32 guildId, AccountUID member, i64 points, GuildPointSource source, i64 day, i32 level) = 0;
+	virtual bool ResetGuildRollCall(u32 guildId, AccountUID member, i64 day) = 0;
+	virtual bool BuyGuildSkill(u32 guildId, AccountUID buyer, const GuildSkill& skill, i64 cost, i64 at) = 0;
+	virtual bool ExtendGuildSkill(u32 guildId, AccountUID buyer, const GuildSkill& skill, i64 cost, i64 at) = 0;
+	virtual bool ExpireGuildSkills(i64 now) = 0;
+	virtual bool RemoveGuildLimitedSkills(u32 guildId) = 0;
+	virtual bool ChangeGuildTag(u32 guildId, const WideString& tag, i64 cost, AccountUID master, i64 at) = 0;
+	virtual bool LoadGuildRankSeasons(eastl::vector<GuildRankSeason>* out) = 0;
+	virtual bool OpenGuildRankSeason(const GuildRankSeason& season) = 0;
+	virtual bool CloseGuildRankSeason(const GuildRankSeason& closed, const GuildRankSeason& next) = 0;
+	virtual bool RecordGuildPvpResult(u32 guildId, const GuildPvpOutcome& outcome, i32 historyKeep) = 0;
 
 	ItemUIDAllocator itemUIDs;
 };
@@ -472,6 +788,8 @@ struct GameStore
 	i32 FailedJobCount();
 	ItemUID AllocateItemUID();
 	ItemUIDAllocator& ItemUIDs();
+	void TakeLoadedGuilds(eastl::vector<GuildRow>* out);
+	void TakeLoadedGuildRankSeasons(eastl::vector<GuildRankSeason>* out);
 
 private:
 	enum class JobKind: u8
@@ -516,10 +834,15 @@ private:
 	eastl::deque<Finished> finished;
 	i32 failedJobs = 0;
 	EA::Thread::ThreadId finishedConsumer = EA::Thread::kThreadIdInvalid;
+	eastl::vector<GuildRow> loadedGuilds;
+	bool guildsTaken = false;
+	eastl::vector<GuildRankSeason> loadedRankSeasons;
+	bool rankSeasonsTaken = false;
 
 	static intptr_t ThreadStorage(void* pData);
 	void Run();
 	void RunJob(const Job& job);
 	bool ResolveSocialNicknames(PlayerProfile* profile);
+	bool LoadGuildsAtStart();
 	void Push(Job&& job);
 };

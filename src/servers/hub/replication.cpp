@@ -1039,7 +1039,7 @@ void HubReplication::SendMailReportResult(ClientHandle clientHd, ErrorType resul
 	SendPacket(clientHd, packet);
 }
 
-void HubReplication::SendAccountDataLobby(ClientHandle clientHd, const Account& account, const SocialWire& social)
+void HubReplication::SendAccountDataLobby(ClientHandle clientHd, const Account& account, const SocialWire& social, const GuildLoginWire& guild)
 {
 	// SN_RegionServicePolicy
 	{
@@ -1196,16 +1196,7 @@ void HubReplication::SendAccountDataLobby(ClientHandle clientHd, const Account& 
 		SendPacket(clientHd, packet);
 	}
 
-	// SN_MyGuild
-	{
-		PacketWriter<Sv::SN_MyGuild> packet;
-
-		packet.WriteStringObj(L"Alpha");
-		packet.Write<i64>(0);
-		packet.Write<u8>(0);
-
-		SendPacket(clientHd, packet);
-	}
+	SendMyGuild(clientHd, guild.tag, guild.dissolutionDate, guild.firstTodayRollCall);
 
 	// SN_ProfileMasterGears
 	{
@@ -1314,17 +1305,6 @@ void HubReplication::SendAccountDataLobby(ClientHandle clientHd, const Account& 
 		SendPacket(clientHd, packet);
 	}
 
-	// SN_GuildChannelEnter
-	{
-		PacketWriter<Sv::SN_GuildChannelEnter> packet;
-
-		packet.WriteStringObj(L"Alpha"); // guildName
-		packet.WriteStringObj(account.nickname.data()); // nick
-		packet.Write<u8>(0); // onlineStatus
-
-		SendPacket(clientHd, packet);
-	}
-
 	// SN_FriendList
 	{
 		PacketWriter<Sv::SN_FriendList,8192> packet;
@@ -1407,14 +1387,7 @@ void HubReplication::SendAccountDataLobby(ClientHandle clientHd, const Account& 
 		SendPacket(clientHd, packet);
 	}
 
-	// SN_GuildMemberStatus
-	{
-		PacketWriter<Sv::SN_GuildMemberStatus> packet;
-
-		packet.Write<u16>(0); // guildMemberStatusList_count
-
-		SendPacket(clientHd, packet);
-	}
+	if(guild.inGuild) SendGuildMemberStatus(clientHd, guild.statuses);
 
 	SendMoney(clientHd, account.profile.gold, AssetChangeReason::INITIALIZE);
 	SendCCoin(clientHd, account.profile.ccoin, AssetChangeReason::INITIALIZE);
@@ -2241,6 +2214,16 @@ void HubReplication::SendPartyCreateSucess(ClientHandle clientHd, UserID ownerUs
 	SendPacket(clientHd, packet);
 }
 
+void HubReplication::SendPartyCreateRefused(ClientHandle clientHd, ErrorType result, StageType stageType)
+{
+	ASSERT(result != ErrorType::SUCCESS);
+	PacketWriter<Sv::SA_PartyCreate> packet;
+	packet.Write<i32>((i32)result);
+	packet.Write(UserID(0));
+	packet.Write(stageType);
+	SendPacket(clientHd, packet);
+}
+
 void HubReplication::SendPartyEnqueue(ClientHandle clientHd, StageIndex stageIndex)
 {
 	Sv::SA_EnqueueGame packet;
@@ -2731,11 +2714,6 @@ void HubReplication::SendActorPlayerSpawn(ClientHandle clientHd, const ActorPlay
 		SendPacket(clientHd, packet);
 	}
 
-	if(actor.parentActorUID == ActorUID::INVALID) {
-		const bool isSelf = localActorID >= LocalActorID::FIRST_SELF_MASTER && localActorID < LocalActorID::LAST_SELF_MASTER;
-		SendExp(clientHd, localActorID, actor.name, false, actor.accountLevel, isSelf ? actor.accountExp : 0);
-	}
-
 	// SN_GamePlayerEquipWeapon
 	{
 		PacketWriter<Sv::SN_GamePlayerEquipWeapon> packet;
@@ -2746,6 +2724,11 @@ void HubReplication::SendActorPlayerSpawn(ClientHandle clientHd, const ActorPlay
 		packet.Write<f32>(0.f);
 
 		SendPacket(clientHd, packet);
+	}
+
+	if(actor.parentActorUID == ActorUID::INVALID) {
+		const bool isSelf = localActorID >= LocalActorID::FIRST_SELF_MASTER && localActorID < LocalActorID::LAST_SELF_MASTER;
+		SendExp(clientHd, localActorID, actor.name, false, actor.accountLevel, isSelf ? actor.accountExp : 0);
 	}
 
 	/*

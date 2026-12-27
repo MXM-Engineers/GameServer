@@ -8,6 +8,7 @@
 #include <servers/hub/guild.h>
 #include <servers/hub/guild_rank.h>
 #include <servers/hub/master_unlock.h>
+#include <servers/hub/title.h>
 #include <EASTL/vector.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -2458,6 +2459,12 @@ static bool DropGuildTables(Database& db)
 	return true;
 }
 
+static bool DropTitleSchema(Database& db)
+{
+	return db.Exec("DROP TABLE player_titles") && db.Exec("DROP TABLE player_badges") &&
+		db.Exec("ALTER TABLE players DROP COLUMN display_title") && db.Exec("ALTER TABLE players DROP COLUMN stat_title") && db.Exec("ALTER TABLE players DROP COLUMN badge_type");
+}
+
 static void TestAccountLevelMigration()
 {
 	const char* path = "test_game_store_level.db";
@@ -2467,13 +2474,14 @@ static void TestAccountLevelMigration()
 	{
 		SqliteGameStore backend;
 		CHECK(backend.Open(path));
-		CHECK(SchemaVersionOf(backend.db) == 10);
+		CHECK(SchemaVersionOf(backend.db) == 11);
 		PlayerProfile profile;
 		CHECK(LoadIn(backend, uid, RetailSeed(), &profile));
 		CHECK(profile.accountLevel == 1 && profile.accountExp == 0);
 		CHECK(backend.db.Exec("ALTER TABLE players DROP COLUMN account_exp"));
 		CHECK(backend.db.Exec("ALTER TABLE players DROP COLUMN account_level"));
 		CHECK(DropGuildTables(backend.db));
+		CHECK(DropTitleSchema(backend.db));
 		CHECK(backend.db.Exec("PRAGMA user_version=7"));
 		backend.Close();
 	}
@@ -2481,7 +2489,7 @@ static void TestAccountLevelMigration()
 	{
 		SqliteGameStore backend;
 		CHECK(backend.Open(path));
-		CHECK(SchemaVersionOf(backend.db) == 10);
+		CHECK(SchemaVersionOf(backend.db) == 11);
 		PlayerProfile profile;
 		CHECK(LoadIn(backend, uid, RetailSeed(), &profile));
 		CHECK(profile.accountLevel == 1 && profile.accountExp == 0);
@@ -2822,11 +2830,12 @@ static void TestGuildMigration()
 	{
 		SqliteGameStore backend;
 		CHECK(backend.Open(path));
-		CHECK(SchemaVersionOf(backend.db) == 10);
+		CHECK(SchemaVersionOf(backend.db) == 11);
 		CHECK(CountRows(backend.db, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name LIKE 'guild%'") == ARRAY_COUNT(GUILD_TABLES));
 		PlayerProfile profile;
 		CHECK(LoadIn(backend, AccountUID(80), RetailSeed(), &profile));
 		CHECK(DropGuildTables(backend.db));
+		CHECK(DropTitleSchema(backend.db));
 		CHECK(backend.db.Exec("PRAGMA user_version=8"));
 		backend.Close();
 	}
@@ -2834,7 +2843,7 @@ static void TestGuildMigration()
 	{
 		SqliteGameStore backend;
 		CHECK(backend.Open(path));
-		CHECK(SchemaVersionOf(backend.db) == 10);
+		CHECK(SchemaVersionOf(backend.db) == 11);
 		CHECK(CountRows(backend.db, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name LIKE 'guild%'") == ARRAY_COUNT(GUILD_TABLES));
 		PlayerProfile profile;
 		CHECK(LoadIn(backend, AccountUID(80), RetailSeed(), &profile));
@@ -5348,6 +5357,79 @@ static void TestPlayerCardInStore()
 	backend.Close();
 }
 
+static TitleTable g_TitleTable;
+
+static void TestTitleTableFromGamedata()
+{
+	CHECK(g_TitleTable.titles.size() == 210);
+	i32 stats = 0;
+	foreach_const(it, g_TitleTable.titles) stats += (i32)it->stats.size();
+	CHECK(stats == 127);
+	const TitleInfo* lifesteal = g_TitleTable.Find(320010005);
+	CHECK(lifesteal && lifesteal->stats.size() == 1 && lifesteal->stats[0].statType == StatTypeFromName("STAT_TYPE_LIFESTEAL") && !lifesteal->stats[0].multiply && lifesteal->stats[0].value == 0.5f);
+	const TitleInfo* mixed = g_TitleTable.Find(320020007);
+	CHECK(mixed && mixed->stats.size() == 3 && mixed->stats[1].statType == StatTypeFromName("STAT_TYPE_ATTACK") && mixed->stats[1].multiply && mixed->stats[1].value == -1.5f);
+	const TitleInfo* goods = g_TitleTable.Find(329000001);
+	CHECK(goods && goods->isGoods && goods->stats.empty());
+	CHECK(!g_TitleTable.Find(0) && !g_TitleTable.Find(-1) && !g_TitleTable.Find(320010004));
+	CHECK(g_TitleTable.achievementTierPoints.size() == 7);
+	CHECK(g_TitleTable.AchievementTierMinPoint(0) == 0 && g_TitleTable.AchievementTierMinPoint(1) == 100 && g_TitleTable.AchievementTierMinPoint(3) == 2800 && g_TitleTable.AchievementTierMinPoint(7) == 7600 && g_TitleTable.AchievementTierMinPoint(255) == 7600);
+}
+
+static void TestTitlesInStore()
+{
+	SqliteGameStore backend;
+	CHECK(backend.Open(":memory:"));
+	const AccountUID uid = AccountUID(171);
+	PlayerProfile profile;
+	CHECK(LoadIn(backend, uid, RetailSeed(), &profile));
+	CHECK(profile.titles.empty() && profile.badges.empty() && profile.displayTitle == TITLE_NONE && profile.statTitle == TITLE_NONE && profile.badgeType == BADGE_TYPE_NONE);
+
+	CHECK(CheckTitleSelect(profile, TITLE_NONE, TITLE_NONE) == ErrorType::SUCCESS);
+	CHECK(CheckTitleSelect(profile, 0, 0) == ErrorType::SUCCESS);
+	CHECK(CheckTitleSelect(profile, 320010005, TITLE_NONE) == ErrorType::TITLE_SELECT_FAIL);
+	CHECK(CheckBadgeSelect(profile, BADGE_TYPE_NONE) && !CheckBadgeSelect(profile, BADGE_TYPE_ACHIEVEMENT) && !CheckBadgeSelect(profile, BADGE_TYPE_MAX) && !CheckBadgeSelect(profile, 7));
+
+	CHECK(InJob(backend, [&]() { return backend.AddTitle(uid, 320010005, 10); }));
+	CHECK(InJob(backend, [&]() { return backend.AddTitle(uid, 320020007, 11); }));
+	CHECK(!InJob(backend, [&]() { return backend.AddTitle(uid, 320010005, 12); }));
+	CHECK(!InJob(backend, [&]() { return backend.AddTitle(uid, 0, 12); }));
+	CHECK(!InJob(backend, [&]() { return backend.AddTitle(AccountUID(999), 320010005, 12); }));
+	CHECK(InJob(backend, [&]() { return backend.SetTitles(uid, 320010005, 320020007); }));
+	CHECK(!InJob(backend, [&]() { return backend.SetTitles(uid, 320020011, TITLE_NONE); }));
+	CHECK(!InJob(backend, [&]() { return backend.SetTitles(AccountUID(999), TITLE_NONE, TITLE_NONE); }));
+
+	CHECK(InJob(backend, [&]() { return backend.AddBadge(uid, BADGE_TYPE_ACHIEVEMENT, 2, 20); }));
+	CHECK(InJob(backend, [&]() { return backend.AddBadge(uid, BADGE_TYPE_ACHIEVEMENT, 3, 21); }));
+	CHECK(InJob(backend, [&]() { return backend.AddBadge(uid, BADGE_TYPE_VIP, 1, 22); }));
+	CHECK(!InJob(backend, [&]() { return backend.AddBadge(uid, BADGE_TYPE_MAX, 1, 22); }));
+	CHECK(!InJob(backend, [&]() { return backend.AddBadge(uid, BADGE_TYPE_NONE, 1, 22); }));
+	CHECK(!InJob(backend, [&]() { return backend.AddBadge(AccountUID(999), BADGE_TYPE_VIP, 1, 22); }));
+	CHECK(InJob(backend, [&]() { return backend.SetBadge(uid, BADGE_TYPE_ACHIEVEMENT); }));
+	CHECK(!InJob(backend, [&]() { return backend.SetBadge(uid, BADGE_TYPE_GM); }));
+
+	PlayerProfile reloaded;
+	CHECK(LoadIn(backend, uid, RetailSeed(), &reloaded));
+	CHECK(reloaded.titles.size() == 2 && reloaded.OwnsTitle(320010005) && reloaded.OwnsTitle(320020007));
+	CHECK(reloaded.displayTitle == 320010005 && reloaded.statTitle == 320020007 && reloaded.badgeType == BADGE_TYPE_ACHIEVEMENT);
+	CHECK(reloaded.badges.size() == 2 && reloaded.FindBadge(BADGE_TYPE_ACHIEVEMENT) && reloaded.FindBadge(BADGE_TYPE_ACHIEVEMENT)->tierLevel == 3);
+	CHECK(CheckTitleSelect(reloaded, 320020007, 320010005) == ErrorType::SUCCESS);
+	CHECK(CheckTitleSelect(reloaded, 320020007, 320020011) == ErrorType::TITLE_SELECT_FAIL);
+	CHECK(CheckBadgeSelect(reloaded, BADGE_TYPE_VIP) && !CheckBadgeSelect(reloaded, BADGE_TYPE_GM));
+
+	CHECK(InJob(backend, [&]() { return backend.SetTitles(uid, 0, TITLE_NONE) && backend.SetBadge(uid, BADGE_TYPE_NONE); }));
+	CHECK(LoadIn(backend, uid, RetailSeed(), &reloaded));
+	CHECK(reloaded.displayTitle == 0 && reloaded.statTitle == TITLE_NONE && reloaded.badgeType == BADGE_TYPE_NONE);
+
+	CHECK(!backend.db.Exec("UPDATE players SET badge_type=4 WHERE account_uid=171"));
+	CHECK(!backend.db.Exec("INSERT INTO player_badges(account_uid, badge_type, tier_level, acquired_at) VALUES(171, 3, 256, 1)"));
+	CHECK(backend.db.Exec("UPDATE players SET display_title=320020011 WHERE account_uid=171"));
+	CHECK(!LoadIn(backend, uid, RetailSeed(), &reloaded));
+	CHECK(backend.db.Exec("UPDATE players SET display_title=-1, badge_type=5 WHERE account_uid=171"));
+	CHECK(!LoadIn(backend, uid, RetailSeed(), &reloaded));
+	backend.Close();
+}
+
 int main(int argc, char** argv)
 {
 	PlatformInit();
@@ -5473,6 +5555,13 @@ int main(int argc, char** argv)
 	TestMasterUnlockRulesFromGamedata(clientDataDir.data());
 	TestMasterUnlockInStore();
 	TestPlayerCardInStore();
+
+	if(!g_TitleTable.Load(clientDataDir.data())) {
+		LOG("FAILED: title table did not load from '%s'", clientData);
+		return 1;
+	}
+	TestTitleTableFromGamedata();
+	TestTitlesInStore();
 
 	if(failures > 0) {
 		LOG("test_game_store: %d check(s) failed", failures);

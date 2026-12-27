@@ -183,6 +183,26 @@ struct SocialPeer
 	WideString statusMessage;
 };
 
+enum {
+	BADGE_TYPE_NONE = 0,
+	BADGE_TYPE_ACHIEVEMENT = 1,
+	BADGE_TYPE_PVP_GOT = 2,
+	BADGE_TYPE_VIP = 3,
+	BADGE_TYPE_MAX = 4,
+	BADGE_TYPE_GM = 5,
+	BADGE_TYPE_NCSOFT = 6,
+	TITLE_NONE = -1
+};
+
+bool IsBadgeType(i32 badgeType);
+bool IsNoTitle(i32 titleIndex);
+
+struct ProfileBadge
+{
+	u8 badgeType = BADGE_TYPE_NONE;
+	u8 tierLevel = 0;
+};
+
 struct PlayerCard
 {
 	bool stored = false;
@@ -572,6 +592,11 @@ struct PlayerProfile
 	i32 staffType = STAFF_TYPE_NONE;
 	i32 accountLevel = ACCOUNT_LEVEL_MIN;
 	i64 accountExp = 0;
+	eastl::vector<i32> titles;
+	eastl::vector<ProfileBadge> badges;
+	i32 displayTitle = TITLE_NONE;
+	i32 statTitle = TITLE_NONE;
+	u8 badgeType = BADGE_TYPE_NONE;
 	WideString statusMessage;
 	i64 statusMessageAt = 0;
 	i64 lastLogoutAt = 0;
@@ -588,6 +613,8 @@ struct PlayerProfile
 	ProfileMaster* FindMaster(ClassType classType);
 	const ProfileMaster* FindMaster(ClassType classType) const;
 	bool OwnsSkin(ClassType classType, SkinIndex skinIndex) const;
+	bool OwnsTitle(i32 titleIndex) const;
+	const ProfileBadge* FindBadge(i32 badgeType) const;
 
 	static SettingsSaveCheck CheckSettingsSave(i32 settingType, i32 size);
 	void SetSettings(i32 settingType, const u8* data, i32 size);
@@ -695,6 +722,10 @@ struct GameStoreBackend
 	virtual bool SetAccountLevel(AccountUID accountUID, i32 level, i64 exp) = 0;
 	virtual bool AddMaster(AccountUID accountUID, ClassType classType, i64 at) = 0;
 	virtual bool ReadPlayerCard(AccountUID accountUID, PlayerCard* out) = 0;
+	virtual bool AddTitle(AccountUID accountUID, i32 titleIndex, i64 at) = 0;
+	virtual bool SetTitles(AccountUID accountUID, i32 displayTitle, i32 statTitle) = 0;
+	virtual bool AddBadge(AccountUID accountUID, u8 badgeType, u8 tierLevel, i64 at) = 0;
+	virtual bool SetBadge(AccountUID accountUID, u8 badgeType) = 0;
 
 	virtual bool GrantCurrency(AccountUID accountUID, Currency currency, i64 amount, const LedgerNote& note) = 0;
 	virtual bool SpendCurrency(AccountUID accountUID, Currency currency, i64 amount, const LedgerNote& note) = 0;

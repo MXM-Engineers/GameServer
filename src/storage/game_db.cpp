@@ -279,7 +279,24 @@ static const char* const g_GameMigrations[] = {
 	"ALTER TABLE guild_rank_entries ADD COLUMN guild_tag TEXT NOT NULL DEFAULT '';"
 	"ALTER TABLE guild_rank_entries ADD COLUMN guild_name TEXT NOT NULL DEFAULT '';"
 	"ALTER TABLE guild_rank_entries ADD COLUMN owner_nickname TEXT NOT NULL DEFAULT '';"
-	"CREATE UNIQUE INDEX guild_rank_entries_rank ON guild_rank_entries(ranking_type, season_no, rank_no);"
+	"CREATE UNIQUE INDEX guild_rank_entries_rank ON guild_rank_entries(ranking_type, season_no, rank_no);",
+
+	"CREATE TABLE player_titles("
+	"	account_uid INTEGER NOT NULL,"
+	"	title_index INTEGER NOT NULL CHECK(title_index > 0),"
+	"	acquired_at BIGINT NOT NULL,"
+	"	PRIMARY KEY(account_uid, title_index)"
+	");"
+	"CREATE TABLE player_badges("
+	"	account_uid INTEGER NOT NULL,"
+	"	badge_type INTEGER NOT NULL CHECK(badge_type BETWEEN 1 AND 6 AND badge_type != 4),"
+	"	tier_level INTEGER NOT NULL CHECK(tier_level BETWEEN 0 AND 255),"
+	"	acquired_at BIGINT NOT NULL,"
+	"	PRIMARY KEY(account_uid, badge_type)"
+	");"
+	"ALTER TABLE players ADD COLUMN display_title INTEGER NOT NULL DEFAULT -1;"
+	"ALTER TABLE players ADD COLUMN stat_title INTEGER NOT NULL DEFAULT -1;"
+	"ALTER TABLE players ADD COLUMN badge_type INTEGER NOT NULL DEFAULT 0 CHECK(badge_type BETWEEN 0 AND 6 AND badge_type != 4);"
 };
 
 bool SqliteGameStore::Open(const char* path)
@@ -376,7 +393,7 @@ bool SqliteGameStore::LoadProfile(AccountUID accountUID, i64 now, const ProfileS
 	if(!SeedMasters(accountUID, now, seed)) return false;
 
 	{
-		Statement select(db, "SELECT created_at, last_login_at, leader_class, leader_skin, tutorial_state, status_message, status_message_at, last_logout_at, staff_type, account_level, account_exp FROM players WHERE account_uid=?1");
+		Statement select(db, "SELECT created_at, last_login_at, leader_class, leader_skin, tutorial_state, status_message, status_message_at, last_logout_at, staff_type, account_level, account_exp, display_title, stat_title, badge_type FROM players WHERE account_uid=?1");
 		select.BindInt(1, (u32)accountUID);
 		if(select.Step() != StepResult::ROW) return false;
 		out->createdAt = select.ColumnInt(0);
@@ -397,9 +414,13 @@ bool SqliteGameStore::LoadProfile(AccountUID accountUID, i64 now, const ProfileS
 			return false;
 		}
 		out->accountLevel = (i32)level;
+		out->displayTitle = (i32)select.ColumnInt(11);
+		out->statTitle = (i32)select.ColumnInt(12);
+		out->badgeType = (u8)select.ColumnInt(13);
 	}
 
 	if(!LoadMasters(accountUID, out)) return false;
+	if(!LoadTitles(accountUID, out)) return false;
 	if(!LoadSettings(accountUID, out)) return false;
 	if(!SeedWallet(accountUID, now, seed, out)) return false;
 	if(!LoadWallet(accountUID, out)) return false;

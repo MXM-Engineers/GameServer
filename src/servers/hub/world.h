@@ -51,6 +51,10 @@ struct WorldHub
 		WideString guildTag;
 		i32 accountLevel = 1;
 		i64 accountExp = 0;
+		i32 displayTitle = TITLE_NONE;
+		i32 statTitle = TITLE_NONE;
+		u8 badgeType = BADGE_TYPE_NONE;
+		u8 badgeTierLevel = 0;
 
 		explicit ActorPlayer(ActorUID UID_, ActorUID parentActorUID_):
 			ActorCore(UID_),

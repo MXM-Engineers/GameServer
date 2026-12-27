@@ -128,6 +128,7 @@ struct HubGame
 	void OnPlayerChatWhisper(ClientHandle clientHd, const wchar* destNick, const wchar* msg);
 	void OnPlayerGmCommand(ClientHandle clientHd, const wchar* text, i32 len);
 	void OnPlayerEnterCity(ClientHandle clientHd);
+	void OnPlayerTierRecord(ClientHandle clientHd);
 	void OnPlayerSetLeaderCharacter(ClientHandle clientHd, LocalActorID characterID, SkinIndex skinIndex);
 	void SpawnLeader(ClientHandle clientHd, ClassType classType, SkinIndex skinIndex);
 	void OnPlayerCharacterUnlock(ClientHandle clientHd, u32 characterDocIndex, u8 payType);
@@ -135,6 +136,12 @@ struct HubGame
 	void LookupUserInfo(ClientHandle clientHd, const wchar* nickname, i32 len, bool leaderInfo);
 	void OnPlayerGetUserInfo(ClientHandle clientHd, const wchar* nickname, i32 len);
 	void OnPlayerFriendRequestLeaderInfo(ClientHandle clientHd, const wchar* nickname, i32 len);
+	void UpdateShownTitle(ClientHandle clientHd, const char* why);
+	void OnPlayerTitleSelect(ClientHandle clientHd, i32 displayTitle, i32 statTitle);
+	void OnPlayerSelectBadge(ClientHandle clientHd, u8 badgeType);
+	bool GrantTitle(ClientHandle clientHd, i32 titleIndex, const char* source);
+	bool GrantBadge(ClientHandle clientHd, u8 badgeType, u8 tierLevel, const char* source);
+	void RunTitleGmCommand(ClientHandle clientHd, const GmCommand& cmd);
 	void OnPlayerSaveSettings(ClientHandle clientHd, u8 settingType, const u8* data, i32 size);
 	void OnPlayerCommunityStatusMessage(ClientHandle clientHd, const wchar* msg, i32 len);
 	void OnPlayerItemDelete(ClientHandle clientHd, InvenType invenType, ItemUID uid, u32 count);
@@ -290,4 +297,5 @@ SocialPeer PeerOf(const Account& account);
 GuildHistoryEntry GuildManagementEntry(GuildHistoryEvent eventType, const WideString& nickname, i64 at);
 void RefreshGuildMemberSnapshot(GuildMember* member, const Account& account);
 u32 LeaderCreatureIndex(ClassType classType);
+void ApplyShownTitle(const PlayerProfile& profile, WorldHub::ActorPlayer* actor);
 i64 FriendWireTime(i64 unixTime);

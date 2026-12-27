@@ -78,7 +78,7 @@ void HubPacketHandler::OnNewPacket(ClientHandle clientHd, const NetHeader& heade
 
 		HANDLE_CASE(CN_ReadyToLoadCharacter);
 		HANDLE_CASE(CN_ReadyToLoadGameMap);
-		HANDLE_CASE(CN_EnterCityScene);
+		HANDLE_CASE(CQ_TierRecord);
 		HANDLE_CASE(CA_SetGameGvt);
 		HANDLE_CASE(CA_CityLobbyJoinCity);
 		HANDLE_CASE(CQ_GetCharacterInfo);
@@ -89,6 +89,8 @@ void HubPacketHandler::OnNewPacket(ClientHandle clientHd, const NetHeader& heade
 		HANDLE_CASE(CQ_NpCharacterUnlock);
 		HANDLE_CASE(CQ_GetUserInfo);
 		HANDLE_CASE(CQ_FriendRequestLeaderInfo);
+		HANDLE_CASE(CQ_TitleSelect);
+		HANDLE_CASE(CQ_SelectBadge);
 		HANDLE_CASE(CN_GamePlayerSyncActionStateOnly);
 		HANDLE_CASE(CQ_JukeboxQueueSong);
 		HANDLE_CASE(CQ_WhisperSend);
@@ -323,14 +325,14 @@ void HubPacketHandler::HandlePacket_CN_ReadyToLoadCharacter(ClientHandle clientH
 	game->OnPlayerReadyToLoad(clientHd);
 }
 
-void HubPacketHandler::HandlePacket_CN_EnterCityScene(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+void HubPacketHandler::HandlePacket_CQ_TierRecord(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
 {
-	if(!ValidatePacket<Cl::CN_EnterCityScene>(packetData, packetSize)) {
-		WARN("[client%x] WARNING: invalid CN_EnterCityScene (size=%d)", clientHd, packetSize);
+	if(!ValidatePacket<Cl::CQ_TierRecord>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CQ_TierRecord (size=%d)", clientHd, packetSize);
 		return;
 	}
-	NT_LOG("[client%x] Client :: CN_EnterCityScene ::", clientHd);
-	game->OnPlayerEnterCity(clientHd);
+	NT_LOG("[client%x] Client :: CQ_TierRecord ::", clientHd);
+	game->OnPlayerTierRecord(clientHd);
 }
 
 void HubPacketHandler::HandlePacket_CN_ReadyToLoadGameMap(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
@@ -1108,4 +1110,28 @@ void HubPacketHandler::HandlePacket_CQ_FriendRequestLeaderInfo(ClientHandle clie
 	const u16 len = buff.Read<u16>();
 	const wchar* nickname = (const wchar*)buff.ReadRaw(len * sizeof(wchar));
 	game->OnPlayerFriendRequestLeaderInfo(clientHd, nickname, len);
+}
+
+void HubPacketHandler::HandlePacket_CQ_TitleSelect(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CQ_TitleSelect>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CQ_TitleSelect (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_TitleSelect>(packetData, packetSize));
+
+	const Cl::CQ_TitleSelect& packet = SafeCast<Cl::CQ_TitleSelect>(packetData, packetSize);
+	game->OnPlayerTitleSelect(clientHd, packet.displayTitleIndex, packet.statTitleIndex);
+}
+
+void HubPacketHandler::HandlePacket_CQ_SelectBadge(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CQ_SelectBadge>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CQ_SelectBadge (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_SelectBadge>(packetData, packetSize));
+
+	const Cl::CQ_SelectBadge& packet = SafeCast<Cl::CQ_SelectBadge>(packetData, packetSize);
+	game->OnPlayerSelectBadge(clientHd, packet.badgeType);
 }

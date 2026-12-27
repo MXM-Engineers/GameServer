@@ -5920,5 +5920,67 @@ inline const char* PacketSerialize<Sv::SN_ProfileTitles>(const void* packetData,
 	return str.data();
 }
 
+template<>
+inline const char* PacketSerialize<Cl::CQ_SelectSkin>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_SelectSkin(%d, %d) :: {", Cl::CQ_SelectSkin::NET_ID, packetSize);
+	SER("	classType=%d", buff.Read<i32>());
+	SER("	skinIndex=%d", buff.Read<i32>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_CharacterSkinUnlock>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_CharacterSkinUnlock(%d, %d) :: {", Cl::CQ_CharacterSkinUnlock::NET_ID, packetSize);
+	SER("	classType=%d", buff.Read<i32>());
+	SER("	skinIndex=%d", buff.Read<i32>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_NpCharacterSkinUnlock>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_NpCharacterSkinUnlock(%d, %d) :: {", Cl::CQ_NpCharacterSkinUnlock::NET_ID, packetSize);
+	SerializeNpRecord(str, buff);
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_CharacterSkinSelect>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_CharacterSkinSelect(%d, %d) :: {", Sv::SA_CharacterSkinSelect::NET_ID, packetSize);
+	SER("	result=%u", buff.Read<u32>());
+	SER("	classType=%d", buff.Read<i32>());
+	SER("	skinIndex=%d", buff.Read<i32>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SN_CharacterSkinUnlock>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SN_CharacterSkinUnlock(%d, %d) :: {", Sv::SN_CharacterSkinUnlock::NET_ID, packetSize);
+	SER("	result=%u", buff.Read<u32>());
+	SER("	classType=%d", buff.Read<i32>());
+	SER("	skinIndex=%d", buff.Read<i32>());
+	SER("	bufCount=%u", buff.Read<u32>());
+	SER("}");
+	return str.data();
+}
+
 #undef SER_BEGIN
 #undef SER

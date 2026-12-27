@@ -142,6 +142,9 @@ struct HubGame
 	bool GrantTitle(ClientHandle clientHd, i32 titleIndex, const char* source);
 	bool GrantBadge(ClientHandle clientHd, u8 badgeType, u8 tierLevel, const char* source);
 	void RunTitleGmCommand(ClientHandle clientHd, const GmCommand& cmd);
+	void OnPlayerSelectSkin(ClientHandle clientHd, ClassType classType, SkinIndex skinIndex);
+	void OnPlayerSkinUnlock(ClientHandle clientHd, ClassType classType, SkinIndex skinIndex);
+	void OnPlayerNpSkinUnlock(ClientHandle clientHd, ClassType classType, SkinIndex skinIndex);
 	void OnPlayerSaveSettings(ClientHandle clientHd, u8 settingType, const u8* data, i32 size);
 	void OnPlayerCommunityStatusMessage(ClientHandle clientHd, const wchar* msg, i32 len);
 	void OnPlayerItemDelete(ClientHandle clientHd, InvenType invenType, ItemUID uid, u32 count);

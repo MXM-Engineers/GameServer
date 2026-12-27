@@ -28,6 +28,14 @@ static bool ParseFile(const wchar* dataDir, const wchar* relPath, XMLDocument* d
 	return true;
 }
 
+Path ServicePricePath(const char* clientLocale)
+{
+	Path path = L"/L10N/Locale/";
+	path.append_convert(clientLocale);
+	PathAppend(path, L"/Design/GAMEINFO/ServicePrice.xml");
+	return path;
+}
+
 static bool FindLevelUpCoin(const wchar* dataDir, ItemDocIndex* out)
 {
 	XMLDocument doc;
@@ -57,13 +65,13 @@ static bool FindLevelUpCoin(const wchar* dataDir, ItemDocIndex* out)
 	return true;
 }
 
-bool MasterUnlockRules::Load(const wchar* dataDir, const wchar* clientDataDir, const eastl::vector<MasterDoc>& masters)
+bool MasterUnlockRules::Load(const wchar* dataDir, const wchar* clientDataDir, const char* clientLocale, const eastl::vector<MasterDoc>& masters)
 {
 	prices.clear();
 	if(!FindLevelUpCoin(dataDir, &levelUpCoin)) return false;
 
 	XMLDocument doc;
-	if(!ParseFile(clientDataDir, L"/Design/GAMEINFO/ServicePrice.xml", &doc)) return false;
+	if(!ParseFile(clientDataDir, ServicePricePath(clientLocale).data(), &doc)) return false;
 	const XMLElement* root = doc.FirstChildElement("SERVICEPRICE_FILE");
 	const XMLElement* list = root ? root->FirstChildElement("ST_SERVICEPRICE") : nullptr;
 	if(!list) {
@@ -225,9 +233,9 @@ bool WriteMasterUnlock(GameStoreBackend& backend, AccountUID accountUID, const M
 	return backend.AddMaster(accountUID, plan.classType, at);
 }
 
-bool MasterUnlockRulesLoad(const wchar* dataDir, const wchar* clientDataDir, const eastl::vector<MasterDoc>& masters)
+bool MasterUnlockRulesLoad(const wchar* dataDir, const wchar* clientDataDir, const char* clientLocale, const eastl::vector<MasterDoc>& masters)
 {
-	return g_MasterUnlockRules.Load(dataDir, clientDataDir, masters);
+	return g_MasterUnlockRules.Load(dataDir, clientDataDir, clientLocale, masters);
 }
 
 const MasterUnlockRules& GetMasterUnlockRules()

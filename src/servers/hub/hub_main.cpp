@@ -8,6 +8,7 @@
 #include "guild.h"
 #include "master_unlock.h"
 #include "title.h"
+#include "skin.h"
 
 Server* g_Server = nullptr;
 Listener* g_Listener = nullptr;
@@ -55,11 +56,23 @@ int main(int argc, char** argv)
 	{
 		eastl::vector<MasterDoc> masters;
 		foreach_const(it, GetGameXmlContent().masters) {
-			masters.push_back(MasterDoc{ (u32)it->ID, it->classType });
+			MasterDoc doc;
+			doc.docIndex = (u32)it->ID;
+			doc.classType = it->classType;
+			doc.className = it->className.data();
+			masters.push_back(doc);
 		}
-		r = MasterUnlockRulesLoad(L"gamedata", clientDataDir.data(), masters);
+		r = MasterUnlockRulesLoad(L"gamedata", clientDataDir.data(), Config().ClientLocale, masters);
 		if(!r || !GetGameXmlContent().itemCatalogue.FindItem(GetMasterUnlockRules().levelUpCoin)) {
 			LOG("ERROR: failed to load the master unlock prices");
+			return 1;
+		}
+		r = SkinRulesLoad(clientDataDir.data(), Config().ClientLocale, masters);
+		foreach_const(it, GetSkinRules().skins) {
+			if(it->chipItem != ItemDocIndex::INVALID && !GetGameXmlContent().itemCatalogue.FindItem(it->chipItem)) r = false;
+		}
+		if(!r) {
+			LOG("ERROR: failed to load the skin prices");
 			return 1;
 		}
 	}

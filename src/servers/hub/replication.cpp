@@ -1217,6 +1217,25 @@ void HubReplication::SendTierRecord(ClientHandle clientHd, const PlayerProfile& 
 	SendPacket(clientHd, packet);
 }
 
+void HubReplication::SendCharacterSkinSelectResult(ClientHandle clientHd, ErrorType result, ClassType classType, SkinIndex skinIndex)
+{
+	PacketWriter<Sv::SA_CharacterSkinSelect> packet;
+	packet.Write<u32>((u32)result);
+	packet.Write<ClassType>(classType);
+	packet.Write<SkinIndex>(skinIndex);
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendCharacterSkinUnlock(ClientHandle clientHd, ErrorType result, ClassType classType, SkinIndex skinIndex)
+{
+	PacketWriter<Sv::SN_CharacterSkinUnlock> packet;
+	packet.Write<u32>((u32)result);
+	packet.Write<ClassType>(classType);
+	packet.Write<SkinIndex>(skinIndex);
+	packet.Write<u32>(0);
+	SendPacket(clientHd, packet);
+}
+
 void HubReplication::SendAccountDataLobby(ClientHandle clientHd, const Account& account, const SocialWire& social, const GuildLoginWire& guild)
 {
 	// SN_RegionServicePolicy

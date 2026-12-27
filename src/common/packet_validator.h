@@ -638,3 +638,9 @@ inline bool ValidatePacket<Cl::CQ_FriendRequestLeaderInfo>(const void* packetDat
 {
 	return ValidateSingleWideString(packetData, packetSize);
 }
+
+template<>
+inline bool ValidatePacket<Cl::CQ_NpCharacterSkinUnlock>(const void* packetData, i32 packetSize)
+{
+	return ValidateNpRecord(packetData, packetSize);
+}

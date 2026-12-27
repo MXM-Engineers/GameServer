@@ -22,6 +22,10 @@ struct SqliteGameStore: GameStoreBackend
 	bool SetAccountLevel(AccountUID accountUID, i32 level, i64 exp) override;
 	bool AddMaster(AccountUID accountUID, ClassType classType, i64 at) override;
 	bool ReadPlayerCard(AccountUID accountUID, PlayerCard* out) override;
+	bool AddTitle(AccountUID accountUID, i32 titleIndex, i64 at) override;
+	bool SetTitles(AccountUID accountUID, i32 displayTitle, i32 statTitle) override;
+	bool AddBadge(AccountUID accountUID, u8 badgeType, u8 tierLevel, i64 at) override;
+	bool SetBadge(AccountUID accountUID, u8 badgeType) override;
 
 	bool GrantCurrency(AccountUID accountUID, Currency currency, i64 amount, const LedgerNote& note) override;
 	bool SpendCurrency(AccountUID accountUID, Currency currency, i64 amount, const LedgerNote& note) override;
@@ -89,6 +93,7 @@ struct SqliteGameStore: GameStoreBackend
 private:
 	bool SeedMasters(AccountUID accountUID, i64 now, const ProfileSeed& seed);
 	bool LoadMasters(AccountUID accountUID, PlayerProfile* out);
+	bool LoadTitles(AccountUID accountUID, PlayerProfile* out);
 	bool LoadSettings(AccountUID accountUID, PlayerProfile* out);
 	bool SeedWallet(AccountUID accountUID, i64 now, const ProfileSeed& seed, PlayerProfile* out);
 	bool LoadWallet(AccountUID accountUID, PlayerProfile* out);

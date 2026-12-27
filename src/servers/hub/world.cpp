@@ -96,6 +96,10 @@ void WorldHub::Update(Time localTime_)
 		rfl.guildTag = actor.guildTag;
 		rfl.accountLevel = actor.accountLevel;
 		rfl.accountExp = actor.accountExp;
+		rfl.displayTitle = actor.displayTitle;
+		rfl.statTitle = actor.statTitle;
+		rfl.badgeType = actor.badgeType;
+		rfl.badgeTierLevel = actor.badgeTierLevel;
 
 		replication->FramePushPlayerActor(rfl);
 	}
@@ -185,6 +189,10 @@ WorldHub::ActorPlayer& WorldHub::SpawnPlayerSubActor(i32 clientID, ActorUID pare
 	actor.guildTag = parent->guildTag;
 	actor.accountLevel = parent->accountLevel;
 	actor.accountExp = parent->accountExp;
+	actor.displayTitle = parent->displayTitle;
+	actor.statTitle = parent->statTitle;
+	actor.badgeType = parent->badgeType;
+	actor.badgeTierLevel = parent->badgeTierLevel;
 
 	actorPlayerMap.emplace(actorUID, --actorPlayerList.end());
 	return actor;

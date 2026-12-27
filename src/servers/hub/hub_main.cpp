@@ -7,6 +7,7 @@
 #include "level.h"
 #include "guild.h"
 #include "master_unlock.h"
+#include "title.h"
 
 Server* g_Server = nullptr;
 Listener* g_Listener = nullptr;
@@ -61,6 +62,12 @@ int main(int argc, char** argv)
 			LOG("ERROR: failed to load the master unlock prices");
 			return 1;
 		}
+	}
+
+	r = TitleTableLoad(clientDataDir.data());
+	if(!r) {
+		LOG("ERROR: failed to load the title table");
+		return 1;
 	}
 
 	GuildLimits guildLimits;

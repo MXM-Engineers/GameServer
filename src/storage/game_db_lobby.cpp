@@ -48,3 +48,105 @@ bool SqliteGameStore::ReadPlayerCard(AccountUID accountUID, PlayerCard* out)
 	}
 	return true;
 }
+
+bool SqliteGameStore::LoadTitles(AccountUID accountUID, PlayerProfile* out)
+{
+	out->titles.clear();
+	out->badges.clear();
+
+	{
+		Statement select(db, "SELECT title_index FROM player_titles WHERE account_uid=?1 ORDER BY title_index");
+		select.BindInt(1, (u32)accountUID);
+		StepResult r;
+		while((r = select.Step()) == StepResult::ROW) {
+			out->titles.push_back((i32)select.ColumnInt(0));
+		}
+		if(r != StepResult::DONE) return false;
+	}
+
+	{
+		Statement select(db, "SELECT badge_type, tier_level FROM player_badges WHERE account_uid=?1 ORDER BY badge_type");
+		select.BindInt(1, (u32)accountUID);
+		StepResult r;
+		while((r = select.Step()) == StepResult::ROW) {
+			ProfileBadge badge;
+			badge.badgeType = (u8)select.ColumnInt(0);
+			badge.tierLevel = (u8)select.ColumnInt(1);
+			out->badges.push_back(badge);
+		}
+		if(r != StepResult::DONE) return false;
+	}
+
+	if((!IsNoTitle(out->displayTitle) && !out->OwnsTitle(out->displayTitle)) || (!IsNoTitle(out->statTitle) && !out->OwnsTitle(out->statTitle)) ||
+	   (out->badgeType != BADGE_TYPE_NONE && !out->FindBadge(out->badgeType))) {
+		LOG("ERROR(GameStore): account %u shows a title or badge it does not own (display=%d stat=%d badge=%u)", (u32)accountUID, out->displayTitle, out->statTitle, (u32)out->badgeType);
+		return false;
+	}
+	return true;
+}
+
+static bool OwnsTitleRow(Database& db, AccountUID accountUID, i32 titleIndex, bool* out)
+{
+	Statement select(db, "SELECT 1 FROM player_titles WHERE account_uid=?1 AND title_index=?2");
+	select.BindInt(1, (u32)accountUID);
+	select.BindInt(2, titleIndex);
+	const StepResult r = select.Step();
+	if(r == StepResult::FAILED) return false;
+	*out = r == StepResult::ROW;
+	return true;
+}
+
+bool SqliteGameStore::AddTitle(AccountUID accountUID, i32 titleIndex, i64 at)
+{
+	ASSERT(accountUID != AccountUID::INVALID);
+	if(titleIndex <= 0) return false;
+	Statement insert(db, "INSERT INTO player_titles(account_uid, title_index, acquired_at) SELECT ?1, ?2, ?3 WHERE EXISTS(SELECT 1 FROM players WHERE account_uid=?1) ON CONFLICT(account_uid, title_index) DO NOTHING");
+	insert.BindInt(1, (u32)accountUID);
+	insert.BindInt(2, titleIndex);
+	insert.BindInt(3, at);
+	return insert.Step() == StepResult::DONE && db.Changes() == 1;
+}
+
+bool SqliteGameStore::SetTitles(AccountUID accountUID, i32 displayTitle, i32 statTitle)
+{
+	ASSERT(accountUID != AccountUID::INVALID);
+	const i32 titles[2] = { displayTitle, statTitle };
+	for(i32 i = 0; i < 2; i++) {
+		if(IsNoTitle(titles[i])) continue;
+		bool owned = false;
+		if(!OwnsTitleRow(db, accountUID, titles[i], &owned) || !owned) return false;
+	}
+	Statement update(db, "UPDATE players SET display_title=?2, stat_title=?3 WHERE account_uid=?1");
+	update.BindInt(1, (u32)accountUID);
+	update.BindInt(2, displayTitle);
+	update.BindInt(3, statTitle);
+	return update.Step() == StepResult::DONE && db.Changes() == 1;
+}
+
+bool SqliteGameStore::AddBadge(AccountUID accountUID, u8 badgeType, u8 tierLevel, i64 at)
+{
+	ASSERT(accountUID != AccountUID::INVALID);
+	if(!IsBadgeType(badgeType)) return false;
+	Statement insert(db, "INSERT INTO player_badges(account_uid, badge_type, tier_level, acquired_at) SELECT ?1, ?2, ?3, ?4 WHERE EXISTS(SELECT 1 FROM players WHERE account_uid=?1) "
+		"ON CONFLICT(account_uid, badge_type) DO UPDATE SET tier_level=excluded.tier_level");
+	insert.BindInt(1, (u32)accountUID);
+	insert.BindInt(2, badgeType);
+	insert.BindInt(3, tierLevel);
+	insert.BindInt(4, at);
+	return insert.Step() == StepResult::DONE && db.Changes() == 1;
+}
+
+bool SqliteGameStore::SetBadge(AccountUID accountUID, u8 badgeType)
+{
+	ASSERT(accountUID != AccountUID::INVALID);
+	if(badgeType != BADGE_TYPE_NONE) {
+		Statement owned(db, "SELECT 1 FROM player_badges WHERE account_uid=?1 AND badge_type=?2");
+		owned.BindInt(1, (u32)accountUID);
+		owned.BindInt(2, badgeType);
+		if(owned.Step() != StepResult::ROW) return false;
+	}
+	Statement update(db, "UPDATE players SET badge_type=?2 WHERE account_uid=?1");
+	update.BindInt(1, (u32)accountUID);
+	update.BindInt(2, badgeType);
+	return update.Step() == StepResult::DONE && db.Changes() == 1;
+}

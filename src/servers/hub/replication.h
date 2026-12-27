@@ -155,6 +155,10 @@ struct HubReplication
 		WideString guildTag;
 		i32 accountLevel;
 		i64 accountExp;
+		i32 displayTitle = TITLE_NONE;
+		i32 statTitle = TITLE_NONE;
+		u8 badgeType = BADGE_TYPE_NONE;
+		u8 badgeTierLevel = 0;
 		i32 weaponID;
 		i32 additionnalOverHeatGauge;
 		i32 additionnalOverHeatGaugeRatio;
@@ -310,7 +314,7 @@ struct HubReplication
 	void FramePushJukebox(const ActorJukebox& actor);
 
 	void OnPlayerConnect(ClientHandle clientHd);
-	void SendLoadLobby(ClientHandle clientHd, MapIndex stageIndex);
+	void SendLoadLobby(ClientHandle clientHd, MapIndex stageIndex, i32 achievementScore);
 	void SetPlayerAsInGame(ClientHandle clientHd);
 	void SendCharacterInfo(ClientHandle clientHd, ActorUID actorUID, CreatureIndex docID, ClassType classType, i32 health, i32 healthMax);
 	void SendPlayerSetLeaderMaster(ClientHandle clientHd, ActorUID masterActorUID, ClassType classType, SkinIndex skinIndex);
@@ -330,6 +334,12 @@ struct HubReplication
 	void SendCharacterUnlockResult(ClientHandle clientHd, ErrorType result, u32 characterDocIndex);
 	void SendGetUserInfoResult(ClientHandle clientHd, ErrorType result, const UserInfoWire& info);
 	void SendFriendRequestLeaderInfoResult(ClientHandle clientHd, ErrorType result, const UserInfoWire& info);
+	void SendProfileTitles(ClientHandle clientHd, const PlayerProfile& profile);
+	void SendTitleSelectResult(ClientHandle clientHd, ErrorType result, i32 displayTitle, i32 statTitle);
+	void SendTitleAdd(ClientHandle clientHd, i32 titleIndex);
+	void SendSelectBadge(ClientHandle clientHd, u8 badgeType);
+	void SendAchievementScore(ClientHandle clientHd, i32 achievementScore);
+	void SendTierRecord(ClientHandle clientHd, const PlayerProfile& profile);
 	void SendMyGuild(ClientHandle clientHd, const WideString& tag, i64 dissolutionDate, bool firstTodayRollCall);
 	void SendGuildCreateResult(ClientHandle clientHd, ErrorType result, const WideString& name, const WideString& tag);
 	void SendGuildDissolveResult(ClientHandle clientHd, ErrorType result, i64 dissolutionDate);
@@ -462,6 +472,7 @@ private:
 	void UpdatePlayersLocalState();
 	void FrameDifference();
 
+	void SendPlayerStock(ClientHandle clientHd, const ActorPlayer& actor);
 	void SendActorPlayerSpawn(ClientHandle clientHd, const ActorPlayer& actor);
 	void SendActorNpcSpawn(ClientHandle clientHd, const ActorNpc& actor);
 	void SendJukeboxSpawn(ClientHandle clientHd, const ActorJukebox& actor);

@@ -223,6 +223,9 @@ enum class ErrorType: u32
 	AUTH_NOT_LOGIN = 93,
 	AUTH_WRONG_KEY = 95,
 	AUTH_WRONG_CONNECTION = 96,
+	TITLE_SELECT_FAIL = 103,
+	TITLE_SELECT_FAIL_TOO_OFTEN = 104,
+	TITLE_SELECT_FAIL_ON_LEAVE_PENALTY = 105,
 	INVENTORY_EXPAND_ALREADY_FULL = 121,
 	INVENTORY_EXPAND_NOT_ENOUGH_C_COIN = 123,
 	INVENTORY_EXPAND_NOT_ENOUGH_RON = 124,
@@ -1471,15 +1474,14 @@ POP_PACKED
 ASSERT_SIZE(CQ_SkillUpgradeIngame, 8);
 
 PUSH_PACKED
-struct CQ_UNKNOWN_60056
+struct CQ_TitleSelect
 {
 	enum { NET_ID = 60056 };
-	u32 sendTime; // 4 bytes
-	u32 virtualTime; // 4 bytes
-	u32 currentGvt; // 4 bytes
+	i32 displayTitleIndex;
+	i32 statTitleIndex;
 };
 POP_PACKED
-ASSERT_SIZE(CQ_UNKNOWN_60056, 12);
+ASSERT_SIZE(CQ_TitleSelect, 8);
 
 PUSH_PACKED
 struct CQ_UNKNOWN_60057
@@ -3059,26 +3061,25 @@ struct CQ_UNKNOWN_60238
 POP_PACKED
 
 PUSH_PACKED
-// Fired from City_Scene_OnEnter when the client enters the city scene (constant 0).
-struct CN_EnterCityScene
+// sent when the client enters the city, opens the title window or opens the first profile tab; answered by SA_TierRecord(62469)
+struct CQ_TierRecord
 {
 	enum { NET_ID = 60239 };
-	u8 unkZero; // 1 byte: always 0
+	u8 seasonId; // 1 byte: always 0
 };
 POP_PACKED
-ASSERT_SIZE(CN_EnterCityScene, 1);
+ASSERT_SIZE(CQ_TierRecord, 1);
 
 PUSH_PACKED
-// Sibling scene-entered notification for scene types 2/3 (dispatcher FUN_0080a20a:
-// type 1 -> CN_EnterCityScene(0), type 2 -> (0,1), type 3 -> (0,2)).
-struct CN_SceneEnter
+// sent for profile tabs 2 and 3 (dispatcher FUN_0080a20a: tab 1 -> CQ_TierRecord(0), tab 2 -> (0,1), tab 3 -> (0,2))
+struct CQ_TierStageRecord
 {
 	enum { NET_ID = 60240 };
-	u8 unkZero; // 1 byte: always 0
-	u8 sceneId; // 1 byte: 0-based scene id (observed 1 and 2)
+	u8 seasonId; // 1 byte: always 0
+	u8 pveStageType; // 1 byte: observed 1 and 2
 };
 POP_PACKED
-ASSERT_SIZE(CN_SceneEnter, 2);
+ASSERT_SIZE(CQ_TierStageRecord, 2);
 
 PUSH_PACKED
 struct CQ_UNKNOWN_60241

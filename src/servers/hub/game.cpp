@@ -1,5 +1,6 @@
 #include "game.h"
 #include "coordinator.h" // account data
+#include "title.h"
 #include "instance.h"
 #include <mxm/game_content.h>
 #include "config.h"
@@ -193,7 +194,7 @@ void HubGame::OnPlayerConnect(ClientHandle clientHd, Account* accountData)
 	LOG("[client%x] HubGame :: account %llu connected (%ls)", clientHd, (u64)accountData->UID, accountData->nickname.data());
 	if(TakeAccountReturningFromGame(accountData->nickname)) {
 		LOG("[client%x] HubGame :: back from a game, loading the lobby", clientHd);
-		replication.SendLoadLobby(clientHd, (MapIndex)Config().LobbyMap);
+		replication.SendLoadLobby(clientHd, (MapIndex)Config().LobbyMap, AchievementScoreOf(accountData->profile));
 	}
 }
 
@@ -345,6 +346,9 @@ void HubGame::OnPlayerGmCommand(ClientHandle clientHd, const wchar* text, i32 le
 	}
 	else if(cmd.name == L"guild") {
 		RunGuildGmCommand(clientHd, cmd);
+	}
+	else if(cmd.name == L"title" || cmd.name == L"badge") {
+		RunTitleGmCommand(clientHd, cmd);
 	}
 	else if(cmd.name == L"uselua") {
 		SendDbgMsg(clientHd, L"#uselua: this server has no Lua scripting.");
@@ -1141,6 +1145,7 @@ void HubGame::SpawnLeader(ClientHandle clientHd, ClassType classType, SkinIndex 
 	ASSERT(masterIt->second->classType == classType);
 
 	WorldHub::ActorPlayer& actor = world.SpawnPlayerActor(userID, classType, skinIndex, account->nickname.data(), account->guildTag.data());
+	ApplyShownTitle(account->profile, &actor);
 	actor.pos = pos;
 	actor.dir = dir;
 	actor.eye = eye;
@@ -1274,7 +1279,9 @@ void HubGame::SkipTutorialToTown(ClientHandle clientHd)
 
 void HubGame::OnPlayerReadyToLoad(ClientHandle clientHd)
 {
-	replication.SendLoadLobby(clientHd, (MapIndex)Config().LobbyMap);
+	const Account* account = playerAccountData[plidMap->Get(clientHd)];
+	ASSERT(account);
+	replication.SendLoadLobby(clientHd, (MapIndex)Config().LobbyMap, AchievementScoreOf(account->profile));
 }
 
 void HubGame::OnCreateParty(ClientHandle clientHd, EntrySystemID entry, StageType stageType)

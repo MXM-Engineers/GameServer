@@ -397,9 +397,9 @@ class ClientSerializer:
         print('    skillUpgradeId=%d' % p.read_u32())
         print('}')
     def serialize_60056(netid, p: common.PacketReader):
-        print('Cl_60056 {')
-        print('    field1=%d' % p.read_u32())
-        print('    field2=%d' % p.read_u32())
+        print('CQ_TitleSelect {')
+        print('    displayTitleIndex=%d' % p.read_i32())
+        print('    statTitleIndex=%d' % p.read_i32())
         print('}')
     def serialize_60060(netid, p: common.PacketReader):
         print('CQ_GearEquip {')
@@ -1143,13 +1143,13 @@ class ClientSerializer:
         print('    field1=%d' % p.read_u32())
         print('}')
     def serialize_60239(netid, p: common.PacketReader):
-        print('CN_EnterCityScene {')
-        print('    unkZero=%d' % p.read_u8())
+        print('CQ_TierRecord {')
+        print('    seasonId=%d' % p.read_u8())
         print('}')
     def serialize_60240(netid, p: common.PacketReader):
-        print('CN_SceneEnter {')
-        print('    unkZero=%d' % p.read_u8())
-        print('    sceneId=%d' % p.read_u8())
+        print('CQ_TierStageRecord {')
+        print('    seasonId=%d' % p.read_u8())
+        print('    pveStageType=%d' % p.read_u8())
         print('}')
     def serialize_60241(netid, p: common.PacketReader):
         print('Cl_60241 {')

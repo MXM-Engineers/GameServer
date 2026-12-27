@@ -9,6 +9,7 @@
 #include "config.h"
 #include "coordinator.h" // AccountData
 #include "game.h"
+#include "title.h"
 #include <mxm/game_content.h>
 
 
@@ -141,7 +142,7 @@ void HubReplication::OnPlayerConnect(ClientHandle clientHd)
 	playerLocalInfo[clientID].Reset();
 }
 
-void HubReplication::SendLoadLobby(ClientHandle clientHd, MapIndex stageIndex)
+void HubReplication::SendLoadLobby(ClientHandle clientHd, MapIndex stageIndex, i32 achievementScore)
 {
 	// SN_LoadCharacterStart
 	SendPacketData<Sv::SN_LoadCharacterStart>(clientHd, 0, nullptr);
@@ -212,16 +213,7 @@ void HubReplication::SendLoadLobby(ClientHandle clientHd, MapIndex stageIndex)
 		SendPacket(clientHd, packet);
 	}
 
-	// SN_AchieveInfo
-	{
-		PacketWriter<Sv::SN_AchieveInfo> packet;
-
-		packet.Write<u8>(1); // packetNum
-		packet.Write<i32>(800); // achievementScore
-		packet.Write<u16>(0); // achList_count
-
-		SendPacket(clientHd, packet);
-	}
+	SendAchievementScore(clientHd, achievementScore);
 
 	// SN_AchieveLatest
 	{
@@ -750,17 +742,12 @@ void HubReplication::SendAccountInfo(ClientHandle clientHd, const Account& accou
 	packet.Write<i32>(account.profile.lines[0]); // inventoryLineCountTab0
 	packet.Write<i32>(account.profile.lines[1]); // inventoryLineCountTab1
 	packet.Write<i32>(account.profile.lines[2]); // inventoryLineCountTab2
-#if 0
-	packet.Write<i32>(320080005);
-	packet.Write<i32>(320080005);
-#else
-	packet.Write<i32>(-1);
-	packet.Write<i32>(-1);
-#endif
+	packet.Write<i32>(account.profile.displayTitle);
+	packet.Write<i32>(account.profile.statTitle);
 	packet.Write<i32>(account.profile.lines[CONTAINER_WAREHOUSE]); // warehouseLineCount
 	packet.Write<i32>(account.profile.tutorialState); // tutorialState
 	packet.Write<i32>(3600); // masterGearDurability
-	packet.Write<u8>(0); // badgeType
+	packet.Write<u8>(account.profile.badgeType);
 
 	SendPacket(clientHd, packet);
 }
@@ -1163,6 +1150,73 @@ void HubReplication::SendFriendRequestLeaderInfoResult(ClientHandle clientHd, Er
 	SendPacket(clientHd, packet);
 }
 
+void HubReplication::SendProfileTitles(ClientHandle clientHd, const PlayerProfile& profile)
+{
+	PacketWriter<Sv::SN_ProfileTitles,2048> packet;
+	packet.Write<u16>((u16)profile.titles.size());
+	foreach_const(it, profile.titles) {
+		packet.Write<i32>(*it);
+	}
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendTitleSelectResult(ClientHandle clientHd, ErrorType result, i32 displayTitle, i32 statTitle)
+{
+	PacketWriter<Sv::SA_TitleSelect> packet;
+	packet.Write<u32>((u32)result);
+	packet.Write<i32>(displayTitle);
+	packet.Write<i32>(statTitle);
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendTitleAdd(ClientHandle clientHd, i32 titleIndex)
+{
+	PacketWriter<Sv::SN_TitleAdd> packet;
+	packet.Write<i32>(titleIndex);
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendSelectBadge(ClientHandle clientHd, u8 badgeType)
+{
+	PacketWriter<Sv::SA_SelectBadge> packet;
+	packet.Write<u8>(badgeType);
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendAchievementScore(ClientHandle clientHd, i32 achievementScore)
+{
+	PacketWriter<Sv::SN_AchieveInfo> packet;
+	packet.Write<u8>(1); // packetNum
+	packet.Write<i32>(achievementScore);
+	packet.Write<u16>(0); // achList_count
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendTierRecord(ClientHandle clientHd, const PlayerProfile& profile)
+{
+	const ProfileBadge* badge = profile.FindBadge(BADGE_TYPE_PVP_GOT);
+
+	PacketWriter<Sv::SA_TierRecord> packet;
+	packet.Write<u8>(0); // seasonId
+	packet.Write<i32>(0); // allTierWin
+	packet.Write<i32>(0); // allTierDraw
+	packet.Write<i32>(0); // allTierLose
+	packet.Write<i32>(0); // allTierLeave
+	packet.Write<u16>(badge ? 1 : 0); // stageRecordList_count
+	if(badge) {
+		packet.Write<u8>(BADGE_TYPE_PVP_GOT); // pveStageType
+		packet.Write<u8>(badge->tierLevel); // tierType
+		packet.Write<u16>(0); // tierPoint
+		packet.Write<u16>(0); // sectorId
+		packet.Write<u8>(0); // sectorRanking
+		packet.Write<i32>(0); // seasonalWin
+		packet.Write<i32>(0); // seasonalDraw
+		packet.Write<i32>(0); // seasonalLose
+		packet.Write<i32>(0); // seasonalLeave
+	}
+	SendPacket(clientHd, packet);
+}
+
 void HubReplication::SendAccountDataLobby(ClientHandle clientHd, const Account& account, const SocialWire& social, const GuildLoginWire& guild)
 {
 	// SN_RegionServicePolicy
@@ -1330,15 +1384,7 @@ void HubReplication::SendAccountDataLobby(ClientHandle clientHd, const Account& 
 		SendPacket(clientHd, packet);
 	}
 
-	// SN_ProfileTitles
-	{
-		PacketWriter<Sv::SN_ProfileTitles> packet;
-
-		packet.Write<u16>(1); // titles_count
-		packet.Write<i32>(320080004); // titles[0]
-
-		SendPacket(clientHd, packet);
-	}
+	SendProfileTitles(clientHd, account.profile);
 
 	SendProfileCharacterSkins(clientHd, account.profile);
 
@@ -1416,7 +1462,7 @@ void HubReplication::SendAccountDataLobby(ClientHandle clientHd, const Account& 
 	{
 		PacketWriter<Sv::SN_AchieveUpdate> packet;
 
-		packet.Write<i32>(800); // achievementScore
+		packet.Write<i32>(AchievementScoreOf(account.profile)); // achievementScore
 		packet.Write<i32>(300190005); // index
 		packet.Write<i32>(1); // type
 		packet.Write<u8>(0); // isCleared
@@ -2540,6 +2586,7 @@ void HubReplication::FrameDifference()
 
 	eastl::fixed_vector<eastl::pair<ActorUID,Frame::Transform>, 2048> tfToSendList;
 	eastl::fixed_vector<eastl::pair<ActorUID,Frame::ActionState>, 2048> atToSendList;
+	eastl::fixed_vector<const ActorPlayer*, 2048> stockToSendList;
 
 	// find if the position has changed since last frame
 	foreach(it, frameCur->actorUIDSet) {
@@ -2563,6 +2610,22 @@ void HubReplication::FrameDifference()
 
 						if(!prev.HasNotChanged(cur)) {
 							tfToSendList.emplace_back(actorUID, cur);
+						}
+					}
+
+					// title and badge
+					{
+						auto pp = framePrev->playerMap.find(actorUID);
+						ASSERT(pp != framePrev->playerMap.end());
+						const ActorPlayer& prev = *pp->second;
+
+						auto cp = frameCur->playerMap.find(actorUID);
+						ASSERT(cp != frameCur->playerMap.end());
+						const ActorPlayer& cur = *cp->second;
+
+						if(prev.displayTitle != cur.displayTitle || prev.statTitle != cur.statTitle ||
+						   prev.badgeType != cur.badgeType || prev.badgeTierLevel != cur.badgeTierLevel) {
+							stockToSendList.push_back(&cur);
 						}
 					}
 				}
@@ -2673,6 +2736,36 @@ void HubReplication::FrameDifference()
 			SendPacket(clientHd, packet);
 		}
 	}
+
+	foreach(it, stockToSendList) {
+		for(int clientID = 0; clientID < MAX_CLIENTS; clientID++) {
+			if(playerState[clientID] != PlayerState::IN_GAME) continue;
+
+			SendPlayerStock(playerClientHd[clientID], **it);
+		}
+	}
+}
+
+void HubReplication::SendPlayerStock(ClientHandle clientHd, const ActorPlayer& actor)
+{
+	const LocalActorID localActorID = GetLocalActorID(clientHd, actor.actorUID);
+	ASSERT(localActorID != LocalActorID::INVALID);
+
+	PacketWriter<Sv::SN_GamePlayerStock> packet;
+
+	packet.Write<LocalActorID>(localActorID); // playerID
+	packet.WriteStringObj(actor.name.data()); // name
+	packet.Write<ClassType>(actor.classType); // class_
+	packet.Write<i32>(actor.displayTitle);
+	packet.Write<i32>(actor.statTitle);
+	packet.Write<u8>(actor.badgeType);
+	packet.Write<u8>(actor.badgeTierLevel);
+	packet.WriteStringObj(actor.guildTag.data()); // guildTag
+	packet.Write<u8>(0); // vipLevel
+	packet.Write<u8>(0); // staffType
+	packet.Write<u8>(0); // isSubstituted
+
+	SendPacket(clientHd, packet);
 }
 
 void HubReplication::SendActorPlayerSpawn(ClientHandle clientHd, const ActorPlayer& actor)
@@ -2768,29 +2861,7 @@ void HubReplication::SendActorPlayerSpawn(ClientHandle clientHd, const ActorPlay
 		SendPacket(clientHd, packet);
 	}
 
-	// SN_GamePlayerStock
-	{
-		PacketWriter<Sv::SN_GamePlayerStock> packet;
-
-		packet.Write<LocalActorID>(localActorID); // playerID
-		packet.WriteStringObj(actor.name.data()); // name
-		packet.Write<ClassType>(actor.classType); // class_
-#if 0
-		packet.Write<i32>(320080005); // displayTitleIDX
-		packet.Write<i32>(320080005); // statTitleIDX
-#else // disable titles
-		packet.Write<i32>(-1); // displayTitleIDX
-		packet.Write<i32>(-1); // statTitleIDX
-#endif
-		packet.Write<u8>(0); // badgeType
-		packet.Write<u8>(0); // badgeTierLevel
-		packet.WriteStringObj(actor.guildTag.data()); // guildTag
-		packet.Write<u8>(0); // vipLevel
-		packet.Write<u8>(0); // staffType
-		packet.Write<u8>(0); // isSubstituted
-
-		SendPacket(clientHd, packet);
-	}
+	SendPlayerStock(clientHd, actor);
 
 	// SN_GamePlayerEquipWeapon
 	{

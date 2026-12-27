@@ -25,6 +25,32 @@ bool PlayerProfile::OwnsSkin(ClassType classType, SkinIndex skinIndex) const
 	return false;
 }
 
+bool PlayerProfile::OwnsTitle(i32 titleIndex) const
+{
+	foreach_const(it, titles) {
+		if(*it == titleIndex) return true;
+	}
+	return false;
+}
+
+const ProfileBadge* PlayerProfile::FindBadge(i32 badgeType) const
+{
+	foreach_const(it, badges) {
+		if(it->badgeType == badgeType) return &*it;
+	}
+	return nullptr;
+}
+
+bool IsBadgeType(i32 badgeType)
+{
+	return badgeType >= BADGE_TYPE_ACHIEVEMENT && badgeType <= BADGE_TYPE_NCSOFT && badgeType != BADGE_TYPE_MAX;
+}
+
+bool IsNoTitle(i32 titleIndex)
+{
+	return titleIndex == TITLE_NONE || titleIndex == 0;
+}
+
 SettingsSaveCheck PlayerProfile::CheckSettingsSave(i32 settingType, i32 size)
 {
 	if(settingType < 0 || settingType >= PROFILE_SETTINGS_SLOTS) return SettingsSaveCheck::BAD_SLOT;

@@ -3188,7 +3188,6 @@ inline const char* PacketSerialize<Sv::SN_DestroyEntity>(const void* packetData,
 }
 DEFAULT_SERIALIZE(Sv::SN_RegionServicePolicy);
 DEFAULT_SERIALIZE(Sv::SN_AllCharacterBaseData);
-DEFAULT_SERIALIZE(Sv::SN_ProfileTitles);
 DEFAULT_SERIALIZE(Sv::SN_ProfileCharacterSkinList);
 DEFAULT_SERIALIZE(Sv::SN_AccountExtraInfo);
 DEFAULT_SERIALIZE(Sv::SN_GuildChannelEnter);
@@ -5843,6 +5842,79 @@ inline const char* PacketSerialize<Sv::SA_FriendRequestLeaderInfo>(const void* p
 			buff.Read<u32>();
 		}
 		SER("	  (characterID=0x%x skillIndex=%u isUnlocked=%u isActivated=%u properties=%u)", characterID, skillIndex, unlocked, activated, props);
+	}
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_TitleSelect>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_TitleSelect(%d, %d) :: {", Cl::CQ_TitleSelect::NET_ID, packetSize);
+	SER("	displayTitleIndex=%d", buff.Read<i32>());
+	SER("	statTitleIndex=%d", buff.Read<i32>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Cl::CQ_SelectBadge>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("CQ_SelectBadge(%d, %d) :: {", Cl::CQ_SelectBadge::NET_ID, packetSize);
+	SER("	badgeType=%u", buff.Read<u8>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_TitleSelect>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_TitleSelect(%d, %d) :: {", Sv::SA_TitleSelect::NET_ID, packetSize);
+	SER("	Result=%u", buff.Read<u32>());
+	SER("	DisplayTitleIndex=%d", buff.Read<i32>());
+	SER("	StatTitleIndex=%d", buff.Read<i32>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SN_TitleAdd>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SN_TitleAdd(%d, %d) :: {", Sv::SN_TitleAdd::NET_ID, packetSize);
+	SER("	NewTitleIndex=%d", buff.Read<i32>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SA_SelectBadge>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SA_SelectBadge(%d, %d) :: {", Sv::SA_SelectBadge::NET_ID, packetSize);
+	SER("	badgeType=%u", buff.Read<u8>());
+	SER("}");
+	return str.data();
+}
+
+template<>
+inline const char* PacketSerialize<Sv::SN_ProfileTitles>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+	SER("SN_ProfileTitles(%d, %d) :: {", Sv::SN_ProfileTitles::NET_ID, packetSize);
+	const u16 count = buff.Read<u16>();
+	SER("	titles=%u", count);
+	for(i32 i = 0; i < count; i++) {
+		SER("	  %d", buff.Read<i32>());
 	}
 	SER("}");
 	return str.data();

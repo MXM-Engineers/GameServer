@@ -726,6 +726,8 @@ struct GameStoreBackend
 	virtual bool SetTitles(AccountUID accountUID, i32 displayTitle, i32 statTitle) = 0;
 	virtual bool AddBadge(AccountUID accountUID, u8 badgeType, u8 tierLevel, i64 at) = 0;
 	virtual bool SetBadge(AccountUID accountUID, u8 badgeType) = 0;
+	virtual bool AddSkin(AccountUID accountUID, ClassType classType, SkinIndex skinIndex, i64 at) = 0;
+	virtual bool SetMasterSkin(AccountUID accountUID, ClassType classType, SkinIndex skinIndex) = 0;
 
 	virtual bool GrantCurrency(AccountUID accountUID, Currency currency, i64 amount, const LedgerNote& note) = 0;
 	virtual bool SpendCurrency(AccountUID accountUID, Currency currency, i64 amount, const LedgerNote& note) = 0;

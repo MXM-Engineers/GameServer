@@ -9,6 +9,7 @@
 #include <servers/hub/guild_rank.h>
 #include <servers/hub/master_unlock.h>
 #include <servers/hub/title.h>
+#include <servers/hub/skin.h>
 #include <EASTL/vector.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -5206,7 +5207,16 @@ static eastl::vector<MasterDoc> TestMasterDocs()
 {
 	eastl::vector<MasterDoc> docs;
 	for(i32 c = 1; c <= 40; c++) {
-		docs.push_back(MasterDoc{ (u32)(100000000 + c), (ClassType)c });
+		static const char* const NAMES[] = { "STRIKER", "ARTILLERY", "ASSASSIN", "ELECTRO", "DEFENDER", "SNIPER", "DEATHKNIGHT", "DESTROYER", "MECHANIC", "SOULMASTER",
+			"DOUBLEGUN", "JINSEOYEON", "KROMEDE", "RODMASTER", "PHOTOG", "ICEQUEEN", "MAGICGIRL", "POHWARAN", "BOOMERANG", "SLIME", "MONDOZAX", "LILU", "EFREET",
+			"SHADOWHUNTER", "RYTLOCK", "CATTHECAT", "RNB", "BATTER", "ANDROA", "ANDROB", "ATTACKER", "BOXER", "SHUGOTRADER", "NAGA", "LAUNCHER", "STATESMAN",
+			"YURI", "ESPER", "PRIEST", "GHOSTWIDOW" };
+		MasterDoc doc;
+		doc.docIndex = (u32)(100000000 + c);
+		doc.classType = (ClassType)c;
+		doc.className = "CLASS_TYPE_";
+		doc.className += NAMES[c - 1];
+		docs.push_back(doc);
 	}
 	return docs;
 }
@@ -5218,17 +5228,18 @@ static void TestMasterUnlockRulesFromGamedata(const wchar* clientDataDir)
 	CHECK(g_MasterUnlockRules.levelUpCoin == (ItemDocIndex)LEVEL_UP_COIN);
 	CHECK(g_MasterUnlockRules.prices.size() == 40);
 	const MasterPrice* striker = g_MasterUnlockRules.Find(100000001);
-	CHECK(striker && striker->classType == ClassType::STRIKER && striker->levelUpCoinCost == 8 && striker->ccoinCost == 1890);
+	CHECK(striker && striker->classType == ClassType::STRIKER && striker->levelUpCoinCost == 6 && striker->ccoinCost == 1890);
 	const MasterPrice* assassin = g_MasterUnlockRules.Find(100000003);
 	CHECK(assassin && assassin->levelUpCoinCost == 0 && assassin->ccoinCost == 0);
 	const MasterPrice* widow = g_MasterUnlockRules.Find(100000040);
-	CHECK(widow && widow->classType == ClassType::GHOSTWIDOW && widow->levelUpCoinCost == 8 && widow->ccoinCost == 5980);
+	CHECK(widow && widow->classType == ClassType::GHOSTWIDOW && widow->levelUpCoinCost == 18 && widow->ccoinCost == 5980);
 	CHECK(!g_MasterUnlockRules.Find(100000041) && !g_MasterUnlockRules.Find(0));
 
 	eastl::vector<MasterDoc> fewer = TestMasterDocs();
 	fewer.pop_back();
 	MasterUnlockRules partial;
-	CHECK(!partial.Load(L"gamedata", clientDataDir, fewer));
+	CHECK(!partial.Load(L"gamedata", clientDataDir, "USA", fewer));
+	CHECK(!partial.Load(L"gamedata", clientDataDir, "NONE", TestMasterDocs()));
 }
 
 static void GrantLevelUpCoins(SqliteGameStore& backend, AccountUID uid, PlayerProfile* profile, i32 count)
@@ -5257,47 +5268,47 @@ static void TestMasterUnlockInStore()
 	CHECK(PlanMasterUnlock(g_MasterUnlockRules, profile, 100000001, 0, &plan) == ErrorType::CHARACTER_UNLOCK_NOT_ENOUGH_LEVELUPCOIN);
 	CHECK(plan.classType == ClassType::NONE && plan.spent.empty());
 
-	GrantLevelUpCoins(backend, uid, &profile, 7);
+	GrantLevelUpCoins(backend, uid, &profile, 5);
 	CHECK(PlanMasterUnlock(g_MasterUnlockRules, profile, 100000001, 0, &plan) == ErrorType::CHARACTER_UNLOCK_NOT_ENOUGH_LEVELUPCOIN);
-	GrantLevelUpCoins(backend, uid, &profile, 3);
-	CHECK(CountInventoryItems(profile, (ItemDocIndex)LEVEL_UP_COIN) == 10);
+	GrantLevelUpCoins(backend, uid, &profile, 2);
+	CHECK(CountInventoryItems(profile, (ItemDocIndex)LEVEL_UP_COIN) == 7);
 
 	PlayerProfile tutorial = profile;
 	tutorial.tutorialState = TUTORIAL_STATE_PVE_PENDING;
 	CHECK(PlanMasterUnlock(g_MasterUnlockRules, tutorial, 100000001, 0, &plan) == ErrorType::CHARACTER_UNLOCK_TUTORIAL_NOT_COMPLETED);
 
 	CHECK(PlanMasterUnlock(g_MasterUnlockRules, profile, 100000001, 0, &plan) == ErrorType::SUCCESS);
-	CHECK(plan.classType == ClassType::STRIKER && plan.cost == 8 && plan.spent.size() == 1 && plan.taken.size() == 1);
-	CHECK(plan.spent.size() == 1 && plan.spent[0].count == 2 && plan.taken[0] == 8);
+	CHECK(plan.classType == ClassType::STRIKER && plan.cost == 6 && plan.spent.size() == 1 && plan.taken.size() == 1);
+	CHECK(plan.spent.size() == 1 && plan.spent[0].count == 1 && plan.taken[0] == 6);
 
 	const i64 ledgerBefore = CountLedger(backend, uid);
 	ApplyMasterUnlock(&profile, plan);
 	CHECK(profile.masters.size() == 3 && profile.masters[0].classType == ClassType::STRIKER && profile.masters[0].skinIndex == SkinIndex::DEFAULT);
 	CHECK(profile.OwnsSkin(ClassType::STRIKER, SkinIndex::DEFAULT));
-	CHECK(CountInventoryItems(profile, (ItemDocIndex)LEVEL_UP_COIN) == 2);
+	CHECK(CountInventoryItems(profile, (ItemDocIndex)LEVEL_UP_COIN) == 1);
 	CHECK(InJob(backend, [&]() { return WriteMasterUnlock(backend, uid, plan, 4000); }));
 	CHECK(CountLedger(backend, uid) == ledgerBefore + 1);
 	LedgerRow last = {};
 	CHECK(LastLedger(backend, uid, &last));
-	CHECK(last.asset == (i64)LedgerAsset::ITEM && last.reason == (i64)AssetChangeReason::CHARACTER_UNLOCK && last.docIndex == LEVEL_UP_COIN && last.quantity == 8 && last.delta == -8);
+	CHECK(last.asset == (i64)LedgerAsset::ITEM && last.reason == (i64)AssetChangeReason::CHARACTER_UNLOCK && last.docIndex == LEVEL_UP_COIN && last.quantity == 6 && last.delta == -6);
 
 	PlayerProfile reloaded;
 	CHECK(LoadIn(backend, uid, RetailSeed(), &reloaded));
 	CHECK(reloaded.masters.size() == 3 && reloaded.FindMaster(ClassType::STRIKER) && reloaded.FindMaster(ClassType::STRIKER)->skinIndex == SkinIndex::DEFAULT);
 	CHECK(reloaded.OwnsSkin(ClassType::STRIKER, SkinIndex::DEFAULT) && reloaded.skins.size() == 3);
-	CHECK(CountInventoryItems(reloaded, (ItemDocIndex)LEVEL_UP_COIN) == 2);
+	CHECK(CountInventoryItems(reloaded, (ItemDocIndex)LEVEL_UP_COIN) == 1);
 	CHECK(SetLeaderIn(backend, uid, ClassType::STRIKER, SkinIndex::DEFAULT));
 
 	CHECK(PlanMasterUnlock(g_MasterUnlockRules, reloaded, 100000001, 0, &plan) == ErrorType::CHARACTER_UNLOCK_FAILURE);
 	CHECK(PlanMasterUnlock(g_MasterUnlockRules, reloaded, 100000002, 0, &plan) == ErrorType::CHARACTER_UNLOCK_NOT_ENOUGH_LEVELUPCOIN);
 
-	GrantLevelUpCoins(backend, uid, &reloaded, 6);
+	GrantLevelUpCoins(backend, uid, &reloaded, 1);
 	CHECK(PlanMasterUnlock(g_MasterUnlockRules, reloaded, 100000002, 0, &plan) == ErrorType::SUCCESS);
 	MasterUnlockPlan clash = plan;
 	clash.classType = ClassType::STRIKER;
 	CHECK(!InJob(backend, [&]() { return WriteMasterUnlock(backend, uid, clash, 4100); }));
 	CHECK(LoadIn(backend, uid, RetailSeed(), &profile));
-	CHECK(CountInventoryItems(profile, (ItemDocIndex)LEVEL_UP_COIN) == 8 && profile.masters.size() == 3);
+	CHECK(CountInventoryItems(profile, (ItemDocIndex)LEVEL_UP_COIN) == 2 && profile.masters.size() == 3);
 
 	CHECK(InJob(backend, [&]() { return WriteMasterUnlock(backend, uid, plan, 4200); }));
 	CHECK(LoadIn(backend, uid, RetailSeed(), &profile));
@@ -5430,6 +5441,122 @@ static void TestTitlesInStore()
 	backend.Close();
 }
 
+static SkinRules g_SkinRules;
+static const u32 SKIN_CHIP_RARE = 138000904;
+
+static void TestSkinRulesFromGamedata()
+{
+	CHECK(g_SkinRules.skins.size() > 100);
+	const SkinInfo* base = g_SkinRules.Find(ClassType::STRIKER, SkinIndex::DEFAULT);
+	CHECK(base && base->key == "SKIN_STRIKER_01" && base->purchase && base->chipItem == ItemDocIndex::INVALID && base->ncoinPrice == 0);
+	const SkinInfo* cash = g_SkinRules.Find(ClassType::STRIKER, (SkinIndex)2);
+	CHECK(cash && cash->key == "SKIN_STRIKER_02" && cash->ncoinPrice == 3980 && cash->chipItem == ItemDocIndex::INVALID);
+	const SkinInfo* chip = g_SkinRules.Find(ClassType::ARTILLERY, (SkinIndex)2);
+	CHECK(chip && chip->key == "SKIN_ARTILLERY_02" && chip->chipItem == (ItemDocIndex)SKIN_CHIP_RARE && chip->chipPrice == 4);
+	const SkinInfo* assassin = g_SkinRules.Find(ClassType::ASSASSIN, (SkinIndex)1);
+	CHECK(assassin && assassin->key == "SKIN_ASSASSIN_03" && assassin->chipItem == (ItemDocIndex)138000903 && assassin->chipPrice == 6);
+	i32 chips = 0;
+	foreach_const(it, g_SkinRules.skins) {
+		if(it->chipItem != ItemDocIndex::INVALID) {
+			chips++;
+			CHECK(g_Catalogue.FindItem(it->chipItem) != nullptr);
+		}
+	}
+	CHECK(chips == 19);
+	CHECK(!g_SkinRules.Find(ClassType::STRIKER, (SkinIndex)99));
+}
+
+static void TestSkinsInStore()
+{
+	SqliteGameStore backend;
+	CHECK(backend.Open(":memory:"));
+	const AccountUID uid = AccountUID(181);
+	PlayerProfile profile;
+	CHECK(LoadIn(backend, uid, RetailSeed(), &profile));
+
+	CHECK(CheckSkinSelect(g_SkinRules, profile, ClassType::ASSASSIN, SkinIndex::DEFAULT) == ErrorType::SUCCESS);
+	CHECK(CheckSkinSelect(g_SkinRules, profile, ClassType::ASSASSIN, (SkinIndex)99) == ErrorType::CHARACTER_SKIN_SELECT_INVALID_DATA);
+	CHECK(CheckSkinSelect(g_SkinRules, profile, ClassType::ARTILLERY, SkinIndex::DEFAULT) == ErrorType::CHARACTER_SKIN_SELECT_LOCKED_CHARACTER);
+	CHECK(CheckSkinSelect(g_SkinRules, profile, ClassType::ASSASSIN, (SkinIndex)1) == ErrorType::CHARACTER_SKIN_SELECT_LOCKED_SKIN);
+
+	SkinUnlockPlan plan;
+	CHECK(PlanSkinUnlock(g_SkinRules, profile, ClassType::ASSASSIN, (SkinIndex)99, &plan) == ErrorType::CHARACTER_SKIN_UNLOCK_INVALID_DATA);
+	CHECK(PlanSkinUnlock(g_SkinRules, profile, ClassType::ARTILLERY, (SkinIndex)2, &plan) == ErrorType::CHARACTER_SKIN_UNLOCK_LOCKED_CHARACTER);
+	CHECK(PlanSkinUnlock(g_SkinRules, profile, ClassType::ASSASSIN, SkinIndex::DEFAULT, &plan) == ErrorType::CHARACTER_SKIN_UNLOCK_ALREADY_UNLOCKED);
+	CHECK(PlanSkinUnlock(g_SkinRules, profile, ClassType::ASSASSIN, (SkinIndex)1, &plan) == ErrorType::CHARACTER_SKIN_UNLOCK_NOT_ENOUGH_SKINSTONE);
+	const SkinInfo* cashOnly = nullptr;
+	foreach_const(it, g_SkinRules.skins) {
+		if(it->classType == ClassType::ASSASSIN && it->chipItem == ItemDocIndex::INVALID && it->purchase && it->skinIndex != SkinIndex::DEFAULT) cashOnly = &*it;
+	}
+	CHECK(cashOnly && PlanSkinUnlock(g_SkinRules, profile, ClassType::ASSASSIN, cashOnly->skinIndex, &plan) == ErrorType::CHARACTER_SKIN_UNLOCK_NOT_ENOUGH_BM);
+	const i32 cashPrice = cashOnly->ncoinPrice;
+	CHECK(cashPrice > 0);
+	const i64 ccoinToGrant = cashPrice + 7 - profile.ccoin;
+	LedgerNote ccoinNote;
+	ccoinNote.reason = AssetChangeReason::BUILDER_COMMAND;
+	ccoinNote.at = 2000;
+	profile.Grant(Currency::CCOIN, ccoinToGrant);
+	CHECK(InJob(backend, [&]() { return backend.GrantCurrency(uid, Currency::CCOIN, ccoinToGrant, ccoinNote); }));
+	CHECK(PlanSkinUnlock(g_SkinRules, profile, ClassType::ASSASSIN, cashOnly->skinIndex, &plan) == ErrorType::SUCCESS);
+	CHECK(plan.payCCoin && plan.cost == cashPrice && plan.spent.empty());
+	ApplySkinUnlock(&profile, plan);
+	CHECK(profile.ccoin == 7 && profile.OwnsSkin(ClassType::ASSASSIN, cashOnly->skinIndex));
+	CHECK(InJob(backend, [&]() { return WriteSkinUnlock(backend, uid, plan, 2001); }));
+	CHECK(!InJob(backend, [&]() { return WriteSkinUnlock(backend, uid, plan, 2002); }));
+	PlayerProfile paid;
+	CHECK(LoadIn(backend, uid, RetailSeed(), &paid));
+	CHECK(paid.ccoin == 7 && paid.OwnsSkin(ClassType::ASSASSIN, cashOnly->skinIndex));
+	const SkinIndex paidSkin = cashOnly->skinIndex;
+
+	eastl::vector<ProfileItem> added;
+	eastl::vector<ItemStackGrow> grown;
+	CHECK(PlanItemGrant(g_Catalogue, profile, (ItemDocIndex)138000903, 11, backend.itemUIDs, &added, &grown) == ErrorType::SUCCESS);
+	ApplyItemGrant(&profile, added, grown);
+	CHECK(InJob(backend, [&]() { return WriteItemGrant(backend, uid, added, grown, AssetChangeReason::BUILDER_COMMAND, 3000); }));
+
+	CHECK(PlanSkinUnlock(g_SkinRules, profile, ClassType::ASSASSIN, (SkinIndex)1, &plan) == ErrorType::SUCCESS);
+	CHECK(plan.cost == 6 && plan.spent.size() == 1 && plan.spent[0].count == 5 && plan.taken[0] == 6);
+	ApplySkinUnlock(&profile, plan);
+	CHECK(profile.OwnsSkin(ClassType::ASSASSIN, (SkinIndex)1) && CountInventoryItems(profile, (ItemDocIndex)138000903) == 5);
+	CHECK(InJob(backend, [&]() { return WriteSkinUnlock(backend, uid, plan, 4000); }));
+	LedgerRow last = {};
+	CHECK(LastLedger(backend, uid, &last));
+	CHECK(last.reason == (i64)AssetChangeReason::SKIN_UNLOCK && last.docIndex == 138000903 && last.quantity == 6);
+
+	SkinUnlockPlan freePlan;
+	const i64 ledgerBeforeFree = CountLedger(backend, uid);
+	CHECK(PlanSkinUnlock(g_SkinRules, profile, ClassType::LAUNCHER, (SkinIndex)3, &freePlan) == ErrorType::SUCCESS);
+	CHECK(freePlan.cost == 0 && !freePlan.payCCoin && freePlan.spent.empty());
+	ApplySkinUnlock(&profile, freePlan);
+	CHECK(profile.OwnsSkin(ClassType::LAUNCHER, (SkinIndex)3));
+	CHECK(InJob(backend, [&]() { return WriteSkinUnlock(backend, uid, freePlan, 4000); }));
+	CHECK(CountLedger(backend, uid) == ledgerBeforeFree);
+	CHECK(!InJob(backend, [&]() { return WriteSkinUnlock(backend, uid, plan, 4001); }));
+
+	CHECK(CheckSkinSelect(g_SkinRules, profile, ClassType::ASSASSIN, (SkinIndex)1) == ErrorType::SUCCESS);
+	ApplySkinSelect(&profile, ClassType::ASSASSIN, (SkinIndex)1);
+	CHECK(profile.FindMaster(ClassType::ASSASSIN)->skinIndex == (SkinIndex)1 && profile.leaderSkin == SkinIndex::DEFAULT);
+	CHECK(InJob(backend, [&]() { return backend.SetMasterSkin(uid, ClassType::ASSASSIN, (SkinIndex)1); }));
+	CHECK(!InJob(backend, [&]() { return backend.SetMasterSkin(uid, ClassType::ASSASSIN, (SkinIndex)99); }));
+	CHECK(profile.OwnsSkin(ClassType::ASSASSIN, paidSkin));
+	CHECK(!InJob(backend, [&]() { return backend.SetMasterSkin(uid, ClassType::ARTILLERY, SkinIndex::DEFAULT); }));
+	CHECK(!InJob(backend, [&]() { return backend.AddSkin(uid, ClassType::ARTILLERY, (SkinIndex)2, 1); }));
+
+	PlayerProfile reloaded;
+	CHECK(LoadIn(backend, uid, RetailSeed(), &reloaded));
+	CHECK(reloaded.OwnsSkin(ClassType::ASSASSIN, (SkinIndex)1) && reloaded.FindMaster(ClassType::ASSASSIN)->skinIndex == (SkinIndex)1);
+	CHECK(reloaded.leaderClass == ClassType::LAUNCHER && reloaded.leaderSkin == SkinIndex::DEFAULT);
+	CHECK(CountInventoryItems(reloaded, (ItemDocIndex)138000903) == 5);
+
+	CHECK(SetLeaderIn(backend, uid, ClassType::ASSASSIN, (SkinIndex)1));
+	CHECK(InJob(backend, [&]() { return backend.SetMasterSkin(uid, ClassType::ASSASSIN, SkinIndex::DEFAULT); }));
+	CHECK(LoadIn(backend, uid, RetailSeed(), &reloaded));
+	CHECK(reloaded.leaderClass == ClassType::ASSASSIN && reloaded.leaderSkin == SkinIndex::DEFAULT && reloaded.FindMaster(ClassType::ASSASSIN)->skinIndex == SkinIndex::DEFAULT);
+	ApplySkinSelect(&reloaded, ClassType::ASSASSIN, (SkinIndex)1);
+	CHECK(reloaded.leaderSkin == (SkinIndex)1);
+	backend.Close();
+}
+
 int main(int argc, char** argv)
 {
 	PlatformInit();
@@ -5548,7 +5675,7 @@ int main(int argc, char** argv)
 	TestGuildPvpRulesFromGamedata();
 	TestGuildPvpResultInStore();
 
-	if(!g_MasterUnlockRules.Load(L"gamedata", clientDataDir.data(), TestMasterDocs())) {
+	if(!g_MasterUnlockRules.Load(L"gamedata", clientDataDir.data(), "USA", TestMasterDocs())) {
 		LOG("FAILED: master unlock prices did not load from gamedata and '%s' (run from build/)", clientData);
 		return 1;
 	}
@@ -5562,6 +5689,13 @@ int main(int argc, char** argv)
 	}
 	TestTitleTableFromGamedata();
 	TestTitlesInStore();
+
+	if(!g_SkinRules.Load(clientDataDir.data(), "USA", TestMasterDocs())) {
+		LOG("FAILED: skin rules did not load from '%s'", clientData);
+		return 1;
+	}
+	TestSkinRulesFromGamedata();
+	TestSkinsInStore();
 
 	if(failures > 0) {
 		LOG("test_game_store: %d check(s) failed", failures);

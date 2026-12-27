@@ -26,6 +26,8 @@ struct SqliteGameStore: GameStoreBackend
 	bool SetTitles(AccountUID accountUID, i32 displayTitle, i32 statTitle) override;
 	bool AddBadge(AccountUID accountUID, u8 badgeType, u8 tierLevel, i64 at) override;
 	bool SetBadge(AccountUID accountUID, u8 badgeType) override;
+	bool AddSkin(AccountUID accountUID, ClassType classType, SkinIndex skinIndex, i64 at) override;
+	bool SetMasterSkin(AccountUID accountUID, ClassType classType, SkinIndex skinIndex) override;
 
 	bool GrantCurrency(AccountUID accountUID, Currency currency, i64 amount, const LedgerNote& note) override;
 	bool SpendCurrency(AccountUID accountUID, Currency currency, i64 amount, const LedgerNote& note) override;

@@ -91,6 +91,9 @@ void HubPacketHandler::OnNewPacket(ClientHandle clientHd, const NetHeader& heade
 		HANDLE_CASE(CQ_FriendRequestLeaderInfo);
 		HANDLE_CASE(CQ_TitleSelect);
 		HANDLE_CASE(CQ_SelectBadge);
+		HANDLE_CASE(CQ_SelectSkin);
+		HANDLE_CASE(CQ_CharacterSkinUnlock);
+		HANDLE_CASE(CQ_NpCharacterSkinUnlock);
 		HANDLE_CASE(CN_GamePlayerSyncActionStateOnly);
 		HANDLE_CASE(CQ_JukeboxQueueSong);
 		HANDLE_CASE(CQ_WhisperSend);
@@ -1134,4 +1137,43 @@ void HubPacketHandler::HandlePacket_CQ_SelectBadge(ClientHandle clientHd, const 
 
 	const Cl::CQ_SelectBadge& packet = SafeCast<Cl::CQ_SelectBadge>(packetData, packetSize);
 	game->OnPlayerSelectBadge(clientHd, packet.badgeType);
+}
+
+void HubPacketHandler::HandlePacket_CQ_SelectSkin(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CQ_SelectSkin>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CQ_SelectSkin (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_SelectSkin>(packetData, packetSize));
+
+	const Cl::CQ_SelectSkin& packet = SafeCast<Cl::CQ_SelectSkin>(packetData, packetSize);
+	game->OnPlayerSelectSkin(clientHd, packet.classType, packet.skinIndex);
+}
+
+void HubPacketHandler::HandlePacket_CQ_CharacterSkinUnlock(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CQ_CharacterSkinUnlock>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CQ_CharacterSkinUnlock (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_CharacterSkinUnlock>(packetData, packetSize));
+
+	const Cl::CQ_CharacterSkinUnlock& packet = SafeCast<Cl::CQ_CharacterSkinUnlock>(packetData, packetSize);
+	game->OnPlayerSkinUnlock(clientHd, packet.classType, packet.skinIndex);
+}
+
+void HubPacketHandler::HandlePacket_CQ_NpCharacterSkinUnlock(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CQ_NpCharacterSkinUnlock>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CQ_NpCharacterSkinUnlock (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CQ_NpCharacterSkinUnlock>(packetData, packetSize));
+
+	ConstBuffer buff(packetData, packetSize);
+	buff.ReadRaw(sizeof(u32) + sizeof(u32) + sizeof(u64) + sizeof(u16));
+	const ClassType classType = buff.Read<ClassType>();
+	const SkinIndex skinIndex = buff.Read<SkinIndex>();
+	game->OnPlayerNpSkinUnlock(clientHd, classType, skinIndex);
 }

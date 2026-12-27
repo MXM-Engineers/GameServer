@@ -340,6 +340,8 @@ struct HubReplication
 	void SendSelectBadge(ClientHandle clientHd, u8 badgeType);
 	void SendAchievementScore(ClientHandle clientHd, i32 achievementScore);
 	void SendTierRecord(ClientHandle clientHd, const PlayerProfile& profile);
+	void SendCharacterSkinSelectResult(ClientHandle clientHd, ErrorType result, ClassType classType, SkinIndex skinIndex);
+	void SendCharacterSkinUnlock(ClientHandle clientHd, ErrorType result, ClassType classType, SkinIndex skinIndex);
 	void SendMyGuild(ClientHandle clientHd, const WideString& tag, i64 dissolutionDate, bool firstTodayRollCall);
 	void SendGuildCreateResult(ClientHandle clientHd, ErrorType result, const WideString& name, const WideString& tag);
 	void SendGuildDissolveResult(ClientHandle clientHd, ErrorType result, i64 dissolutionDate);

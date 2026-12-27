@@ -150,3 +150,43 @@ bool SqliteGameStore::SetBadge(AccountUID accountUID, u8 badgeType)
 	update.BindInt(2, badgeType);
 	return update.Step() == StepResult::DONE && db.Changes() == 1;
 }
+
+bool SqliteGameStore::AddSkin(AccountUID accountUID, ClassType classType, SkinIndex skinIndex, i64 at)
+{
+	ASSERT(accountUID != AccountUID::INVALID);
+	if((i32)skinIndex < 0) return false;
+	Statement insert(db, "INSERT INTO player_skins(account_uid, class_type, skin_index, unlocked_at) SELECT ?1, ?2, ?3, ?4 WHERE EXISTS(SELECT 1 FROM player_masters WHERE account_uid=?1 AND class_type=?2) "
+		"ON CONFLICT(account_uid, class_type, skin_index) DO NOTHING");
+	insert.BindInt(1, (u32)accountUID);
+	insert.BindInt(2, (i32)classType);
+	insert.BindInt(3, (i32)skinIndex);
+	insert.BindInt(4, at);
+	return insert.Step() == StepResult::DONE && db.Changes() == 1;
+}
+
+bool SqliteGameStore::SetMasterSkin(AccountUID accountUID, ClassType classType, SkinIndex skinIndex)
+{
+	ASSERT(accountUID != AccountUID::INVALID);
+
+	{
+		Statement owned(db, "SELECT 1 FROM player_skins WHERE account_uid=?1 AND class_type=?2 AND skin_index=?3");
+		owned.BindInt(1, (u32)accountUID);
+		owned.BindInt(2, (i32)classType);
+		owned.BindInt(3, (i32)skinIndex);
+		if(owned.Step() != StepResult::ROW) return false;
+	}
+
+	{
+		Statement master(db, "UPDATE player_masters SET skin_index=?3 WHERE account_uid=?1 AND class_type=?2");
+		master.BindInt(1, (u32)accountUID);
+		master.BindInt(2, (i32)classType);
+		master.BindInt(3, (i32)skinIndex);
+		if(master.Step() != StepResult::DONE || db.Changes() != 1) return false;
+	}
+
+	Statement leader(db, "UPDATE players SET leader_skin=?3 WHERE account_uid=?1 AND leader_class=?2");
+	leader.BindInt(1, (u32)accountUID);
+	leader.BindInt(2, (i32)classType);
+	leader.BindInt(3, (i32)skinIndex);
+	return leader.Step() == StepResult::DONE;
+}

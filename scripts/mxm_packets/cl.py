@@ -607,8 +607,8 @@ class ClientSerializer:
         print('}')
     def serialize_60115(netid, p: common.PacketReader):
         print('CQ_SelectSkin {')
-        print('    field1=%d' % p.read_u32())
-        print('    field2=%d' % p.read_u32())
+        print('    classType=%d' % p.read_u32())
+        print('    skinIndex=%d' % p.read_u32())
         print('}')
     def serialize_60116(netid, p: common.PacketReader):
         print('CQ_FriendRequest {')
@@ -815,9 +815,9 @@ class ClientSerializer:
         print('    guildPvpInstanceId=%d' % p.read_u32())
         print('}')
     def serialize_60175(netid, p: common.PacketReader):
-        print('Cl_60175 {')
-        print('    field1=%d' % p.read_u32())
-        print('    field2=%d' % p.read_u32())
+        print('CQ_CharacterSkinUnlock {')
+        print('    classType=%d' % p.read_u32())
+        print('    skinIndex=%d' % p.read_u32())
         print('}')
     def serialize_60176(netid, p: common.PacketReader):
         print('CQ_UNKNOWN_60176 {')

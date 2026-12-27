@@ -12,6 +12,7 @@ struct CConfigHub
 	char AccountsDatabasePath[256] = "accounts.db";
 	char GameDatabasePath[256] = "game.db";
 	char ClientDataPath[256] = "";
+	char ClientLocale[16] = "USA";
 	i32 RequireLoginSession = true;
 	i32 DevSeedProfile = false;
 	i32 NewAccountTutorialState = -1;

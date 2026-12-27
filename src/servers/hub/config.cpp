@@ -32,6 +32,7 @@ bool CConfigHub::ParseLine(const char* line)
 	if(EA::StdC::Sscanf(line, "AccountsDatabasePath=%255s", AccountsDatabasePath) == 1) return true;
 	if(EA::StdC::Sscanf(line, "GameDatabasePath=%255s", GameDatabasePath) == 1) return true;
 	if(EA::StdC::Sscanf(line, "ClientDataPath=%255s", ClientDataPath) == 1) return true;
+	if(EA::StdC::Sscanf(line, "ClientLocale=%15s", ClientLocale) == 1) return true;
 	if(EA::StdC::Sscanf(line, "RequireLoginSession=%d", &RequireLoginSession) == 1) return true;
 	if(EA::StdC::Sscanf(line, "DevSeedProfile=%d", &DevSeedProfile) == 1) return true;
 	if(EA::StdC::Sscanf(line, "NewAccountTutorialState=%d", &NewAccountTutorialState) == 1) return true;
@@ -140,6 +141,7 @@ bool CConfigHub::SaveConfigFile()
 	out.append_sprintf("AccountsDatabasePath=%s\n", AccountsDatabasePath);
 	out.append_sprintf("GameDatabasePath=%s\n", GameDatabasePath);
 	out.append_sprintf("ClientDataPath=%s\n", ClientDataPath);
+	out.append_sprintf("ClientLocale=%s\n", ClientLocale);
 	out.append_sprintf("RequireLoginSession=%d\n", RequireLoginSession);
 	out.append_sprintf("DevSeedProfile=%d\n", DevSeedProfile);
 	out.append_sprintf("NewAccountTutorialState=%d\n", NewAccountTutorialState);
@@ -207,6 +209,7 @@ void CConfigHub::Print() const
 	LOG("	AccountsDatabasePath=%s", AccountsDatabasePath);
 	LOG("	GameDatabasePath=%s", GameDatabasePath);
 	LOG("	ClientDataPath=%s", ClientDataPath);
+	LOG("	ClientLocale=%s", ClientLocale);
 	LOG("	RequireLoginSession=%d", RequireLoginSession);
 	LOG("	DevSeedProfile=%d", DevSeedProfile);
 	LOG("	NewAccountTutorialState=%d", NewAccountTutorialState);

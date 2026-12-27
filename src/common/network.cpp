@@ -88,6 +88,9 @@ ClientHandle Server::ListenerAddClient(SOCKET s, const sockaddr& addr_)
 			// start receiving
 			bool r = ClientStartReceiving(clientID);
 			if(!r) {
+				closesocket(s);
+				clientSocket[clientID] = INVALID_SOCKET;
+				client.async.Reset();
 				return ClientHandle::INVALID;
 			}
 

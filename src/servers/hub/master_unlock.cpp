@@ -36,7 +36,7 @@ Path ServicePricePath(const char* clientLocale)
 	return path;
 }
 
-static bool FindLevelUpCoin(const wchar* dataDir, ItemDocIndex* out)
+bool FindUniqueEtcItem(const wchar* dataDir, const char* etcType, ItemDocIndex* out)
 {
 	XMLDocument doc;
 	if(!ParseFile(dataDir, L"/Design/DOCUMENT/ITEM_BASIC.xml", &doc)) return false;
@@ -50,16 +50,16 @@ static bool FindLevelUpCoin(const wchar* dataDir, ItemDocIndex* out)
 	for(const XMLElement* info = root->FirstChildElement("INFO"); info; info = info->NextSiblingElement("INFO")) {
 		const XMLElement* etc = info->FirstChildElement("EtcItemComData");
 		const char* type = etc ? etc->Attribute("_Type") : nullptr;
-		if(!type || EA::StdC::Strcmp(type, "ETC_TYPE_LEVELUPCOIN") != 0) continue;
+		if(!type || EA::StdC::Strcmp(type, etcType) != 0) continue;
 		u32 id = 0;
 		if(info->QueryUnsignedAttribute("ID", &id) != XML_SUCCESS || id == 0 || *out != ItemDocIndex::INVALID) {
-			LOG("ERROR(MasterUnlockRules): ITEM_BASIC.xml must hold exactly one ETC_TYPE_LEVELUPCOIN item with an ID");
+			LOG("ERROR(MasterUnlockRules): ITEM_BASIC.xml must hold exactly one %s item with an ID", etcType);
 			return false;
 		}
 		*out = (ItemDocIndex)id;
 	}
 	if(*out == ItemDocIndex::INVALID) {
-		LOG("ERROR(MasterUnlockRules): ITEM_BASIC.xml has no ETC_TYPE_LEVELUPCOIN item");
+		LOG("ERROR(MasterUnlockRules): ITEM_BASIC.xml has no %s item", etcType);
 		return false;
 	}
 	return true;
@@ -68,7 +68,7 @@ static bool FindLevelUpCoin(const wchar* dataDir, ItemDocIndex* out)
 bool MasterUnlockRules::Load(const wchar* dataDir, const wchar* clientDataDir, const char* clientLocale, const eastl::vector<MasterDoc>& masters)
 {
 	prices.clear();
-	if(!FindLevelUpCoin(dataDir, &levelUpCoin)) return false;
+	if(!FindUniqueEtcItem(dataDir, "ETC_TYPE_LEVELUPCOIN", &levelUpCoin)) return false;
 
 	XMLDocument doc;
 	if(!ParseFile(clientDataDir, ServicePricePath(clientLocale).data(), &doc)) return false;

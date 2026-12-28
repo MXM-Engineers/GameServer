@@ -50,6 +50,9 @@ bool CConfigHub::ParseLine(const char* line)
 	if(ParseIdList(line, "ServicePriceWarehouseUnlockCCoin=", servicePriceWarehouseUnlockCCoin)) return true;
 	if(EA::StdC::Sscanf(line, "FixedDataJukeboxCoinIndex=%d", &FixedDataJukeboxCoinIndex) == 1) return true;
 	if(EA::StdC::Sscanf(line, "ServiceRuleMaxFriendCount=%d", &ServiceRuleMaxFriendCount) == 1) return true;
+	if(EA::StdC::Sscanf(line, "ServiceRuleComradeCountPerDay=%d", &ServiceRuleComradeCountPerDay) == 1) return true;
+	if(EA::StdC::Sscanf(line, "RecommendedFriendMax=%d", &RecommendedFriendMax) == 1) return true;
+	if(EA::StdC::Sscanf(line, "NicknameReserveDays=%d", &NicknameReserveDays) == 1) return true;
 	if(EA::StdC::Sscanf(line, "ServiceRuleMaxBlockCount=%d", &ServiceRuleMaxBlockCount) == 1) return true;
 	if(EA::StdC::Sscanf(line, "ServiceRuleCommunityChangeStateIntervalMS=%d", &ServiceRuleCommunityChangeStateIntervalMS) == 1) return true;
 	if(EA::StdC::Sscanf(line, "FriendRequestMaxPending=%d", &FriendRequestMaxPending) == 1) return true;
@@ -159,6 +162,9 @@ bool CConfigHub::SaveConfigFile()
 	AppendIdList(out, "ServicePriceWarehouseUnlockCCoin", servicePriceWarehouseUnlockCCoin);
 	out.append_sprintf("FixedDataJukeboxCoinIndex=%d\n", FixedDataJukeboxCoinIndex);
 	out.append_sprintf("ServiceRuleMaxFriendCount=%d\n", ServiceRuleMaxFriendCount);
+	out.append_sprintf("ServiceRuleComradeCountPerDay=%d\n", ServiceRuleComradeCountPerDay);
+	out.append_sprintf("RecommendedFriendMax=%d\n", RecommendedFriendMax);
+	out.append_sprintf("NicknameReserveDays=%d\n", NicknameReserveDays);
 	out.append_sprintf("ServiceRuleMaxBlockCount=%d\n", ServiceRuleMaxBlockCount);
 	out.append_sprintf("ServiceRuleCommunityChangeStateIntervalMS=%d\n", ServiceRuleCommunityChangeStateIntervalMS);
 	out.append_sprintf("FriendRequestMaxPending=%d\n", FriendRequestMaxPending);
@@ -227,6 +233,9 @@ void CConfigHub::Print() const
 	LogIdList("ServicePriceWarehouseUnlockCCoin", servicePriceWarehouseUnlockCCoin);
 	LOG("	FixedDataJukeboxCoinIndex=%d", FixedDataJukeboxCoinIndex);
 	LOG("	ServiceRuleMaxFriendCount=%d", ServiceRuleMaxFriendCount);
+	LOG("	ServiceRuleComradeCountPerDay=%d", ServiceRuleComradeCountPerDay);
+	LOG("	RecommendedFriendMax=%d", RecommendedFriendMax);
+	LOG("	NicknameReserveDays=%d", NicknameReserveDays);
 	LOG("	ServiceRuleMaxBlockCount=%d", ServiceRuleMaxBlockCount);
 	LOG("	ServiceRuleCommunityChangeStateIntervalMS=%d", ServiceRuleCommunityChangeStateIntervalMS);
 	LOG("	FriendRequestMaxPending=%d", FriendRequestMaxPending);

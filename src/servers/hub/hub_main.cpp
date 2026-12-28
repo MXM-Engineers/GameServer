@@ -9,6 +9,7 @@
 #include "master_unlock.h"
 #include "title.h"
 #include "skin.h"
+#include "game.h"
 
 Server* g_Server = nullptr;
 Listener* g_Listener = nullptr;
@@ -75,6 +76,13 @@ int main(int argc, char** argv)
 			LOG("ERROR: failed to load the skin prices");
 			return 1;
 		}
+	}
+
+	r = RenamerItemLoad(L"gamedata") && GetGameXmlContent().itemCatalogue.FindItem(RenamerItem()) && Config().ServiceRuleComradeCountPerDay >= 0 && Config().ServiceRuleComradeCountPerDay <= 255 &&
+		Config().RecommendedFriendMax >= 0 && Config().RecommendedFriendMax <= 50 && Config().NicknameReserveDays >= 0 && Config().NicknameReserveDays <= 3650;
+	if(!r) {
+		LOG("ERROR: failed to find the nickname change item, or ServiceRuleComradeCountPerDay (0..255), RecommendedFriendMax (0..50) or NicknameReserveDays (0..3650) is out of range");
+		return 1;
 	}
 
 	r = TitleTableLoad(clientDataDir.data());

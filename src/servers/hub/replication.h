@@ -43,6 +43,12 @@ struct UserInfoWire
 	SkinIndex leaderSkin = SkinIndex::DEFAULT;
 };
 
+struct FriendCandidateWire
+{
+	WideString nickname;
+	u32 leaderCreatureIndex = 0;
+};
+
 struct SocialWire
 {
 	eastl::vector<FriendWire> friends;
@@ -342,6 +348,12 @@ struct HubReplication
 	void SendTierRecord(ClientHandle clientHd, const PlayerProfile& profile);
 	void SendCharacterSkinSelectResult(ClientHandle clientHd, ErrorType result, ClassType classType, SkinIndex skinIndex);
 	void SendCharacterSkinUnlock(ClientHandle clientHd, ErrorType result, ClassType classType, SkinIndex skinIndex);
+	void SendPveComradeInfo(ClientHandle clientHd, i32 available, i32 max);
+	void SendRecommendedFriends(ClientHandle clientHd, const eastl::vector<FriendCandidateWire>& candidates);
+	void SendFriendLeaderChanged(ClientHandle clientHd, const WideString& nickname, u32 creatureIndex);
+	void SendFriendNicknameChanged(ClientHandle clientHd, const WideString& oldNickname, const WideString& newNickname);
+	void SendGuildMemberNicknameChanged(ClientHandle clientHd, const WideString& oldNickname, const WideString& newNickname);
+	void SendDisconnectReason(ClientHandle clientHd, Sv::DisconnectReason reason);
 	void SendMyGuild(ClientHandle clientHd, const WideString& tag, i64 dissolutionDate, bool firstTodayRollCall);
 	void SendGuildCreateResult(ClientHandle clientHd, ErrorType result, const WideString& name, const WideString& tag);
 	void SendGuildDissolveResult(ClientHandle clientHd, ErrorType result, i64 dissolutionDate);
@@ -413,6 +425,8 @@ struct HubReplication
 	void SendFriendRespondResult(ClientHandle clientHd, ErrorType result, const wchar* nickname, i32 len, bool accept);
 	void SendFriendResponded(ClientHandle clientHd, const WideString& nickname, bool accept);
 	void SendFriendAdded(ClientHandle clientHd, const FriendWire& entry);
+	void SendNicknameCheckResult(ClientHandle clientHd, ErrorType result, const wchar* nickname, i32 len);
+	void SendNicknameSetResult(ClientHandle clientHd, ErrorType result, const wchar* nickname, i32 len);
 	void SendFriendRemoveResult(ClientHandle clientHd, ErrorType result, const wchar* nickname, i32 len);
 	void SendFriendRemoved(ClientHandle clientHd, const WideString& nickname);
 	void SendFriendFlagResult(ClientHandle clientHd, FriendFlag flag, bool on, ErrorType result, const wchar* nickname, i32 len);

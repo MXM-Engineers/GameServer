@@ -52,6 +52,7 @@ bool WriteMasterUnlock(GameStoreBackend& backend, AccountUID accountUID, const M
 i32 CountInventoryItems(const PlayerProfile& profile, ItemDocIndex docIndex);
 bool PlanItemSpend(const PlayerProfile& profile, ItemDocIndex docIndex, i32 amount, eastl::vector<ProfileItem>* spent, eastl::vector<i32>* taken);
 
+bool FindUniqueEtcItem(const wchar* dataDir, const char* etcType, ItemDocIndex* out);
 Path ServicePricePath(const char* clientLocale);
 bool MasterUnlockRulesLoad(const wchar* dataDir, const wchar* clientDataDir, const char* clientLocale, const eastl::vector<MasterDoc>& masters);
 const MasterUnlockRules& GetMasterUnlockRules();

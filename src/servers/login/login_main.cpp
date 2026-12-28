@@ -6,6 +6,10 @@
 #include <common/packet_validator.h>
 #include <common/platform.h>
 #include <storage/account_db.h>
+#include <storage/game_db.h>
+#include <common/name_filter.h>
+#include <common/utils.h>
+#include <time.h>
 #include <EAStdC/EASprintf.h>
 
 struct Config
@@ -18,6 +22,9 @@ struct Config
 	i32 autoCreateAccounts = 1;
 	i32 requirePassword = 1;
 	i32 nicknamePrompt = 1;
+	char gameDatabasePath[256] = "game.db";
+	char clientDataPath[256] = "";
+	i32 nicknameReserveDays = 7;
 
 	bool ParseLine(const char* line)
 	{
@@ -36,6 +43,9 @@ struct Config
 		if(EA::StdC::Sscanf(line, "AutoCreateAccounts=%d", &autoCreateAccounts) == 1) return true;
 		if(EA::StdC::Sscanf(line, "RequirePassword=%d", &requirePassword) == 1) return true;
 		if(EA::StdC::Sscanf(line, "NicknamePrompt=%d", &nicknamePrompt) == 1) return true;
+		if(EA::StdC::Sscanf(line, "GameDatabasePath=%255s", gameDatabasePath) == 1) return true;
+		if(EA::StdC::Sscanf(line, "ClientDataPath=%255s", clientDataPath) == 1) return true;
+		if(EA::StdC::Sscanf(line, "NicknameReserveDays=%d", &nicknameReserveDays) == 1) return true;
 		return false;
 	}
 
@@ -97,12 +107,16 @@ struct Config
 		LOG("	AutoCreateAccounts=%d", autoCreateAccounts);
 		LOG("	RequirePassword=%d", requirePassword);
 		LOG("	NicknamePrompt=%d", nicknamePrompt);
+		LOG("	GameDatabasePath=%s", gameDatabasePath);
+		LOG("	ClientDataPath=%s", clientDataPath);
+		LOG("	NicknameReserveDays=%d", nicknameReserveDays);
 		LOG("}");
 	}
 };
 
 static Config g_Config;
 static AccountDB g_Accounts;
+static NameFilter g_NameFilter;
 
 struct Client
 {
@@ -118,6 +132,7 @@ struct Client
 	WideString nickname;
 	LoginSession session;
 	bool queueRequestHeld = false;
+	bool renaming = false;
 
 	void Run()
 	{
@@ -251,8 +266,10 @@ struct Client
 				NT_LOG("[client%x] Server :: %s", clientID, PacketSerialize<Sv::SA_UserloginResult>(&result, sizeof(result)));
 				SendPacket(result);
 
-				if(outcome == LoginOutcome::SUCCESS && session.nickname.empty()) {
-					LOG("[client%x] account %u has no nickname yet", clientID, (u32)session.accountUID);
+				renaming = outcome == LoginOutcome::SUCCESS && !session.nickname.empty() && ReadForcedRename(g_Config.gameDatabasePath, session.accountUID, session.nickname);
+				if(outcome == LoginOutcome::SUCCESS && (session.nickname.empty() || renaming)) {
+					if(renaming) LOG("[client%x] account %u ('%ls') was told by staff to change its nickname, asking for the new one", clientID, (u32)session.accountUID, session.nickname.data());
+					else LOG("[client%x] account %u has no nickname yet", clientID, (u32)session.accountUID);
 					NT_LOG("[client%x] Server :: %s", clientID, PacketSerialize<Sv::SN_NicknameNeeded>(nullptr, 0));
 					SendPacketData(Sv::SN_NicknameNeeded::NET_ID, 0, nullptr);
 				}
@@ -270,7 +287,7 @@ struct Client
 				const u16 nicknameLen = data.Read<u16>();
 				const wchar* nickname = (wchar*)data.ReadRaw(sizeof(wchar) * nicknameLen);
 
-				SendNicknameResult<Sv::SA_CheckDupNickname>(g_Accounts.CheckNickname(nickname, nicknameLen), nickname, nicknameLen);
+				SendNicknameResult<Sv::SA_CheckDupNickname>(g_Accounts.CheckNickname(nickname, nicknameLen, session.accountUID, (i64)time(nullptr)), nickname, nicknameLen);
 			} break;
 
 			case Cl::SetNickname::NET_ID: {
@@ -285,10 +302,16 @@ struct Client
 				const u16 nicknameLen = data.Read<u16>();
 				const wchar* nickname = (wchar*)data.ReadRaw(sizeof(wchar) * nicknameLen);
 
-				const NicknameResult result = g_Accounts.SetNickname(session.accountUID, nickname, nicknameLen);
+				WideString previous;
+				const NicknameResult result = renaming ? g_Accounts.RenameNickname(session.accountUID, nickname, nicknameLen, (i64)time(nullptr), &previous) : g_Accounts.SetNickname(session.accountUID, nickname, nicknameLen);
 				if(result == NicknameResult::OK) {
 					session.nickname.assign(nickname, nicknameLen);
-					LOG("[client%x] account %u is now '%ls'", clientID, (u32)session.accountUID, session.nickname.data());
+					if(renaming) LOG("[client%x] account %u renamed '%ls' -> '%ls'", clientID, (u32)session.accountUID, previous.data(), session.nickname.data());
+					else LOG("[client%x] account %u is now '%ls'", clientID, (u32)session.accountUID, session.nickname.data());
+					renaming = false;
+				}
+				else {
+					LOG("[client%x] account %u nickname refused (%d)", clientID, (u32)session.accountUID, (i32)result);
 				}
 				SendNicknameResult<Sv::SA_NicknameSet>(result, nickname, nicknameLen);
 
@@ -384,7 +407,7 @@ struct Client
 				}
 				if(!IsLoggedIn(header.netID)) break;
 				NT_LOG("[client%x] Client :: %s", clientID, PacketSerialize<Cl::CQ_EnterWaitingQueue>(packetData, packetSize));
-				if(session.nickname.empty()) {
+				if(session.nickname.empty() || renaming) {
 					LOG("[client%x] queue request held until a nickname is set", clientID);
 					queueRequestHeld = true;
 					break;
@@ -425,7 +448,7 @@ struct Client
 
 	bool IsChoosingNickname(u16 netID)
 	{
-		if(session.accountUID != AccountUID::INVALID && session.nickname.empty()) return true;
+		if(session.accountUID != AccountUID::INVALID && (session.nickname.empty() || renaming)) return true;
 		LOG("WARNING: packet %d outside of the nickname step, dropped", netID);
 		return false;
 	}
@@ -433,16 +456,8 @@ struct Client
 	template<typename Packet>
 	void SendNicknameResult(NicknameResult result, const wchar* nickname, i32 nicknameLen)
 	{
-		ErrorType code = ErrorType::SUCCESS;
-		switch(result) {
-			case NicknameResult::OK: code = ErrorType::SUCCESS; break;
-			case NicknameResult::INVALID_FORMAT: code = ErrorType::NICKNAME_USES_INVALID_FORMAT; break;
-			case NicknameResult::TAKEN: code = ErrorType::NICKNAME_OVERLAP; break;
-			case NicknameResult::DATABASE_FAILURE: code = ErrorType::NICKNAME_SYSTEM_ERROR; break;
-		}
-
 		PacketWriter<Packet> packet;
-		packet.template Write<u32>((u32)code);
+		packet.template Write<u32>((u32)NicknameErrorType(result));
 		packet.WriteStringObj(nickname, MIN(nicknameLen, (i32)AccountDB::MAX_LOGIN_NAME_LEN));
 
 		NT_LOG("[client%x] Server :: %s", clientID, PacketSerialize<Packet>(packet.data, packet.size));
@@ -578,6 +593,25 @@ int main(int argc, char** argv)
 		LOG("ERROR: failed to open accounts database '%s'", g_Config.databasePath);
 		return 1;
 	}
+
+	if(g_Config.clientDataPath[0] == 0) {
+		LOG("ERROR: ClientDataPath is not set in login.cfg; point it at the retail client's data folder, the one that holds Design/STRING/mbaFilterName.txt");
+		return 1;
+	}
+	if(g_Config.nicknameReserveDays < 0 || g_Config.nicknameReserveDays > 3650) {
+		LOG("ERROR: NicknameReserveDays is outside 0..3650");
+		return 1;
+	}
+	Path filterPath;
+	filterPath.append_convert((const char*)g_Config.clientDataPath);
+	PathAppend(filterPath, L"/Design/STRING/mbaFilterName.txt");
+	if(!g_NameFilter.Load(filterPath.data())) {
+		LOG("ERROR: failed to load the nickname filter");
+		return 1;
+	}
+	g_Accounts.nameFilter = &g_NameFilter;
+	g_Accounts.nicknameReserveSec = (i64)g_Config.nicknameReserveDays * 86400;
+	LOG("Login :: nickname filter of %d words, old nicknames reserved for %d day(s)", g_NameFilter.WordCount(), g_Config.nicknameReserveDays);
 
 	static LoginServer server;
 	g_LoginServer = &server;

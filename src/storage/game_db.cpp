@@ -296,7 +296,12 @@ static const char* const g_GameMigrations[] = {
 	");"
 	"ALTER TABLE players ADD COLUMN display_title INTEGER NOT NULL DEFAULT -1;"
 	"ALTER TABLE players ADD COLUMN stat_title INTEGER NOT NULL DEFAULT -1;"
-	"ALTER TABLE players ADD COLUMN badge_type INTEGER NOT NULL DEFAULT 0 CHECK(badge_type BETWEEN 0 AND 6 AND badge_type != 4);"
+	"ALTER TABLE players ADD COLUMN badge_type INTEGER NOT NULL DEFAULT 0 CHECK(badge_type BETWEEN 0 AND 6 AND badge_type != 4);",
+
+	"ALTER TABLE players ADD COLUMN comrade_day BIGINT NOT NULL DEFAULT 0;"
+	"ALTER TABLE players ADD COLUMN comrade_used INTEGER NOT NULL DEFAULT 0 CHECK(comrade_used BETWEEN 0 AND 255);"
+	"ALTER TABLE players ADD COLUMN rename_pending INTEGER NOT NULL DEFAULT 0 CHECK(rename_pending IN (0, 1));"
+	"ALTER TABLE players ADD COLUMN rename_from TEXT NOT NULL DEFAULT '';"
 };
 
 bool SqliteGameStore::Open(const char* path)
@@ -393,7 +398,7 @@ bool SqliteGameStore::LoadProfile(AccountUID accountUID, i64 now, const ProfileS
 	if(!SeedMasters(accountUID, now, seed)) return false;
 
 	{
-		Statement select(db, "SELECT created_at, last_login_at, leader_class, leader_skin, tutorial_state, status_message, status_message_at, last_logout_at, staff_type, account_level, account_exp, display_title, stat_title, badge_type FROM players WHERE account_uid=?1");
+		Statement select(db, "SELECT created_at, last_login_at, leader_class, leader_skin, tutorial_state, status_message, status_message_at, last_logout_at, staff_type, account_level, account_exp, display_title, stat_title, badge_type, comrade_day, comrade_used, rename_pending, rename_from FROM players WHERE account_uid=?1");
 		select.BindInt(1, (u32)accountUID);
 		if(select.Step() != StepResult::ROW) return false;
 		out->createdAt = select.ColumnInt(0);
@@ -417,6 +422,16 @@ bool SqliteGameStore::LoadProfile(AccountUID accountUID, i64 now, const ProfileS
 		out->displayTitle = (i32)select.ColumnInt(11);
 		out->statTitle = (i32)select.ColumnInt(12);
 		out->badgeType = (u8)select.ColumnInt(13);
+		out->comradeDay = select.ColumnInt(14);
+		out->comradeUsed = (i32)select.ColumnInt(15);
+		out->renamePending = select.ColumnInt(16) != 0;
+		i32 fromLen = 0;
+		const wchar* from = select.ColumnWide(17, &fromLen);
+		if(from && fromLen > 0) out->renameFrom.assign(from, fromLen);
+		if(out->renamePending && out->renameFrom.empty()) {
+			LOG("ERROR(GameStore): account %u has a pending rename without the old nickname", (u32)accountUID);
+			return false;
+		}
 	}
 
 	if(!LoadMasters(accountUID, out)) return false;

@@ -597,6 +597,10 @@ struct PlayerProfile
 	i32 displayTitle = TITLE_NONE;
 	i32 statTitle = TITLE_NONE;
 	u8 badgeType = BADGE_TYPE_NONE;
+	i64 comradeDay = 0;
+	i32 comradeUsed = 0;
+	bool renamePending = false;
+	WideString renameFrom;
 	WideString statusMessage;
 	i64 statusMessageAt = 0;
 	i64 lastLogoutAt = 0;
@@ -728,6 +732,9 @@ struct GameStoreBackend
 	virtual bool SetBadge(AccountUID accountUID, u8 badgeType) = 0;
 	virtual bool AddSkin(AccountUID accountUID, ClassType classType, SkinIndex skinIndex, i64 at) = 0;
 	virtual bool SetMasterSkin(AccountUID accountUID, ClassType classType, SkinIndex skinIndex) = 0;
+	virtual bool SetComradeUse(AccountUID accountUID, i64 day, i32 used) = 0;
+	virtual bool SetRenamePending(AccountUID accountUID, const WideString& fromNickname, bool* outSet) = 0;
+	virtual bool ClearRenamePending(AccountUID accountUID) = 0;
 
 	virtual bool GrantCurrency(AccountUID accountUID, Currency currency, i64 amount, const LedgerNote& note) = 0;
 	virtual bool SpendCurrency(AccountUID accountUID, Currency currency, i64 amount, const LedgerNote& note) = 0;

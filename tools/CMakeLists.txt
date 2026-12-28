@@ -20,6 +20,8 @@ mxm_debug_suffix(test_lea)
 add_executable(test_accounts ${TOOL_COMMON_SOURCES}
 	${SRC_DIR}/storage/database.cpp
 	${SRC_DIR}/storage/account_db.cpp
+	${SRC_DIR}/common/name_filter.cpp
+	${SRC_DIR}/common/utils.cpp
 	${SRC_DIR}/storage/account_directory.cpp
 	${SRC_DIR}/storage/game_db.cpp
 	${SRC_DIR}/storage/game_db_social.cpp
@@ -51,6 +53,7 @@ add_executable(test_game_store ${TOOL_COMMON_SOURCES}
 	${SRC_DIR}/servers/hub/mail.cpp
 	${SRC_DIR}/servers/hub/level.cpp
 	${SRC_DIR}/servers/hub/guild.cpp
+	${SRC_DIR}/common/name_filter.cpp
 	${SRC_DIR}/servers/hub/guild_rank.cpp
 	${SRC_DIR}/servers/hub/master_unlock.cpp
 	${SRC_DIR}/servers/hub/title.cpp

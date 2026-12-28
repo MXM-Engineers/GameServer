@@ -527,6 +527,7 @@ bool Coordinator::Init(Server* server_)
 	}
 
 	accountDirectory.SetPath(Config().AccountsDatabasePath);
+	accountDirectory.SetNicknameRules(&GetGuildRules().filter, (i64)Config().NicknameReserveDays * 86400);
 
 	GameStoreOptions storeOptions;
 	storeOptions.seed = profileSeed;

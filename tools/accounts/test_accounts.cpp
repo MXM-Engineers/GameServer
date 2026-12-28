@@ -1,5 +1,6 @@
 #include <common/base.h>
 #include <storage/account_db.h>
+#include <common/name_filter.h>
 #include <storage/game_db.h>
 
 #define CHECK(cond) do { if(!(cond)) { LOG("FAILED: %s (line %d)", #cond, __LINE__); failures++; } } while(0)
@@ -99,7 +100,7 @@ static void TestPersistence()
 	{
 		AccountDB db;
 		CHECK(db.Open(path));
-		CHECK(db.db.SchemaVersion() == 2);
+		CHECK(db.db.SchemaVersion() == 3);
 		CHECK(Login(db, L"keeper", L"pw", strict, &before) == LoginOutcome::SUCCESS);
 		db.Close();
 	}
@@ -107,7 +108,7 @@ static void TestPersistence()
 	{
 		AccountDB db;
 		CHECK(db.Open(path));
-		CHECK(db.db.SchemaVersion() == 2);
+		CHECK(db.db.SchemaVersion() == 3);
 		LoginSession after;
 		CHECK(Login(db, L"keeper", L"pw", strict, &after) == LoginOutcome::SUCCESS);
 		CHECK(!after.created);
@@ -280,6 +281,121 @@ static void TestOfflineNicknameLookup()
 	remove("test_directory.db-shm");
 }
 
+static void TestNicknameRename()
+{
+	AccountDB db;
+	CHECK(db.Open(":memory:"));
+	NameFilter filter;
+	const char* words = "103 1 1 NONE\n109 2 1 NONE\n105 0 0 WORD\n";
+	CHECK(filter.LoadFromText(words, (i32)strlen(words)));
+	db.nameFilter = &filter;
+	db.nicknameReserveSec = 7 * 86400;
+	WideString old;
+
+	LoginRules strict;
+	LoginSession a, b;
+	CHECK(Login(db, L"ren1", L"pw", strict, &a) == LoginOutcome::SUCCESS);
+	CHECK(Login(db, L"ren2", L"pw", strict, &b) == LoginOutcome::SUCCESS);
+	CHECK(db.SetNickname(a.accountUID, L"Alpha", 5) == NicknameResult::OK);
+	CHECK(db.SetNickname(b.accountUID, L"Bravo", 5) == NicknameResult::OK);
+
+	CHECK(db.CheckNickname(L"gmi", 3) == NicknameResult::BANNED_WORD);
+	CHECK(db.CheckNickname(L"GMI", 3) == NicknameResult::BANNED_WORD);
+	CHECK(db.CheckNickname(L"gmix", 4) == NicknameResult::OK);
+	CHECK(db.CheckNickname(L"g", 1) == NicknameResult::INVALID_FORMAT);
+	CHECK(db.SetNickname(b.accountUID, L"gmi", 3) == NicknameResult::BANNED_WORD);
+	CHECK(db.RenameNickname(a.accountUID, L"Gmi", 3, 1000, &old) == NicknameResult::BANNED_WORD);
+
+	CHECK(db.RenameNickname(a.accountUID, L"Alpha", 5, 1000, &old) == NicknameResult::TAKEN && old == L"Alpha");
+	CHECK(db.RenameNickname(a.accountUID, L"ALPHA", 5, 1000, &old) == NicknameResult::TAKEN);
+	CHECK(db.RenameNickname(a.accountUID, L"bravo", 5, 1000, &old) == NicknameResult::TAKEN);
+	CHECK(db.RenameNickname(a.accountUID, L"a b", 3, 1000, &old) == NicknameResult::INVALID_FORMAT);
+	CHECK(db.RenameNickname(a.accountUID, L"Golf", 4, 1000, &old) == NicknameResult::OK && old == L"Alpha");
+
+	WideString nickname;
+	AccountUID uid;
+	CHECK(db.FindAccountByNickname(L"golf", 4, &uid, &nickname) == DirectoryLookup::FOUND && uid == a.accountUID && nickname == L"Golf");
+	CHECK(db.FindAccountByNickname(L"Alpha", 5, &uid, &nickname) == DirectoryLookup::NOT_FOUND);
+
+	CHECK(db.CheckNickname(L"alpha", 5, b.accountUID, 1000 + 86400) == NicknameResult::RESERVED);
+	CHECK(db.CheckNickname(L"alpha", 5, a.accountUID, 1000 + 86400) == NicknameResult::OK);
+	CHECK(db.CheckNickname(L"alpha", 5, b.accountUID, 1000 + 8 * 86400) == NicknameResult::OK);
+	CHECK(db.RenameNickname(b.accountUID, L"Alpha", 5, 1000 + 86400, &old) == NicknameResult::RESERVED && old == L"Bravo");
+	CHECK(db.RenameNickname(a.accountUID, L"Alpha", 5, 2000, &old) == NicknameResult::OK && old == L"Golf");
+	CHECK(db.RenameNickname(b.accountUID, L"Golf", 4, 3000, &old) == NicknameResult::RESERVED);
+
+	LoginSession none;
+	CHECK(Login(db, L"ren3", L"pw", strict, &none) == LoginOutcome::SUCCESS);
+	CHECK(db.RenameNickname(none.accountUID, L"Charlie", 7, 1000, &old) == NicknameResult::DATABASE_FAILURE);
+
+	Statement rows(db.db, "SELECT COUNT(*) FROM nickname_history");
+	CHECK(rows.Step() == StepResult::ROW && rows.ColumnInt(0) == 2);
+}
+
+static void TestNicknameFilter(const wchar* clientDataDir)
+{
+	AccountDB db;
+	CHECK(db.Open(":memory:"));
+	NameFilter filter;
+	Path filterPath = clientDataDir;
+	PathAppend(filterPath, L"/Design/STRING/mbaFilterName.txt");
+	CHECK(filter.Load(filterPath.data()));
+	db.nameFilter = &filter;
+	CHECK(db.CheckNickname(L"admin", 5) == NicknameResult::BANNED_WORD);
+	CHECK(db.CheckNickname(L"Masterful", 9) == NicknameResult::OK);
+	LoginRules strict;
+	LoginSession a;
+	CHECK(Login(db, L"filt", L"pw", strict, &a) == LoginOutcome::SUCCESS);
+	CHECK(db.SetNickname(a.accountUID, L"GM", 2) == NicknameResult::BANNED_WORD);
+}
+
+static void TestDirectoryRename()
+{
+	const char* path = "test_accounts_rename.db";
+	remove(path);
+	AccountDB db;
+	CHECK(db.Open(path));
+	LoginRules rules;
+	rules.loginNameAsNickname = true;
+	LoginSession a, b;
+	CHECK(Login(db, L"Anna", L"pw", rules, &a) == LoginOutcome::SUCCESS);
+	CHECK(Login(db, L"Bert", L"pw", rules, &b) == LoginOutcome::SUCCESS);
+
+	AccountDBDirectory directory;
+	directory.SetPath(path);
+	directory.SetNicknameRules(nullptr, 100);
+	CHECK(directory.CheckNickname(a.accountUID, L"Bert", 4, 1000) == NicknameResult::TAKEN);
+	CHECK(directory.CheckNickname(a.accountUID, L"Clara", 5, 1000) == NicknameResult::OK);
+	CHECK(directory.RenameNickname(a.accountUID, L"Bert", 4, 1000) == NicknameResult::TAKEN);
+	CHECK(directory.RenameNickname(a.accountUID, L"Clara", 5, 1000) == NicknameResult::OK);
+	CHECK(directory.CheckNickname(b.accountUID, L"Anna", 4, 1050) == NicknameResult::RESERVED);
+	CHECK(directory.CheckNickname(b.accountUID, L"Anna", 4, 1200) == NicknameResult::OK);
+
+	WideString nickname;
+	CHECK(directory.FindNickname(a.accountUID, &nickname) == DirectoryLookup::FOUND && nickname == L"Clara");
+	CHECK(NicknameErrorType(NicknameResult::RESERVED) == ErrorType::NICKNAME_PENDING);
+	directory.Close();
+	db.Close();
+	CHECK(remove(path) == 0);
+}
+
+static void TestReadForcedRename()
+{
+	const char* path = "test_accounts_forced.db";
+	remove(path);
+	Database game;
+	CHECK(game.Open(path));
+	CHECK(game.Exec("CREATE TABLE players(account_uid INTEGER PRIMARY KEY); INSERT INTO players VALUES(7); PRAGMA user_version=11"));
+	CHECK(!ReadForcedRename(path, AccountUID(7), L"Anna"));
+	CHECK(game.Exec("ALTER TABLE players ADD COLUMN rename_pending INTEGER NOT NULL DEFAULT 0; ALTER TABLE players ADD COLUMN rename_from TEXT NOT NULL DEFAULT ''; INSERT INTO players VALUES(8, 1, 'Bert'); PRAGMA user_version=12"));
+	CHECK(!ReadForcedRename(path, AccountUID(7), L"Anna"));
+	CHECK(ReadForcedRename(path, AccountUID(8), L"Bert"));
+	CHECK(!ReadForcedRename(path, AccountUID(8), L"Clara"));
+	CHECK(!ReadForcedRename(path, AccountUID(9), L"Dora"));
+	game.Close();
+	CHECK(remove(path) == 0);
+}
+
 int main(int argc, char** argv)
 {
 	PlatformInit();
@@ -292,6 +408,18 @@ int main(int argc, char** argv)
 	TestGamePlayers();
 	TestSessionReadOnly();
 	TestOfflineNicknameLookup();
+	TestNicknameRename();
+	TestDirectoryRename();
+	TestReadForcedRename();
+
+	const char* clientData = argc > 1 ? argv[1] : getenv("MXM_CLIENT_DATA");
+	if(!clientData || !clientData[0]) {
+		LOG("FAILED: pass the retail client's data folder (the one that holds Design/STRING/mbaFilterName.txt) as the first argument or in MXM_CLIENT_DATA");
+		return 1;
+	}
+	Path clientDataDir;
+	clientDataDir.append_convert(clientData);
+	TestNicknameFilter(clientDataDir.data());
 
 	if(failures > 0) {
 		LOG("test_accounts: %d check(s) failed", failures);

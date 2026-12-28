@@ -59,6 +59,7 @@ void HubGame::Update(Time localTime_)
 	GetGameStore().RunFinishedTasks();
 	const i64 now = (i64)time(nullptr);
 	PruneSocialEvents(now);
+	RunPendingKicks(now);
 	if(now >= nextMailSweepAt) {
 		SweepExpiredMail(now);
 		nextMailSweepAt = now + mailSweepIntervalSec;
@@ -182,6 +183,8 @@ void HubGame::OnPlayerConnect(ClientHandle clientHd, Account* accountData)
 	playerMap[userID] = --playerList.end();
 
 	ReplaySocialEvents(*accountData);
+	CompleteNicknameChange(clientHd, *accountData);
+	RollComradeDay(&accountData->profile, HubServerDay((i64)time(nullptr)));
 	SocialWire social;
 	BuildSocialWire(accountData->profile, &social);
 	const GuildLoginWire guild = GuildOnConnect(*accountData);
@@ -189,6 +192,7 @@ void HubGame::OnPlayerConnect(ClientHandle clientHd, Account* accountData)
 
 	replication.OnPlayerConnect(clientHd);
 	FriendsOnConnect(clientHd, *accountData);
+	SendRecommendedFriends(clientHd);
 	GuildAfterConnect(*accountData);
 
 	LOG("[client%x] HubGame :: account %llu connected (%ls)", clientHd, (u64)accountData->UID, accountData->nickname.data());
@@ -327,6 +331,13 @@ void HubGame::OnPlayerGmCommand(ClientHandle clientHd, const wchar* text, i32 le
 	}
 	LOG("[client%x] GM :: %ls (staff %d) runs '%ls'", (u32)clientHd, account.nickname.data(), account.profile.staffType, text);
 
+	const WideString forceRename = L"#forcerename";
+	if(len > (i32)forceRename.size() && EA::StdC::Strncmp(text, forceRename.data(), forceRename.size()) == 0 && text[forceRename.size()] == L' ') {
+		const wchar* target = text + forceRename.size() + 1;
+		ForceNicknameChange(clientHd, target, (i32)EA::StdC::Strlen(target));
+		return;
+	}
+
 	if(!parsed) {
 		SendDbgMsg(clientHd, L"Usage: #<command> <number>... Type #help for the list.");
 		return;
@@ -349,6 +360,9 @@ void HubGame::OnPlayerGmCommand(ClientHandle clientHd, const wchar* text, i32 le
 	}
 	else if(cmd.name == L"title" || cmd.name == L"badge") {
 		RunTitleGmCommand(clientHd, cmd);
+	}
+	else if(cmd.name == L"comrade") {
+		RunSocialGmCommand(clientHd, cmd);
 	}
 	else if(cmd.name == L"uselua") {
 		SendDbgMsg(clientHd, L"#uselua: this server has no Lua scripting.");
@@ -418,7 +432,10 @@ void HubGame::OnPlayerSetLeaderCharacter(ClientHandle clientHd, LocalActorID cha
 	}
 
 	SpawnLeader(clientHd, classType, skinIndex);
-	if(classChanged) GuildOnLeaderChange(*account);
+	if(classChanged) {
+		GuildOnLeaderChange(*account);
+		FriendsOnLeaderChange(*account);
+	}
 }
 
 void HubGame::OnPlayerSaveSettings(ClientHandle clientHd, u8 settingType, const u8* data, i32 size)

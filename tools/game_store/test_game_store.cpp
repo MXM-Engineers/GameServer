@@ -1587,6 +1587,9 @@ struct FakeDirectory: AccountDirectory
 		return DirectoryLookup::NOT_FOUND;
 	}
 
+	NicknameResult CheckNickname(AccountUID, const wchar*, i32, i64) override { return NicknameResult::DATABASE_FAILURE; }
+	NicknameResult RenameNickname(AccountUID, const wchar*, i32, i64) override { return NicknameResult::DATABASE_FAILURE; }
+
 	DirectoryLookup FindNickname(AccountUID accountUID, WideString* outNickname) override
 	{
 		if(failing) return DirectoryLookup::FAILED;
@@ -2520,10 +2523,12 @@ static bool DropGuildTables(Database& db)
 	return true;
 }
 
-static bool DropTitleSchema(Database& db)
+static bool DropLobbySchema(Database& db)
 {
 	return db.Exec("DROP TABLE player_titles") && db.Exec("DROP TABLE player_badges") &&
-		db.Exec("ALTER TABLE players DROP COLUMN display_title") && db.Exec("ALTER TABLE players DROP COLUMN stat_title") && db.Exec("ALTER TABLE players DROP COLUMN badge_type");
+		db.Exec("ALTER TABLE players DROP COLUMN display_title") && db.Exec("ALTER TABLE players DROP COLUMN stat_title") && db.Exec("ALTER TABLE players DROP COLUMN badge_type") &&
+		db.Exec("ALTER TABLE players DROP COLUMN comrade_day") && db.Exec("ALTER TABLE players DROP COLUMN comrade_used") &&
+		db.Exec("ALTER TABLE players DROP COLUMN rename_pending") && db.Exec("ALTER TABLE players DROP COLUMN rename_from");
 }
 
 static void TestAccountLevelMigration()
@@ -2535,14 +2540,14 @@ static void TestAccountLevelMigration()
 	{
 		SqliteGameStore backend;
 		CHECK(backend.Open(path));
-		CHECK(SchemaVersionOf(backend.db) == 11);
+		CHECK(SchemaVersionOf(backend.db) == 12);
 		PlayerProfile profile;
 		CHECK(LoadIn(backend, uid, RetailSeed(), &profile));
 		CHECK(profile.accountLevel == 1 && profile.accountExp == 0);
 		CHECK(backend.db.Exec("ALTER TABLE players DROP COLUMN account_exp"));
 		CHECK(backend.db.Exec("ALTER TABLE players DROP COLUMN account_level"));
 		CHECK(DropGuildTables(backend.db));
-		CHECK(DropTitleSchema(backend.db));
+		CHECK(DropLobbySchema(backend.db));
 		CHECK(backend.db.Exec("PRAGMA user_version=7"));
 		backend.Close();
 	}
@@ -2550,7 +2555,7 @@ static void TestAccountLevelMigration()
 	{
 		SqliteGameStore backend;
 		CHECK(backend.Open(path));
-		CHECK(SchemaVersionOf(backend.db) == 11);
+		CHECK(SchemaVersionOf(backend.db) == 12);
 		PlayerProfile profile;
 		CHECK(LoadIn(backend, uid, RetailSeed(), &profile));
 		CHECK(profile.accountLevel == 1 && profile.accountExp == 0);
@@ -2891,12 +2896,12 @@ static void TestGuildMigration()
 	{
 		SqliteGameStore backend;
 		CHECK(backend.Open(path));
-		CHECK(SchemaVersionOf(backend.db) == 11);
+		CHECK(SchemaVersionOf(backend.db) == 12);
 		CHECK(CountRows(backend.db, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name LIKE 'guild%'") == ARRAY_COUNT(GUILD_TABLES));
 		PlayerProfile profile;
 		CHECK(LoadIn(backend, AccountUID(80), RetailSeed(), &profile));
 		CHECK(DropGuildTables(backend.db));
-		CHECK(DropTitleSchema(backend.db));
+		CHECK(DropLobbySchema(backend.db));
 		CHECK(backend.db.Exec("PRAGMA user_version=8"));
 		backend.Close();
 	}
@@ -2904,7 +2909,7 @@ static void TestGuildMigration()
 	{
 		SqliteGameStore backend;
 		CHECK(backend.Open(path));
-		CHECK(SchemaVersionOf(backend.db) == 11);
+		CHECK(SchemaVersionOf(backend.db) == 12);
 		CHECK(CountRows(backend.db, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name LIKE 'guild%'") == ARRAY_COUNT(GUILD_TABLES));
 		PlayerProfile profile;
 		CHECK(LoadIn(backend, AccountUID(80), RetailSeed(), &profile));
@@ -5617,6 +5622,41 @@ static void TestSkinsInStore()
 	backend.Close();
 }
 
+static void TestComradesAndRenameInStore()
+{
+	SqliteGameStore backend;
+	CHECK(backend.Open(":memory:"));
+	const AccountUID uid = AccountUID(191);
+	PlayerProfile profile;
+	CHECK(LoadIn(backend, uid, RetailSeed(), &profile));
+	CHECK(profile.comradeDay == 0 && profile.comradeUsed == 0 && !profile.renamePending && profile.renameFrom.empty());
+
+	CHECK(InJob(backend, [&]() { return backend.SetComradeUse(uid, 20500, 2); }));
+	CHECK(!InJob(backend, [&]() { return backend.SetComradeUse(uid, 20500, -1); }));
+	CHECK(!InJob(backend, [&]() { return backend.SetComradeUse(uid, 20500, 256); }));
+	CHECK(!InJob(backend, [&]() { return backend.SetComradeUse(AccountUID(999), 20500, 1); }));
+
+	const WideString from = L"Oldname";
+	bool set = true;
+	CHECK(!InJob(backend, [&]() { return backend.SetRenamePending(uid, WideString(), &set); }) && !set);
+	CHECK(!InJob(backend, [&]() { return backend.ClearRenamePending(uid); }));
+	CHECK(InJob(backend, [&]() { return backend.SetRenamePending(uid, from, &set); }) && set);
+	CHECK(InJob(backend, [&]() { return backend.SetRenamePending(uid, from, &set); }) && !set);
+
+	PlayerProfile reloaded;
+	CHECK(LoadIn(backend, uid, RetailSeed(), &reloaded));
+	CHECK(reloaded.comradeDay == 20500 && reloaded.comradeUsed == 2 && reloaded.renamePending && reloaded.renameFrom == from);
+
+	CHECK(InJob(backend, [&]() { return backend.ClearRenamePending(uid); }));
+	CHECK(LoadIn(backend, uid, RetailSeed(), &reloaded));
+	CHECK(!reloaded.renamePending && reloaded.renameFrom.empty());
+
+	CHECK(!backend.db.Exec("UPDATE players SET rename_pending=2 WHERE account_uid=191"));
+	CHECK(backend.db.Exec("UPDATE players SET rename_pending=1, rename_from='' WHERE account_uid=191"));
+	CHECK(!LoadIn(backend, uid, RetailSeed(), &reloaded));
+	backend.Close();
+}
+
 int main(int argc, char** argv)
 {
 	PlatformInit();
@@ -5743,6 +5783,7 @@ int main(int argc, char** argv)
 	TestMasterUnlockRulesFromGamedata(clientDataDir.data());
 	TestMasterUnlockInStore();
 	TestPlayerCardInStore();
+	TestComradesAndRenameInStore();
 
 	if(!g_TitleTable.Load(clientDataDir.data())) {
 		LOG("FAILED: title table did not load from '%s'", clientData);

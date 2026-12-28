@@ -425,6 +425,20 @@ void HubReplication::SendFriendAdded(ClientHandle clientHd, const FriendWire& en
 	SendPacket(clientHd, packet);
 }
 
+void HubReplication::SendNicknameCheckResult(ClientHandle clientHd, ErrorType result, const wchar* nickname, i32 len)
+{
+	PacketWriter<Sv::SA_CheckDupNickname> packet;
+	WriteResultAndName(packet, result, nickname, len);
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendNicknameSetResult(ClientHandle clientHd, ErrorType result, const wchar* nickname, i32 len)
+{
+	PacketWriter<Sv::SA_NicknameSet> packet;
+	WriteResultAndName(packet, result, nickname, len);
+	SendPacket(clientHd, packet);
+}
+
 void HubReplication::SendFriendRemoveResult(ClientHandle clientHd, ErrorType result, const wchar* nickname, i32 len)
 {
 	PacketWriter<Sv::SA_FriendRemove> packet;
@@ -1236,6 +1250,56 @@ void HubReplication::SendCharacterSkinUnlock(ClientHandle clientHd, ErrorType re
 	SendPacket(clientHd, packet);
 }
 
+void HubReplication::SendPveComradeInfo(ClientHandle clientHd, i32 available, i32 max)
+{
+	PacketWriter<Sv::SN_PveComradeInfo> packet;
+	packet.Write<i32>(available);
+	packet.Write<i32>(max);
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendRecommendedFriends(ClientHandle clientHd, const eastl::vector<FriendCandidateWire>& candidates)
+{
+	PacketWriter<Sv::SN_RecommendedfriendList,1024> packet;
+	packet.Write<u16>((u16)candidates.size());
+	foreach_const(it, candidates) {
+		packet.WriteStringObj(it->nickname.data(), it->nickname.size());
+		packet.Write<u32>(it->leaderCreatureIndex);
+	}
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendFriendLeaderChanged(ClientHandle clientHd, const WideString& nickname, u32 creatureIndex)
+{
+	PacketWriter<Sv::SN_FriendLeaderChanged> packet;
+	packet.WriteStringObj(nickname.data(), nickname.size());
+	packet.Write<u32>(creatureIndex);
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendFriendNicknameChanged(ClientHandle clientHd, const WideString& oldNickname, const WideString& newNickname)
+{
+	PacketWriter<Sv::SN_FriendNicknameChanged> packet;
+	packet.WriteStringObj(oldNickname.data(), oldNickname.size());
+	packet.WriteStringObj(newNickname.data(), newNickname.size());
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendGuildMemberNicknameChanged(ClientHandle clientHd, const WideString& oldNickname, const WideString& newNickname)
+{
+	PacketWriter<Sv::SN_GuildmemberChgnickname> packet;
+	packet.WriteStringObj(oldNickname.data(), oldNickname.size());
+	packet.WriteStringObj(newNickname.data(), newNickname.size());
+	SendPacket(clientHd, packet);
+}
+
+void HubReplication::SendDisconnectReason(ClientHandle clientHd, Sv::DisconnectReason reason)
+{
+	PacketWriter<Sv::SN_DisconnectReason> packet;
+	packet.Write<u32>((u32)reason);
+	SendPacket(clientHd, packet);
+}
+
 void HubReplication::SendAccountDataLobby(ClientHandle clientHd, const Account& account, const SocialWire& social, const GuildLoginWire& guild)
 {
 	// SN_RegionServicePolicy
@@ -1467,15 +1531,7 @@ void HubReplication::SendAccountDataLobby(ClientHandle clientHd, const Account& 
 		SendPacket(clientHd, packet);
 	}
 
-	// SN_PveComradeInfo
-	{
-		PacketWriter<Sv::SN_PveComradeInfo> packet;
-
-		packet.Write<i32>(5); // availableComradeCount
-		packet.Write<i32>(5); // maxComradeCount
-
-		SendPacket(clientHd, packet);
-	}
+	SendPveComradeInfo(clientHd, eastl::max(0, Config().ServiceRuleComradeCountPerDay - account.profile.comradeUsed), Config().ServiceRuleComradeCountPerDay);
 
 	// SN_AchieveUpdate
 	{

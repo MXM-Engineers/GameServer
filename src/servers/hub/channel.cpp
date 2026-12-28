@@ -108,6 +108,8 @@ void HubPacketHandler::OnNewPacket(ClientHandle clientHd, const NetHeader& heade
 		HANDLE_CASE(CQ_FriendSetFavorite);
 		HANDLE_CASE(CQ_FriendUnsetFavorite);
 		HANDLE_CASE(CQ_FriendRemove);
+		HANDLE_CASE(CheckDupNickname);
+		HANDLE_CASE(SetNickname);
 		HANDLE_CASE(CQ_CommunityBlockAdd);
 		HANDLE_CASE(CQ_CommunityBlockRemove);
 		HANDLE_CASE(CQ_MailShowList);
@@ -930,6 +932,34 @@ void HubPacketHandler::HandlePacket_CQ_FriendRemove(ClientHandle clientHd, const
 	const u16 len = buff.Read<u16>();
 	const wchar* nickname = (const wchar*)buff.ReadRaw(len * sizeof(wchar));
 	game->OnPlayerFriendRemove(clientHd, nickname, len);
+}
+
+void HubPacketHandler::HandlePacket_CheckDupNickname(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CheckDupNickname>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CheckDupNickname (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CheckDupNickname>(packetData, packetSize));
+
+	ConstBuffer buff(packetData, packetSize);
+	const u16 len = buff.Read<u16>();
+	const wchar* nickname = (const wchar*)buff.ReadRaw(len * sizeof(wchar));
+	game->OnPlayerCheckNickname(clientHd, nickname, len);
+}
+
+void HubPacketHandler::HandlePacket_SetNickname(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::SetNickname>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid SetNickname (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::SetNickname>(packetData, packetSize));
+
+	ConstBuffer buff(packetData, packetSize);
+	const u16 len = buff.Read<u16>();
+	const wchar* nickname = (const wchar*)buff.ReadRaw(len * sizeof(wchar));
+	game->OnPlayerSetNickname(clientHd, nickname, len);
 }
 
 void HubPacketHandler::HandlePacket_CQ_CommunityBlockAdd(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)

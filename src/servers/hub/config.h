@@ -30,6 +30,9 @@ struct CConfigHub
 	eastl::fixed_vector<i32,16> servicePriceInvenUnlockCCoin = { 150, 300, 350, 500, 550, 700, 750, 1000, 1500, 2000 };
 	i32 FixedDataJukeboxCoinIndex = 137120001;
 	i32 ServiceRuleMaxFriendCount = 99;
+	i32 ServiceRuleComradeCountPerDay = 3;
+	i32 RecommendedFriendMax = 5;
+	i32 NicknameReserveDays = 7;
 	i32 ServiceRuleMaxBlockCount = 99;
 	i32 ServiceRuleCommunityChangeStateIntervalMS = 10000;
 	i32 FriendRequestMaxPending = 99;

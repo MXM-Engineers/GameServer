@@ -421,6 +421,7 @@ void HubGame::OnPlayerFriendRemove(ClientHandle clientHd, const wchar* nickname,
 
 		ApplySocial(seq, me, [other](Account& a) { a.profile.RemoveFriend(other); }, [this, name](Account&, ClientHandle hd) {
 			replication.SendFriendRemoveResult(hd, ErrorType::SUCCESS, name.data(), (i32)name.size());
+			replication.SendFriendRemoved(hd, name);
 		});
 		ApplySocial(seq, other, [me](Account& a) { a.profile.RemoveFriend(me); }, [this, myNickname](Account&, ClientHandle hd) {
 			replication.SendFriendRemoved(hd, myNickname);
@@ -530,7 +531,10 @@ void HubGame::OnPlayerBlockAdd(ClientHandle clientHd, const wchar* nickname, i32
 			a.profile.RemoveRequestIn(other);
 			*myFriendGone = a.profile.RemoveFriend(other);
 		}, [this, shown, myFriendGone](Account&, ClientHandle hd) {
-			if(*myFriendGone) replication.SendFriendRemoveResult(hd, ErrorType::SUCCESS, shown.data(), (i32)shown.size());
+			if(*myFriendGone) {
+				replication.SendFriendRemoveResult(hd, ErrorType::SUCCESS, shown.data(), (i32)shown.size());
+				replication.SendFriendRemoved(hd, shown);
+			}
 			replication.SendBlockAddResult(hd, ErrorType::SUCCESS, shown.data(), (i32)shown.size());
 		});
 		ApplySocial(seq, other, [me, theirFriendGone](Account& a) {

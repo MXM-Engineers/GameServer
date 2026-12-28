@@ -103,6 +103,13 @@ struct HubGame
 	i64 mailSweepIntervalSec = 60;
 	i64 nextMailSweepAt = 0;
 
+	struct PendingKick
+	{
+		AccountUID accountUID;
+		i64 at;
+	};
+	eastl::vector<PendingKick> pendingKicks;
+
 	GuildRegistry guilds;
 	i64 guildSweepIntervalSec = 10;
 	i64 nextGuildSweepAt = 0;
@@ -145,6 +152,17 @@ struct HubGame
 	void OnPlayerSelectSkin(ClientHandle clientHd, ClassType classType, SkinIndex skinIndex);
 	void OnPlayerSkinUnlock(ClientHandle clientHd, ClassType classType, SkinIndex skinIndex);
 	void OnPlayerNpSkinUnlock(ClientHandle clientHd, ClassType classType, SkinIndex skinIndex);
+	void SendComradeInfo(ClientHandle clientHd, const PlayerProfile& profile);
+	bool UseComrade(ClientHandle clientHd, const char* source);
+	void SendRecommendedFriends(ClientHandle clientHd);
+	void FriendsOnLeaderChange(const Account& account);
+	ErrorType NicknameChangeAllowed(const Account& account, const wchar* nickname, i32 len) const;
+	void OnPlayerCheckNickname(ClientHandle clientHd, const wchar* nickname, i32 len);
+	void OnPlayerSetNickname(ClientHandle clientHd, const wchar* nickname, i32 len);
+	void ForceNicknameChange(ClientHandle clientHd, const wchar* nickname, i32 len);
+	void RunPendingKicks(i64 now);
+	void CompleteNicknameChange(ClientHandle clientHd, Account& account);
+	void RunSocialGmCommand(ClientHandle clientHd, const GmCommand& cmd);
 	void OnPlayerSaveSettings(ClientHandle clientHd, u8 settingType, const u8* data, i32 size);
 	void OnPlayerCommunityStatusMessage(ClientHandle clientHd, const wchar* msg, i32 len);
 	void OnPlayerItemDelete(ClientHandle clientHd, InvenType invenType, ItemUID uid, u32 count);
@@ -304,4 +322,8 @@ GuildHistoryEntry GuildManagementEntry(GuildHistoryEvent eventType, const WideSt
 void RefreshGuildMemberSnapshot(GuildMember* member, const Account& account);
 u32 LeaderCreatureIndex(ClassType classType);
 void ApplyShownTitle(const PlayerProfile& profile, WorldHub::ActorPlayer* actor);
+bool RenamerItemLoad(const wchar* dataDir);
+ItemDocIndex RenamerItem();
+i64 HubServerDay(i64 now);
+void RollComradeDay(PlayerProfile* profile, i64 day);
 i64 FriendWireTime(i64 unixTime);

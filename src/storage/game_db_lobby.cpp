@@ -190,3 +190,55 @@ bool SqliteGameStore::SetMasterSkin(AccountUID accountUID, ClassType classType, 
 	leader.BindInt(3, (i32)skinIndex);
 	return leader.Step() == StepResult::DONE;
 }
+
+bool SqliteGameStore::SetComradeUse(AccountUID accountUID, i64 day, i32 used)
+{
+	ASSERT(accountUID != AccountUID::INVALID);
+	if(used < 0 || used > 255) return false;
+	Statement update(db, "UPDATE players SET comrade_day=?2, comrade_used=?3 WHERE account_uid=?1");
+	update.BindInt(1, (u32)accountUID);
+	update.BindInt(2, day);
+	update.BindInt(3, used);
+	return update.Step() == StepResult::DONE && db.Changes() == 1;
+}
+
+bool SqliteGameStore::SetRenamePending(AccountUID accountUID, const WideString& fromNickname, bool* outSet)
+{
+	*outSet = false;
+	ASSERT(accountUID != AccountUID::INVALID);
+	if(fromNickname.empty()) return false;
+	Statement update(db, "UPDATE players SET rename_pending=1, rename_from=?2 WHERE account_uid=?1 AND rename_pending=0");
+	update.BindInt(1, (u32)accountUID);
+	update.BindWide(2, fromNickname.data(), (i32)fromNickname.size());
+	if(update.Step() != StepResult::DONE) return false;
+	*outSet = db.Changes() == 1;
+	return true;
+}
+
+bool SqliteGameStore::ClearRenamePending(AccountUID accountUID)
+{
+	ASSERT(accountUID != AccountUID::INVALID);
+	Statement update(db, "UPDATE players SET rename_pending=0, rename_from='' WHERE account_uid=?1 AND rename_pending=1");
+	update.BindInt(1, (u32)accountUID);
+	return update.Step() == StepResult::DONE && db.Changes() == 1;
+}
+
+bool ReadForcedRename(const char* gameDatabasePath, AccountUID accountUID, const WideString& nickname)
+{
+	Database game;
+	if(!game.OpenReadOnly(gameDatabasePath)) return false;
+
+	bool pending = false;
+	const i32 version = game.SchemaVersion();
+	if(version < GAME_DB_RENAME_VERSION) {
+		LOG("WARNING(ReadForcedRename): '%s' is version %d, nickname changes need %d; start the hub once to migrate it", gameDatabasePath, version, GAME_DB_RENAME_VERSION);
+	}
+	else {
+		Statement select(game, "SELECT 1 FROM players WHERE account_uid=?1 AND rename_pending=1 AND rename_from=?2");
+		select.BindInt(1, (u32)accountUID);
+		select.BindWide(2, nickname.data(), (i32)nickname.size());
+		pending = select.Step() == StepResult::ROW;
+	}
+	game.Close();
+	return pending;
+}

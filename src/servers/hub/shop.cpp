@@ -112,6 +112,59 @@ bool WriteItemGrant(GameStoreBackend& backend, AccountUID accountUID, const east
 	return true;
 }
 
+void ArrangeItems(PlayerProfile* profile, i32 container, eastl::vector<ItemArrangeStep>* steps, eastl::vector<ProfileItem>* moved)
+{
+	steps->clear();
+	moved->clear();
+
+	eastl::vector<ProfileItem> sorted;
+	foreach_const(it, profile->items) {
+		if(ItemContainer(it->invenType, it->slot) == container) sorted.push_back(*it);
+	}
+	eastl::sort(sorted.begin(), sorted.end(), [](const ProfileItem& a, const ProfileItem& b) {
+		if(a.docIndex != b.docIndex) return (u32)a.docIndex < (u32)b.docIndex;
+		if(a.count != b.count) return a.count > b.count;
+		return (u32)a.uid < (u32)b.uid;
+	});
+
+	for(i32 i = 0; i < (i32)sorted.size(); i++) {
+		ItemArrangeStep step;
+		step.uid = sorted[i].uid;
+		step.docIndex = sorted[i].docIndex;
+		step.count = sorted[i].count;
+		step.slot = ContainerSlot(container, i, &step.invenType);
+		if(profile->FindItem(step.uid)->slot == step.slot) continue;
+
+		const ProfileItem* occupant = profile->ItemAt(step.invenType, step.slot);
+		if(occupant) {
+			step.swapUID = occupant->uid;
+			profile->SwapItems(step.uid, step.swapUID);
+		}
+		else {
+			profile->MoveItem(step.uid, step.invenType, step.slot);
+		}
+		steps->push_back(step);
+	}
+
+	foreach_const(it, sorted) {
+		const ProfileItem* now = profile->FindItem(it->uid);
+		if(now->slot != it->slot) moved->push_back(*now);
+	}
+}
+
+bool WriteItemArrange(GameStoreBackend& backend, AccountUID accountUID, const eastl::vector<ItemArrangeStep>& steps, i64 at)
+{
+	foreach_const(it, steps) {
+		LedgerNote note;
+		note.docIndex = it->docIndex;
+		note.quantity = it->count;
+		note.at = at;
+		const bool done = it->swapUID != ItemUID::INVALID ? backend.SwapItems(accountUID, it->uid, it->swapUID, note) : backend.MoveItem(accountUID, it->uid, it->invenType, it->slot, note);
+		if(!done) return false;
+	}
+	return true;
+}
+
 void ItemGrantNotices(const PlayerProfile& profile, const eastl::vector<ProfileItem>& added, const eastl::vector<ItemStackGrow>& grown, eastl::vector<ProfileItem>* out)
 {
 	out->clear();

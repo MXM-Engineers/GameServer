@@ -1045,8 +1045,8 @@ class ClientSerializer:
         print('    count=%d' % p.read_i32())
         print('}')
     def serialize_60208(netid, p: common.PacketReader):
-        print('CN_UNKNOWN_60208 {')
-        print('    field1=%d' % p.read_u32())
+        print('CN_WarehouseRearrange {')
+        print('    unkValue=%d' % p.read_u32())
         print('}')
     def serialize_60209(netid, p: common.PacketReader):
         print('CQ_WarehouseExpand {')

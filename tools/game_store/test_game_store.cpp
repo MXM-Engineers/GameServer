@@ -942,6 +942,66 @@ static void TestItemAddRemoveMove()
 	backend.Close();
 }
 
+static void TestItemArrange()
+{
+	SqliteGameStore backend;
+	CHECK(backend.Open(":memory:"));
+	const AccountUID uid = AccountUID(48);
+	PlayerProfile profile;
+	CHECK(LoadIn(backend, uid, RetailSeed(), &profile));
+
+	eastl::vector<ProfileItem> added;
+	added.push_back(MakeItem(backend.itemUIDs.Next(), InvenType::INVENTORY, 302, 138000391, 7));
+	added.push_back(MakeItem(backend.itemUIDs.Next(), InvenType::INVENTORY, 305, 137120001, 40));
+	added.push_back(MakeItem(backend.itemUIDs.Next(), InvenType::INVENTORY, 300, 138000903, 1));
+	added.push_back(MakeItem(backend.itemUIDs.Next(), InvenType::INVENTORY, 309, 137120001, 90));
+	const ProfileItem otherTab = MakeItem(backend.itemUIDs.Next(), InvenType::INVENTORY, 205, 137120001, 3);
+	const ProfileItem stored = MakeItem(backend.itemUIDs.Next(), InvenType::WAREHOUSE, 3, 137120001, 4);
+	eastl::vector<ProfileItem> all = added;
+	all.push_back(otherTab);
+	all.push_back(stored);
+	foreach_const(it, all) {
+		const ProfileItem item = *it;
+		profile.AddItem(item);
+		CHECK(InJob(backend, [&]() { return backend.AddItem(uid, item, Note(AssetChangeReason::BUILDER_COMMAND)); }));
+	}
+
+	eastl::vector<ItemArrangeStep> steps;
+	eastl::vector<ProfileItem> moved;
+	ArrangeItems(&profile, 2, &steps, &moved);
+	CHECK(moved.size() == 3 && !steps.empty());
+	CHECK(InJob(backend, [&]() { return WriteItemArrange(backend, uid, steps, 5000); }));
+
+	PlayerProfile reloaded;
+	CHECK(LoadIn(backend, uid, RetailSeed(), &reloaded));
+	const PlayerProfile* both[2] = { &profile, &reloaded };
+	for(i32 i = 0; i < 2; i++) {
+		CHECK(both[i]->FindItem(added[3].uid)->slot == 300 && both[i]->FindItem(added[1].uid)->slot == 301);
+		CHECK(both[i]->FindItem(added[0].uid)->slot == 302 && both[i]->FindItem(added[2].uid)->slot == 303);
+		CHECK(both[i]->FindItem(added[3].uid)->count == 90 && both[i]->FindItem(added[1].uid)->count == 40);
+		CHECK(both[i]->FindItem(otherTab.uid)->slot == 205);
+		CHECK(both[i]->FindItem(stored.uid)->slot == 3 && both[i]->FindItem(stored.uid)->invenType == InvenType::WAREHOUSE);
+		CHECK(both[i]->items.size() == profile.items.size());
+	}
+
+	ArrangeItems(&profile, 2, &steps, &moved);
+	CHECK(steps.empty() && moved.empty());
+
+	const ProfileItem storedLow = MakeItem(backend.itemUIDs.Next(), InvenType::WAREHOUSE, 5, 137120000, 2);
+	profile.AddItem(storedLow);
+	CHECK(InJob(backend, [&]() { return backend.AddItem(uid, storedLow, Note(AssetChangeReason::BUILDER_COMMAND)); }));
+	ArrangeItems(&profile, CONTAINER_WAREHOUSE, &steps, &moved);
+	CHECK(moved.size() == 2);
+	CHECK(InJob(backend, [&]() { return WriteItemArrange(backend, uid, steps, 5001); }));
+	CHECK(LoadIn(backend, uid, RetailSeed(), &reloaded));
+	for(i32 i = 0; i < 2; i++) {
+		CHECK(both[i]->FindItem(storedLow.uid)->slot == 0 && both[i]->FindItem(storedLow.uid)->invenType == InvenType::WAREHOUSE);
+		CHECK(both[i]->FindItem(stored.uid)->slot == 1 && both[i]->FindItem(stored.uid)->invenType == InvenType::WAREHOUSE);
+		CHECK(both[i]->FindItem(added[3].uid)->slot == 300 && both[i]->FindItem(otherTab.uid)->slot == 205);
+	}
+	backend.Close();
+}
+
 static void TestItemSwapAndMerge()
 {
 	SqliteGameStore backend;
@@ -5585,6 +5645,7 @@ int main(int argc, char** argv)
 	TestLedgerInSameTransaction();
 	TestItemAddRemoveMove();
 	TestItemSwapAndMerge();
+	TestItemArrange();
 	TestItemSplitInOneJob();
 	TestInventoryExpandJob();
 	TestItemUIDsUniqueAcrossRestart();

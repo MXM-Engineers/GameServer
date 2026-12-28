@@ -122,6 +122,8 @@ void HubPacketHandler::OnNewPacket(ClientHandle clientHd, const NetHeader& heade
 		HANDLE_CASE(CQ_WarehouseItemDelete);
 		HANDLE_CASE(CQ_WarehouseItemChange);
 		HANDLE_CASE(CQ_InventoryExpand);
+		HANDLE_CASE(CN_InventoryRearrange);
+		HANDLE_CASE(CN_WarehouseRearrange);
 		HANDLE_CASE(CN_RequestShopItemList);
 		HANDLE_CASE(CQ_BuyShopItem);
 		HANDLE_CASE(CQ_ItemTrade);
@@ -581,6 +583,29 @@ void HubPacketHandler::HandlePacket_CQ_InventoryExpand(ClientHandle clientHd, co
 
 	const Cl::CQ_InventoryExpand& packet = SafeCast<Cl::CQ_InventoryExpand>(packetData, packetSize);
 	game->OnPlayerInventoryExpand(clientHd, packet.invenTab);
+}
+
+void HubPacketHandler::HandlePacket_CN_InventoryRearrange(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CN_InventoryRearrange>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CN_InventoryRearrange (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CN_InventoryRearrange>(packetData, packetSize));
+
+	const Cl::CN_InventoryRearrange& packet = SafeCast<Cl::CN_InventoryRearrange>(packetData, packetSize);
+	game->OnPlayerInventoryRearrange(clientHd, packet.invenTab);
+}
+
+void HubPacketHandler::HandlePacket_CN_WarehouseRearrange(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)
+{
+	if(!ValidatePacket<Cl::CN_WarehouseRearrange>(packetData, packetSize)) {
+		WARN("[client%x] WARNING: invalid CN_WarehouseRearrange (size=%d)", (u32)clientHd, packetSize);
+		return;
+	}
+	NT_LOG("[client%x] Client :: %s", (u32)clientHd, PacketSerialize<Cl::CN_WarehouseRearrange>(packetData, packetSize));
+
+	game->OnPlayerWarehouseRearrange(clientHd);
 }
 
 void HubPacketHandler::HandlePacket_CN_RequestShopItemList(ClientHandle clientHd, const NetHeader& header, const u8* packetData, const i32 packetSize)

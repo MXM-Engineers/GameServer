@@ -788,6 +788,45 @@ void HubGame::OnPlayerBuyShopItem(ClientHandle clientHd, LocalActorID npcActorID
 	replication.SendBuyShopItemResult(clientHd, ErrorType::SUCCESS, docIndex);
 }
 
+void HubGame::OnPlayerInventoryRearrange(ClientHandle clientHd, u32 invenTab)
+{
+	const i32 userID = plidMap->Get(clientHd);
+	Account* account = playerAccountData[userID];
+	ASSERT(account);
+
+	if(invenTab < 1 || invenTab > INVENTORY_TABS) {
+		WARN("[client%x] HubGame :: inventory rearrange refused (account=%u invenTab=%u is not a tab)", (u32)clientHd, (u32)account->UID, invenTab);
+		return;
+	}
+	RearrangeContainer(clientHd, account, (i32)invenTab - 1);
+}
+
+void HubGame::OnPlayerWarehouseRearrange(ClientHandle clientHd)
+{
+	const i32 userID = plidMap->Get(clientHd);
+	Account* account = playerAccountData[userID];
+	ASSERT(account);
+	RearrangeContainer(clientHd, account, CONTAINER_WAREHOUSE);
+}
+
+void HubGame::RearrangeContainer(ClientHandle clientHd, Account* account, i32 container)
+{
+	eastl::vector<ItemArrangeStep> steps;
+	eastl::vector<ProfileItem> moved;
+	ArrangeItems(&account->profile, container, &steps, &moved);
+	LOG("[client%x] HubGame :: items rearranged (account=%u container=%d moved=%d stored=%d)", (u32)clientHd, (u32)account->UID, container, (i32)moved.size(), account->profileStored);
+	if(steps.empty()) return;
+
+	if(account->profileStored) {
+		const AccountUID accountUID = account->UID;
+		const i64 at = (i64)time(nullptr);
+		GetGameStore().QueueWrite("ArrangeItems", [accountUID, steps, at](GameStoreBackend& b) {
+			return WriteItemArrange(b, accountUID, steps, at);
+		});
+	}
+	replication.SendItemNotices(clientHd, moved.data(), (i32)moved.size());
+}
+
 void HubGame::OnPlayerItemChange(ClientHandle clientHd, ItemUID uid, u32 dstSlot)
 {
 	const i32 userID = plidMap->Get(clientHd);

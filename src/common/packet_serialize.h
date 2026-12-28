@@ -1090,6 +1090,19 @@ inline const char* PacketSerialize<Sv::SA_JukeboxEnqueue>(const void* packetData
 }
 
 template<>
+inline const char* PacketSerialize<Cl::CN_WarehouseRearrange>(const void* packetData, const i32 packetSize)
+{
+	SER_BEGIN();
+	ConstBuffer buff(packetData, packetSize);
+
+	SER("CN_WarehouseRearrange(%d, %d) :: {", Cl::CN_WarehouseRearrange::NET_ID, packetSize);
+	SER("	unkValue=%u", buff.Read<u32>());
+	SER("}");
+
+	return str.data();
+}
+
+template<>
 inline const char* PacketSerialize<Cl::CN_InventoryRearrange>(const void* packetData, const i32 packetSize)
 {
 	SER_BEGIN();

@@ -55,6 +55,19 @@ void ApplyItemGrant(PlayerProfile* profile, const eastl::vector<ProfileItem>& ad
 bool WriteItemGrant(GameStoreBackend& backend, AccountUID accountUID, const eastl::vector<ProfileItem>& added, const eastl::vector<ItemStackGrow>& grown, AssetChangeReason reason, i64 at);
 void ItemGrantNotices(const PlayerProfile& profile, const eastl::vector<ProfileItem>& added, const eastl::vector<ItemStackGrow>& grown, eastl::vector<ProfileItem>* out);
 
+struct ItemArrangeStep
+{
+	ItemUID uid = ItemUID::INVALID;
+	ItemUID swapUID = ItemUID::INVALID;
+	ItemDocIndex docIndex = ItemDocIndex::INVALID;
+	i32 count = 0;
+	InvenType invenType = InvenType::INVENTORY;
+	i32 slot = 0;
+};
+
+void ArrangeItems(PlayerProfile* profile, i32 container, eastl::vector<ItemArrangeStep>* steps, eastl::vector<ProfileItem>* moved);
+bool WriteItemArrange(GameStoreBackend& backend, AccountUID accountUID, const eastl::vector<ItemArrangeStep>& steps, i64 at);
+
 ErrorType PlanShopBuy(const ItemCatalogue& catalogue, const PlayerProfile& profile, i32 shopID, ItemDocIndex docIndex, u32 count, ItemUIDAllocator& uids, ShopBuyPlan* out);
 void ApplyShopBuy(PlayerProfile* profile, const ShopBuyPlan& plan);
 bool WriteShopBuy(GameStoreBackend& backend, AccountUID accountUID, const ShopBuyPlan& plan, i64 at);

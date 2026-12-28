@@ -150,6 +150,9 @@ struct HubGame
 	void OnPlayerItemDelete(ClientHandle clientHd, InvenType invenType, ItemUID uid, u32 count);
 	void OnPlayerWarehouseItemChange(ClientHandle clientHd, ItemUID uid, i32 srcInvenType, i32 dstInvenType, u32 dstSlot, i32 count);
 	void OnPlayerInventoryExpand(ClientHandle clientHd, u32 invenTab);
+	void OnPlayerInventoryRearrange(ClientHandle clientHd, u32 invenTab);
+	void OnPlayerWarehouseRearrange(ClientHandle clientHd);
+	void RearrangeContainer(ClientHandle clientHd, Account* account, i32 container);
 	void OnPlayerRequestShopItemList(ClientHandle clientHd, u32 creatureDocIndex);
 	void OnPlayerBuyShopItem(ClientHandle clientHd, LocalActorID npcActorID, ItemDocIndex docIndex, u32 count);
 	void OnPlayerSellShopItem(ClientHandle clientHd, LocalActorID npcActorID, const Cl::CQ_SellShopItem::Entry* entries, i32 count);

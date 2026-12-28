@@ -2810,16 +2810,13 @@ POP_PACKED
 ASSERT_SIZE(CQ_WarehouseItemChange, 20);
 
 PUSH_PACKED
-// NOTE: old-version ID mapping called this CQ_RewardSelectSlot, but that packet is
-// 60214 in this binary (+6 drift; strict SA_RewardSelectSlot(62413) ack pairing).
-// Never observed on the wire. Alpha 60202 = CN_INVENTORY_REARRANGE.
-struct CN_UNKNOWN_60208
+struct CN_WarehouseRearrange
 {
 	enum { NET_ID = 60208 };
 	u32 unkValue; // 4 bytes
 };
 POP_PACKED
-ASSERT_SIZE(CN_UNKNOWN_60208, 4);
+ASSERT_SIZE(CN_WarehouseRearrange, 4);
 
 PUSH_PACKED
 struct CQ_WarehouseExpand
